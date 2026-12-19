@@ -1,0 +1,629 @@
+// Renegade Level Editor rebuild. Licensed under the GNU GPL v3 with the additional
+// terms in LICENSE.md, like the rest of the Command & Conquer Renegade source.
+
+
+#include "stdafx.h"
+#include "AssistantAgent.h"
+#include <stdio.h>
+#include <stdlib.h>
+
+using namespace AssistantNet;
+
+
+struct BridgeCopyStruct
+{
+	HANDLE	From;
+	HANDLE	To;
+	bool		FromPipe;
+};
+
+static bool
+Overlapped_Io (HANDLE handle, bool write, void *buffer, DWORD size, DWORD &done)
+{
+	OVERLAPPED overlapped;
+	::memset (&overlapped, 0, sizeof (overlapped));
+	overlapped.hEvent = ::CreateEvent (NULL, TRUE, FALSE, NULL);
+	BOOL ok = write	? ::WriteFile (handle, buffer, size, NULL, &overlapped)
+							: ::ReadFile (handle, buffer, size, NULL, &overlapped);
+	if (!ok && ::GetLastError () != ERROR_IO_PENDING) {
+		::CloseHandle (overlapped.hEvent);
+		return false;
+	}
+	ok = ::GetOverlappedResult (handle, &overlapped, &done, TRUE);
+	::CloseHandle (overlapped.hEvent);
+	return ok != FALSE;
+}
+
+static DWORD WINAPI
+Bridge_Copy_Proc (LPVOID param)
+{
+	BridgeCopyStruct *copy = (BridgeCopyStruct *)param;
+	char buffer[16384];
+	for (;;) {
+		DWORD got = 0;
+		BOOL ok = copy->FromPipe	? Overlapped_Io (copy->From, false, buffer, sizeof (buffer), got)
+											: ::ReadFile (copy->From, buffer, sizeof (buffer), &got, NULL);
+		if (!ok || got == 0) {
+			return 0;
+		}
+		DWORD offset = 0;
+		while (offset < got) {
+			DWORD put = 0;
+			ok = copy->FromPipe	? ::WriteFile (copy->To, buffer + offset, got - offset, &put, NULL)
+										: Overlapped_Io (copy->To, true, buffer + offset, got - offset, put);
+			if (!ok || put == 0) {
+				return 0;
+			}
+			offset += put;
+		}
+	}
+}
+
+bool
+Assistant_Bridge_Main (void)
+{
+	const char *command_line = ::GetCommandLineA ();
+	const char *flag = ::strstr (command_line, "-assistant-bridge ");
+	if (flag == NULL) {
+		return false;
+	}
+	std::string name = flag + ::strlen ("-assistant-bridge ");
+	while (!name.empty () && (name[0] == ' ' || name[0] == '"')) {
+		name.erase (0, 1);
+	}
+	size_t end = name.find_first_of (" \"");
+	if (end != std::string::npos) {
+		name.erase (end);
+	}
+
+	HANDLE pipe = INVALID_HANDLE_VALUE;
+	for (int attempt = 0; attempt < 200 && pipe == INVALID_HANDLE_VALUE; attempt ++) {
+		pipe = ::CreateFileA (name.c_str (), GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+		if (pipe == INVALID_HANDLE_VALUE) {
+			if (::GetLastError () == ERROR_PIPE_BUSY) {
+				::WaitNamedPipeA (name.c_str (), 1000);
+			} else {
+				::Sleep (50);
+			}
+		}
+	}
+	if (pipe == INVALID_HANDLE_VALUE) {
+		::ExitProcess (2);
+	}
+
+	BridgeCopyStruct in = { ::GetStdHandle (STD_INPUT_HANDLE), pipe, false };
+	BridgeCopyStruct out = { pipe, ::GetStdHandle (STD_OUTPUT_HANDLE), true };
+	HANDLE threads[2];
+	threads[0] = ::CreateThread (NULL, 0, Bridge_Copy_Proc, &in, 0, NULL);
+	threads[1] = ::CreateThread (NULL, 0, Bridge_Copy_Proc, &out, 0, NULL);
+	::WaitForMultipleObjects (2, threads, FALSE, INFINITE);
+	::ExitProcess (0);
+	return true;
+}
+
+
+struct McpServerStruct
+{
+	HANDLE						Pipe;
+	AssistantHostClass *		Host;
+	bool							Vision;
+	volatile long				Calls;
+};
+
+static bool
+Pipe_Write_Line (HANDLE pipe, const std::string &line)
+{
+	std::string data = line + "\n";
+	DWORD offset = 0;
+	while (offset < data.size ()) {
+		DWORD put = 0;
+		if (!::WriteFile (pipe, data.data () + offset, (DWORD)data.size () - offset, &put, NULL) || put == 0) {
+			return false;
+		}
+		offset += put;
+	}
+	return true;
+}
+
+static std::string
+Short_Line (const std::string &text, size_t length)
+{
+	std::string flat = text;
+	for (size_t index = 0; index < flat.size (); index ++) {
+		if (flat[index] == '\r' || flat[index] == '\n' || flat[index] == '\t') {
+			flat[index] = ' ';
+		}
+	}
+	if (flat.size () > length) {
+		while (length > 0 && (flat[length] & 0xC0) == 0x80) {
+			length --;
+		}
+		flat = flat.substr (0, length) + "...";
+	}
+	return flat;
+}
+
+static AJson
+Mcp_Answer (McpServerStruct *server, const AJson &request)
+{
+	std::string method = request.Get_String ("method");
+	const AJson *params = request.Get ("params");
+	AJson result = AJson::Make_Object ();
+
+	if (method == "initialize") {
+		std::string version = (params != NULL) ? params->Get_String ("protocolVersion") : std::string ();
+		result.Set ("protocolVersion", AJson::Make_String (version.empty () ? "2025-06-18" : version));
+		AJson capabilities = AJson::Make_Object ();
+		capabilities.Set ("tools", AJson::Make_Object ());
+		result.Set ("capabilities", capabilities);
+		AJson info = AJson::Make_Object ();
+		info.Set ("name", AJson::Make_String ("renegade-leveledit-tab"));
+		info.Set ("version", AJson::Make_String ("1"));
+		result.Set ("serverInfo", info);
+
+	} else if (method == "tools/list") {
+		AJson tools = AssistantToolsClass::Anthropic_Tools ();
+		AJson list = AJson::Make_Array ();
+		for (size_t index = 0; index < tools.Items.size (); index ++) {
+			const AJson &tool = tools.Items[index];
+			AJson entry = AJson::Make_Object ();
+			entry.Set ("name", AJson::Make_String (tool.Get_String ("name")));
+			entry.Set ("description", AJson::Make_String (tool.Get_String ("description")));
+			const AJson *schema = tool.Get ("input_schema");
+			entry.Set ("inputSchema", (schema != NULL) ? *schema : AJson::Make_Object ());
+			list.Add (entry);
+		}
+		result.Set ("tools", list);
+
+	} else if (method == "tools/call") {
+		AssistantToolCall call;
+		call.Name = (params != NULL) ? params->Get_String ("name") : std::string ();
+		const AJson *arguments = (params != NULL) ? params->Get ("arguments") : NULL;
+		call.Arguments = (arguments != NULL && arguments->Is_Object ()) ? *arguments : AJson::Make_Object ();
+		call.ArgumentsText = call.Arguments.Dump ();
+		char id[32];
+		::sprintf (id, "mcp%ld", ::InterlockedIncrement (&server->Calls));
+		call.Id = id;
+
+		AssistantToolResult tool_result;
+		server->Host->Status ("Running " + call.Name + "...");
+		server->Host->Run_Tool (call, tool_result);
+		std::string line = call.Name + " " + Short_Line (call.ArgumentsText, 160);
+		line += tool_result.IsError ? "  ->  failed: " + Short_Line (tool_result.Text, 300) : "  ->  ok";
+		server->Host->Show ('t', line);
+		server->Host->Status ("Claude Code is working...");
+
+		AJson content = AJson::Make_Array ();
+		AJson text = AJson::Make_Object ();
+		text.Set ("type", AJson::Make_String ("text"));
+		text.Set ("text", AJson::Make_String (tool_result.Text.empty () ? std::string ("ok") : tool_result.Text));
+		content.Add (text);
+		if (server->Vision && !tool_result.ImageBase64.empty ()) {
+			AJson image = AJson::Make_Object ();
+			image.Set ("type", AJson::Make_String ("image"));
+			image.Set ("data", AJson::Make_String (tool_result.ImageBase64));
+			image.Set ("mimeType", AJson::Make_String ("image/jpeg"));
+			content.Add (image);
+		}
+		result.Set ("content", content);
+		result.Set ("isError", AJson::Make_Bool (tool_result.IsError));
+
+	} else if (method == "ping") {
+
+	} else {
+		AJson error = AJson::Make_Object ();
+		error.Set ("code", AJson::Make_Number (-32601));
+		error.Set ("message", AJson::Make_String ("unknown method " + method));
+		AJson reply = AJson::Make_Object ();
+		reply.Set ("jsonrpc", AJson::Make_String ("2.0"));
+		reply.Set ("id", *request.Get ("id"));
+		reply.Set ("error", error);
+		return reply;
+	}
+
+	AJson reply = AJson::Make_Object ();
+	reply.Set ("jsonrpc", AJson::Make_String ("2.0"));
+	reply.Set ("id", *request.Get ("id"));
+	reply.Set ("result", result);
+	return reply;
+}
+
+static DWORD WINAPI
+Mcp_Server_Proc (LPVOID param)
+{
+	McpServerStruct *server = (McpServerStruct *)param;
+	if (!::ConnectNamedPipe (server->Pipe, NULL) && ::GetLastError () != ERROR_PIPE_CONNECTED) {
+		return 0;
+	}
+
+	std::string pending;
+	char buffer[16384];
+	for (;;) {
+		DWORD got = 0;
+		if (!::ReadFile (server->Pipe, buffer, sizeof (buffer), &got, NULL) || got == 0) {
+			return 0;
+		}
+		pending.append (buffer, got);
+		size_t end;
+		while ((end = pending.find ('\n')) != std::string::npos) {
+			std::string line = pending.substr (0, end);
+			pending.erase (0, end + 1);
+			AJson request;
+			std::string error;
+			if (line.find_first_not_of (" \r\t") == std::string::npos || !AJson::Parse (line, request, error)) {
+				continue;
+			}
+			if (!request.Has ("id") || !request.Has ("method")) {
+				continue;
+			}
+			if (!Pipe_Write_Line (server->Pipe, Mcp_Answer (server, request).Dump ())) {
+				return 0;
+			}
+		}
+	}
+}
+
+
+static std::wstring
+Quote_Argument (const std::wstring &argument)
+{
+	if (!argument.empty () && argument.find_first_of (L" \t\"") == std::wstring::npos) {
+		return argument;
+	}
+	std::wstring quoted = L"\"";
+	int slashes = 0;
+	for (size_t index = 0; index < argument.size (); index ++) {
+		wchar_t c = argument[index];
+		if (c == L'\\') {
+			slashes ++;
+			continue;
+		}
+		if (c == L'"') {
+			quoted.append (slashes * 2 + 1, L'\\');
+		} else {
+			quoted.append (slashes, L'\\');
+		}
+		slashes = 0;
+		quoted += c;
+	}
+	quoted.append (slashes * 2, L'\\');
+	quoted += L"\"";
+	return quoted;
+}
+
+static bool
+File_Exists (const std::wstring &path)
+{
+	DWORD attributes = ::GetFileAttributesW (path.c_str ());
+	return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+static std::wstring
+Find_Claude (const AssistantConnection &connection)
+{
+	if (!connection.BaseUrl.empty ()) {
+		return Utf8_To_Wide (connection.BaseUrl);
+	}
+	wchar_t found[MAX_PATH] = { 0 };
+	if (::SearchPathW (NULL, L"claude.exe", NULL, MAX_PATH, found, NULL) > 0) {
+		return found;
+	}
+	wchar_t profile[MAX_PATH] = { 0 };
+	if (::GetEnvironmentVariableW (L"USERPROFILE", profile, MAX_PATH) > 0) {
+		std::wstring path = std::wstring (profile) + L"\\.local\\bin\\claude.exe";
+		if (File_Exists (path)) {
+			return path;
+		}
+	}
+	return L"";
+}
+
+static bool
+Write_File (const std::string &path, const std::string &data)
+{
+	FILE *file = ::fopen (path.c_str (), "wb");
+	if (file == NULL) {
+		return false;
+	}
+	::fwrite (data.data (), 1, data.size (), file);
+	::fclose (file);
+	return true;
+}
+
+static std::wstring
+Child_Environment (void)
+{
+	static const wchar_t *skip[] = { L"CLAUDE", L"ANTHROPIC_", L"MCP_" };
+	std::wstring block;
+	wchar_t *strings = ::GetEnvironmentStringsW ();
+	for (const wchar_t *entry = strings; entry != NULL && *entry != 0; entry += ::wcslen (entry) + 1) {
+		bool keep = true;
+		for (int index = 0; index < sizeof (skip) / sizeof (skip[0]); index ++) {
+			if (::_wcsnicmp (entry, skip[index], ::wcslen (skip[index])) == 0) {
+				keep = false;
+			}
+		}
+		if (keep) {
+			block += entry;
+			block += L'\0';
+		}
+	}
+	::FreeEnvironmentStringsW (strings);
+	block += L"MCP_TOOL_TIMEOUT=3600000";
+	block += L'\0';
+	block += L"MCP_TIMEOUT=60000";
+	block += L'\0';
+	block += L'\0';
+	return block;
+}
+
+std::string
+AssistantAgentClass::Claude_Work_Folder (void)
+{
+	std::string folder = Settings_Folder () + "\\claude-code";
+	::CreateDirectoryA (folder.c_str (), NULL);
+	folder += "\\work";
+	::CreateDirectoryA (folder.c_str (), NULL);
+	return folder;
+}
+
+bool
+AssistantAgentClass::Run_Claude_Code
+(
+	const AssistantConnection &	connection,
+	int									max_steps,
+	const std::string &				user_text,
+	AssistantHostClass &				host
+)
+{
+	std::wstring claude = Find_Claude (connection);
+	if (claude.empty () || !File_Exists (claude)) {
+		host.Show ('e', "Claude Code was not found. Install it from claude.com/claude-code and sign in once by running "
+			"\"claude\" in a terminal, or put the full path of claude.exe in Settings, in the Base URL box.");
+		return false;
+	}
+
+	std::string folder = Settings_Folder () + "\\claude-code";
+	std::string work = Claude_Work_Folder ();
+	char pipe_name[96];
+	::sprintf (pipe_name, "\\\\.\\pipe\\renegade-assistant-%lu-%lu", ::GetCurrentProcessId (), ::GetTickCount ());
+	char exe[MAX_PATH] = { 0 };
+	::GetModuleFileNameA (NULL, exe, MAX_PATH);
+
+	std::string prompt = AssistantToolsClass::System_Prompt () +
+		"\n\nYou run as Claude Code inside the editor's Assistant tab. The editor tools are the mcp__leveledit__* "
+		"tools. Besides them you can only read and write files in your work folder (" + Ansi_To_Utf8 (work) +
+		"); you have no shell.";
+	std::string prompt_file = folder + "\\system-prompt.txt";
+	std::string mcp_file = folder + "\\mcp.json";
+
+	AJson args = AJson::Make_Array ();
+	args.Add (AJson::Make_String ("-assistant-bridge"));
+	args.Add (AJson::Make_String (pipe_name));
+	AJson server = AJson::Make_Object ();
+	server.Set ("type", AJson::Make_String ("stdio"));
+	server.Set ("command", AJson::Make_String (Ansi_To_Utf8 (exe)));
+	server.Set ("args", args);
+	AJson servers = AJson::Make_Object ();
+	servers.Set ("leveledit", server);
+	AJson config = AJson::Make_Object ();
+	config.Set ("mcpServers", servers);
+	if (!Write_File (prompt_file, prompt) || !Write_File (mcp_file, config.Dump ())) {
+		host.Show ('e', "Could not write Claude Code's settings in " + Ansi_To_Utf8 (folder) + ".");
+		return false;
+	}
+
+	McpServerStruct mcp;
+	mcp.Pipe = ::CreateNamedPipeA (pipe_name, PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1,
+		65536, 65536, 0, NULL);
+	mcp.Host = &host;
+	mcp.Vision = connection.Vision;
+	mcp.Calls = 0;
+	if (mcp.Pipe == INVALID_HANDLE_VALUE) {
+		host.Show ('e', "Could not create the pipe for Claude Code.");
+		return false;
+	}
+	HANDLE server_thread = ::CreateThread (NULL, 0, Mcp_Server_Proc, &mcp, 0, NULL);
+
+	std::wstring command = Quote_Argument (claude);
+	command += L" -p --output-format stream-json --verbose";
+	command += L" --tools Read,Write,Edit,Glob,Grep --permission-mode acceptEdits";
+	command += L" --allowedTools mcp__leveledit --strict-mcp-config --mcp-config " + Quote_Argument (Utf8_To_Wide (Ansi_To_Utf8 (mcp_file)));
+	command += L" --setting-sources project --disable-slash-commands";
+	command += L" --append-system-prompt-file " + Quote_Argument (Utf8_To_Wide (Ansi_To_Utf8 (prompt_file)));
+	if (!connection.Model.empty ()) {
+		command += L" --model " + Quote_Argument (Utf8_To_Wide (connection.Model));
+	}
+	if (!connection.Effort.empty ()) {
+		command += L" --effort " + Quote_Argument (Utf8_To_Wide (connection.Effort));
+	}
+	if (!ClaudeSession.empty ()) {
+		command += L" --resume " + Quote_Argument (Utf8_To_Wide (ClaudeSession));
+	}
+
+	SECURITY_ATTRIBUTES inherit = { sizeof (SECURITY_ATTRIBUTES), NULL, TRUE };
+	HANDLE stdin_read = NULL, stdin_write = NULL, stdout_read = NULL, stdout_write = NULL;
+	::CreatePipe (&stdin_read, &stdin_write, &inherit, 0);
+	::CreatePipe (&stdout_read, &stdout_write, &inherit, 0);
+	::SetHandleInformation (stdin_write, HANDLE_FLAG_INHERIT, 0);
+	::SetHandleInformation (stdout_read, HANDLE_FLAG_INHERIT, 0);
+
+	HANDLE job = ::CreateJobObject (NULL, NULL);
+	JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
+	::memset (&limits, 0, sizeof (limits));
+	limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+	::SetInformationJobObject (job, JobObjectExtendedLimitInformation, &limits, sizeof (limits));
+
+	STARTUPINFOW startup;
+	::memset (&startup, 0, sizeof (startup));
+	startup.cb = sizeof (startup);
+	startup.dwFlags = STARTF_USESTDHANDLES;
+	startup.hStdInput = stdin_read;
+	startup.hStdOutput = stdout_write;
+	startup.hStdError = stdout_write;
+	PROCESS_INFORMATION process;
+	::memset (&process, 0, sizeof (process));
+	std::wstring environment = Child_Environment ();
+	std::wstring work_wide = Utf8_To_Wide (Ansi_To_Utf8 (work));
+	std::vector<wchar_t> command_buffer (command.begin (), command.end ());
+	command_buffer.push_back (0);
+	BOOL started = ::CreateProcessW (NULL, &command_buffer[0], NULL, NULL, TRUE,
+		CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED, (LPVOID)environment.c_str (),
+		work_wide.c_str (), &startup, &process);
+	::CloseHandle (stdin_read);
+	::CloseHandle (stdout_write);
+
+	bool ok = false;
+	if (!started) {
+		char text[64];
+		::sprintf (text, " (Windows error %lu)", ::GetLastError ());
+		host.Show ('e', "Could not start Claude Code" + std::string (text) + ".");
+		::CloseHandle (stdin_write);
+	} else {
+		::AssignProcessToJobObject (job, process.hProcess);
+		::InterlockedExchangePointer ((PVOID *)&ClaudeJob, job);
+		::ResumeThread (process.hThread);
+		if (Cancelled) {
+			::TerminateJobObject (job, 1);
+		}
+
+		DWORD put = 0;
+		::WriteFile (stdin_write, user_text.data (), (DWORD)user_text.size (), &put, NULL);
+		::CloseHandle (stdin_write);
+
+		host.Status ("Claude Code is working...");
+		std::string pending;
+		std::string tail;
+		std::vector<std::string> tool_messages;
+		bool got_result = false;
+		bool paused = false;
+		char buffer[16384];
+		for (;;) {
+			DWORD got = 0;
+			if (!::ReadFile (stdout_read, buffer, sizeof (buffer), &got, NULL) || got == 0) {
+				break;
+			}
+			pending.append (buffer, got);
+			size_t end;
+			while ((end = pending.find ('\n')) != std::string::npos) {
+				std::string line = pending.substr (0, end);
+				pending.erase (0, end + 1);
+				AJson event;
+				std::string error;
+				if (!AJson::Parse (line, event, error)) {
+					if (line.find_first_not_of (" \r\t") != std::string::npos) {
+						tail = Short_Line (line, 400);
+					}
+					continue;
+				}
+				std::string type = event.Get_String ("type");
+				std::string session = event.Get_String ("session_id");
+				if (!session.empty ()) {
+					ClaudeSession = session;
+				}
+
+				if (type == "system" && event.Get_String ("subtype") == "init") {
+					const AJson *list = event.Get ("mcp_servers");
+					for (size_t index = 0; list != NULL && index < list->Items.size (); index ++) {
+						if (list->Items[index].Get_String ("name") == "leveledit" &&
+							 list->Items[index].Get_String ("status") != "connected") {
+							host.Show ('e', "Claude Code could not reach the editor's tools (" +
+								list->Items[index].Get_String ("status") + ").");
+						}
+					}
+				} else if (type == "assistant") {
+					const AJson *message = event.Get ("message");
+					const AJson *content = (message != NULL) ? message->Get ("content") : NULL;
+					for (size_t index = 0; content != NULL && index < content->Items.size (); index ++) {
+						const AJson &block = content->Items[index];
+						std::string kind = block.Get_String ("type");
+						if (kind == "text" && !block.Get_String ("text").empty ()) {
+							host.Show ('a', block.Get_String ("text"));
+						} else if (kind == "tool_use") {
+							std::string name = block.Get_String ("name");
+							if (name.compare (0, 15, "mcp__leveledit_") != 0) {
+								const AJson *input = block.Get ("input");
+								std::string path = (input != NULL) ? input->Get_String ("file_path") : std::string ();
+								host.Show ('t', name + (path.empty () ? std::string () : " " + path));
+							}
+							std::string id = message->Get_String ("id");
+							bool known = false;
+							for (size_t seen = 0; seen < tool_messages.size (); seen ++) {
+								known = known || tool_messages[seen] == id;
+							}
+							if (!known) {
+								tool_messages.push_back (id);
+								if ((int)tool_messages.size () > max_steps && !paused) {
+									paused = true;
+									::TerminateJobObject (job, 1);
+								}
+							}
+						}
+					}
+				} else if (type == "result") {
+					got_result = true;
+					if (event.Get_Bool ("is_error")) {
+						std::string text = event.Get_String ("result");
+						if (text.empty ()) {
+							text = event.Get_String ("subtype");
+						}
+						host.Show ('e', "Claude Code: " + text);
+					} else {
+						ok = true;
+					}
+				}
+			}
+		}
+		::WaitForSingleObject (process.hProcess, 10000);
+
+		if (Cancelled) {
+			host.Show ('n', "Stopped.");
+			ok = false;
+		} else if (paused) {
+			char text[160];
+			::sprintf (text, "Paused after %d tool rounds. Send \"continue\" to let it go on.", max_steps);
+			host.Show ('n', text);
+			ok = true;
+		} else if (!got_result) {
+			host.Show ('e', "Claude Code stopped without an answer" + (tail.empty () ? std::string (".") : ": " + tail));
+		}
+		::CloseHandle (process.hThread);
+		::CloseHandle (process.hProcess);
+	}
+
+	::InterlockedExchangePointer ((PVOID *)&ClaudeJob, NULL);
+	::TerminateJobObject (job, 0);
+	::CloseHandle (job);
+	::CloseHandle (stdout_read);
+	HANDLE poke = ::CreateFileA (pipe_name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+	if (poke != INVALID_HANDLE_VALUE) {
+		::CloseHandle (poke);
+	}
+	if (::WaitForSingleObject (server_thread, 5000) == WAIT_TIMEOUT) {
+		::CancelSynchronousIo (server_thread);
+		::WaitForSingleObject (server_thread, 2000);
+	}
+	::CloseHandle (server_thread);
+	::CloseHandle (mcp.Pipe);
+	return ok;
+}
+
+
+bool
+AssistantAgentClass::Claude_Code_Check (const AssistantConnection &connection, std::vector<std::string> &models,
+													 std::string &error)
+{
+	std::wstring claude = Find_Claude (connection);
+	if (claude.empty () || !File_Exists (claude)) {
+		error = "Claude Code (claude.exe) was not found";
+		return false;
+	}
+	models.clear ();
+	models.push_back ("claude-opus-5-5");
+	models.push_back ("claude-sonnet-5-5");
+	models.push_back ("claude-haiku-5-5");
+	models.push_back ("claude-fable-5-2");
+	models.push_back ("opus");
+	models.push_back ("sonnet");
+	return true;
+}

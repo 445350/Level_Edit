@@ -1,0 +1,90 @@
+// Renegade Level Editor rebuild. Licensed under the GNU GPL v3 with the additional
+// terms in LICENSE.md, like the rest of the Command & Conquer Renegade source.
+
+
+#if defined(_MSC_VER)
+#pragma once
+#endif
+
+#ifndef __ASSISTANT_PAGE_H
+#define __ASSISTANT_PAGE_H
+
+#include "AssistantAgent.h"
+
+
+class AssistantPageClass : public CDialog, public AssistantHostClass
+{
+public:
+	AssistantPageClass (CWnd *parent_wnd);
+	virtual ~AssistantPageClass (void);
+
+	void				Show (char kind, const std::string &utf8);
+	void				Status (const std::string &utf8);
+	void				Run_Tool (const AssistantToolCall &call, AssistantToolResult &result);
+
+protected:
+	virtual BOOL	OnInitDialog (void);
+	virtual BOOL	OnCommand (WPARAM wParam, LPARAM lParam);
+	virtual BOOL	PreTranslateMessage (MSG *msg);
+	virtual LRESULT WindowProc (UINT message, WPARAM wParam, LPARAM lParam);
+	virtual void	OnOK (void)			{}
+	virtual void	OnCancel (void)	{}
+
+	afx_msg void	OnSize (UINT type, int cx, int cy);
+	afx_msg void	OnDestroy (void);
+	DECLARE_MESSAGE_MAP ()
+
+private:
+	void				Layout (void);
+	void				Fill_Connections (void);
+	void				Update_Buttons (void);
+	void				Update_Idle_Status (void);
+	void				Append (const std::wstring &text);
+	void				Append_Utf8 (char kind, const std::string &utf8);
+	void				On_Send (void);
+	void				On_Stop (void);
+	void				On_Undo_Reply (void);
+	void				On_New_Chat (void);
+	void				On_Settings (void);
+	void				Wait_For_Worker (DWORD timeout_ms);
+
+	void				Test_Start (void);
+	void				Test_Log (const std::string &line);
+	void				Test_Finish (void);
+	void				Test_Show_Page (void);
+	void				Test_Screenshot (const std::string &path);
+
+	static UINT __cdecl	Worker_Proc (LPVOID param);
+
+	HWND						Control (int id)	{ return ::GetDlgItem (m_hWnd, id); }
+
+	AssistantSettingsClass	Settings;
+	AssistantAgentClass		Agent;
+
+	HANDLE						Worker;
+	volatile long				Busy;
+	volatile long				Closing;
+	AssistantConnection		TurnConnection;
+	std::string					TurnKey;
+	std::string					TurnText;
+	int							TurnSteps;
+
+	int							UndoBefore;
+	int							PresetUndoBefore;
+	int							UndoAfter;
+	int							PresetUndoAfter;
+
+	std::vector<BYTE>			Template;
+
+	std::string					TestSpec;
+	std::string					TestOut;
+	std::string					TestLog;
+	std::string					TestKey;
+	bool							TestKeyGiven;
+	DWORD							TestStarted;
+	int							TestUndoBeforeKeys;
+	char							LastKind;
+};
+
+
+#endif

@@ -1,0 +1,774 @@
+// Renegade Level Editor rebuild. Licensed under the GNU GPL v3 with the additional
+// terms in LICENSE.md, like the rest of the Command & Conquer Renegade source.
+
+
+#include "stdafx.h"
+#include "AssistantAgent.h"
+#include "editorbatch.h"
+#include "editorcommands.h"
+#include "leveledit.h"
+#include "leveleditdoc.h"
+#include "sceneeditor.h"
+#include "node.h"
+#include "preset.h"
+#include "utils.h"
+#include "camera.h"
+#include <stdio.h>
+#include <math.h>
+#include <algorithm>
+
+using namespace AssistantNet;
+
+
+enum
+{
+	TOOL_READ_ONLY		= 0x01,
+	TOOL_WRITES_FILES	= 0x02,
+	TOOL_LONG			= 0x04,
+	TOOL_UNDOABLE		= 0x08,
+	TOOL_REPLACES		= 0x10
+};
+
+struct ToolInfoStruct
+{
+	const char *	Name;
+	const char *	Description;
+	const char *	Schema;
+	int				Flags;
+};
+
+#define ID_OR_NAME	"{\"type\":[\"integer\",\"string\"],\"description\":\"Object (node) ID, or the object name\"}"
+#define IDS			"{\"type\":\"array\",\"items\":{\"type\":[\"integer\",\"string\"]},\"minItems\":1,\"description\":\"Object (node) IDs, or object names\"}"
+#define PATH			"{\"type\":\"string\",\"description\":\"File path; relative paths are relative to the editor folder\"}"
+#define NUM			"{\"type\":\"number\"}"
+#define VEC			"{\"type\":\"array\",\"items\":{\"type\":\"number\"},\"minItems\":3,\"maxItems\":3}"
+#define OBJ(props, req)	"{\"type\":\"object\",\"properties\":{" props "},\"required\":[" req "],\"additionalProperties\":false}"
+
+static const ToolInfoStruct Tools[] =
+{
+	{ "editor_status", "Editor state: open level, modified flag, undo steps, preset changes.",
+		OBJ ("", ""), TOOL_READ_ONLY },
+
+	{ "editor_command", "Run one raw editor command line (the -run script language; 'help' lists the commands). "
+		"Use the dedicated tools when one exists.",
+		OBJ ("\"line\":{\"type\":\"string\"}", "\"line\""), 0 },
+
+	{ "level_open", "Open a level (.lvl) as File > Open does. Returns object counts and pathfind state.",
+		OBJ ("\"path\":" PATH, "\"path\""), TOOL_REPLACES },
+
+	{ "level_new", "Start a new empty level.",
+		OBJ ("", ""), TOOL_REPLACES },
+
+	{ "level_save", "Save the level (to its own file, or to path, which becomes the level's file).",
+		OBJ ("\"path\":" PATH, ""), TOOL_WRITES_FILES },
+
+	{ "level_save_copy", "Save a copy of the level to path; the open level keeps its file name.",
+		OBJ ("\"path\":" PATH, "\"path\""), TOOL_WRITES_FILES },
+
+	{ "level_info", "Describe the open level: file, package, object counts by type, pathfind sectors.",
+		OBJ ("", ""), TOOL_READ_ONLY },
+
+	{ "level_check", "Run Check Level: missing presets, duplicate IDs and objects, bad positions, missing pathfind "
+		"or VIS data. Returns the problems.",
+		OBJ ("", ""), TOOL_READ_ONLY },
+
+	{ "level_export", "Export: 'game' (the .ldd/.lsd files the game loads; give a path ending in .mix for one "
+		"playable map file with the level, its assets, temp presets and include files), 'json' (one object per line, "
+		"diff-friendly), 'pathfind' or 'vis' data.",
+		OBJ ("\"kind\":{\"type\":\"string\",\"enum\":[\"game\",\"json\",\"pathfind\",\"vis\"]},\"path\":" PATH, "\"kind\",\"path\""),
+		TOOL_WRITES_FILES },
+
+	{ "objects_list", "List objects in the level (id, name, type, preset, position). Filter by type (terrain, tile, "
+		"object, zone, waypath, sound, spawner, vis_point, pathfind_start, building, ...), name or preset text; "
+		"paged with offset and limit (default 100).",
+		OBJ ("\"type\":{\"type\":\"string\"},\"contains\":{\"type\":\"string\"},\"offset\":{\"type\":\"integer\",\"minimum\":0},"
+			  "\"limit\":{\"type\":\"integer\",\"minimum\":1}", ""), TOOL_READ_ONLY },
+
+	{ "object_get", "Everything about one object (by node ID or name).",
+		OBJ ("\"id\":" ID_OR_NAME, "\"id\""), TOOL_READ_ONLY },
+
+	{ "object_place", "Place a preset (name or ID) at x y z (metres, Z is up) with an optional heading in degrees. "
+		"Undoable.",
+		OBJ ("\"preset\":{\"type\":[\"string\",\"integer\"]},\"x\":" NUM ",\"y\":" NUM ",\"z\":" NUM ",\"heading_deg\":" NUM,
+			  "\"preset\",\"x\",\"y\",\"z\""), TOOL_UNDOABLE },
+
+	{ "objects_move", "Move objects by an offset in metres. Undoable.",
+		OBJ ("\"ids\":" IDS ",\"dx\":" NUM ",\"dy\":" NUM ",\"dz\":" NUM, "\"ids\",\"dx\",\"dy\",\"dz\""), TOOL_UNDOABLE },
+
+	{ "object_set_position", "Put one object at x y z (and optionally a heading in degrees). Undoable.",
+		OBJ ("\"id\":" ID_OR_NAME ",\"x\":" NUM ",\"y\":" NUM ",\"z\":" NUM ",\"heading_deg\":" NUM,
+			  "\"id\",\"x\",\"y\",\"z\""), TOOL_UNDOABLE },
+
+	{ "object_rename", "Rename an object. Undoable.",
+		OBJ ("\"id\":" ID_OR_NAME ",\"name\":{\"type\":\"string\"}", "\"id\",\"name\""), TOOL_UNDOABLE },
+
+	{ "object_comment", "Set an object's comments. Undoable.",
+		OBJ ("\"id\":" ID_OR_NAME ",\"text\":{\"type\":\"string\"}", "\"id\",\"text\""), TOOL_UNDOABLE },
+
+	{ "object_add_script", "Attach a game script to an object instance, for example Test_Cinematic with the "
+		"cinematic's .txt file name. Params are the script's parameters in order, separated by commas.",
+		OBJ ("\"id\":" ID_OR_NAME ",\"script\":{\"type\":\"string\"},\"params\":{\"type\":\"string\"}", "\"id\",\"script\""), 0 },
+
+	{ "level_include", "Add a file (or a mask such as Cinematics\\*.txt, relative to the package's data folder) to "
+		"the files packed into an exported .mix, for example cinematic scripts. Returns the include list.",
+		OBJ ("\"file\":{\"type\":\"string\"}", ""), 0 },
+
+	{ "objects_delete", "Delete objects. Undoable.",
+		OBJ ("\"ids\":" IDS, "\"ids\""), TOOL_UNDOABLE },
+
+	{ "objects_drop", "Drop objects onto the surface below them, optionally aligned to it. Undoable.",
+		OBJ ("\"ids\":" IDS ",\"align\":{\"type\":\"boolean\"}", "\"ids\""), TOOL_UNDOABLE },
+
+	{ "objects_select", "Select objects in the editor so the user sees them (and before render_view).",
+		OBJ ("\"ids\":" IDS, "\"ids\""), 0 },
+
+	{ "undo", "Undo object edits (place, move, delete, rename, ...).",
+		OBJ ("\"steps\":{\"type\":\"integer\",\"minimum\":1}", ""), 0 },
+
+	{ "redo", "Redo object edits.",
+		OBJ ("\"steps\":{\"type\":\"integer\",\"minimum\":1}", ""), 0 },
+
+	{ "presets_list", "Find presets whose name or class contains text (id, name, class, parent).",
+		OBJ ("\"contains\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\",\"minimum\":1}", ""), TOOL_READ_ONLY },
+
+	{ "preset_get", "One preset with all its parameters (values, types, enum choices, scripts).",
+		OBJ ("\"preset\":{\"type\":[\"string\",\"integer\"]}", "\"preset\""), TOOL_READ_ONLY },
+
+	{ "preset_set", "Change one preset parameter (by name or index). Values: numbers, true/false, text, 'x y z' for "
+		"vectors and colours, degrees for angles, enum name or value, preset name or ID for definition references. "
+		"Objects using the preset are rebuilt. Undo with preset_undo.",
+		OBJ ("\"preset\":{\"type\":[\"string\",\"integer\"]},\"parameter\":{\"type\":[\"string\",\"integer\"]},"
+			  "\"value\":{\"type\":[\"string\",\"number\",\"boolean\"]}", "\"preset\",\"parameter\",\"value\""), 0 },
+
+	{ "preset_undo", "Undo the last preset_set.", OBJ ("", ""), 0 },
+
+	{ "preset_redo", "Redo the last undone preset_set.", OBJ ("", ""), 0 },
+
+	{ "presets_save", "Write changed presets to the mod package (objects.ddb and the level's temporary presets).",
+		OBJ ("", ""), TOOL_WRITES_FILES },
+
+	{ "pathfind_generate", "Generate pathfind data (sectors and portals). Can take minutes.",
+		OBJ ("", ""), TOOL_LONG },
+
+	{ "vis_generate", "Generate VIS: reset, uniform samples at the granularity (metres, default 1), manual and light "
+		"VIS, as VIS > Generate does. Can take minutes.",
+		OBJ ("\"granularity\":{\"type\":\"number\",\"exclusiveMinimum\":0}", ""), TOOL_LONG },
+
+	{ "vis_check", "VIS checker: bots on every walkable spot (spacing metres, default 4, needs pathfind) with the "
+		"game's cameras; reports cameras that would miss objects and the worst spots. fix=true adds VIS samples until "
+		"none fail (kept in <level>.visfix). Can take minutes.",
+		OBJ ("\"spacing\":{\"type\":\"number\",\"minimum\":0.5},\"fix\":{\"type\":\"boolean\"},\"rows\":{\"type\":\"integer\",\"minimum\":0}", ""),
+		TOOL_LONG },
+
+	{ "render_view", "Render the editor's 3D view to a picture and look at it. Optionally from a camera position "
+		"looking at a target (the editor's camera is put back afterwards).",
+		OBJ ("\"camera\":" VEC ",\"target\":" VEC, ""), TOOL_READ_ONLY },
+
+	{ "strings_export", "Export the strings table for translation as UTF-8 CSV.",
+		OBJ ("\"path\":" PATH ",\"language\":{\"type\":\"integer\",\"minimum\":0}", "\"path\""), TOOL_WRITES_FILES },
+
+	{ "strings_import", "Import translated strings from a CSV made by strings_export.",
+		OBJ ("\"path\":" PATH ",\"language\":{\"type\":\"integer\",\"minimum\":0}", "\"path\""), TOOL_WRITES_FILES },
+};
+
+static const int ToolCount = sizeof (Tools) / sizeof (Tools[0]);
+
+
+int
+AssistantToolsClass::Count (void)
+{
+	return ToolCount;
+}
+
+
+static AJson
+Schema_Of (const ToolInfoStruct &tool)
+{
+	AJson schema;
+	std::string error;
+	AJson::Parse (tool.Schema, schema, error);
+	return schema;
+}
+
+
+AJson
+AssistantToolsClass::Anthropic_Tools (void)
+{
+	AJson list = AJson::Make_Array ();
+	for (int index = 0; index < ToolCount; index ++) {
+		AJson tool = AJson::Make_Object ();
+		tool.Set ("name", AJson::Make_String (Tools[index].Name));
+		tool.Set ("description", AJson::Make_String (Tools[index].Description));
+		tool.Set ("input_schema", Schema_Of (Tools[index]));
+		list.Add (tool);
+	}
+	return list;
+}
+
+
+AJson
+AssistantToolsClass::Responses_Tools (void)
+{
+	AJson list = AJson::Make_Array ();
+	for (int index = 0; index < ToolCount; index ++) {
+		AJson tool = AJson::Make_Object ();
+		tool.Set ("type", AJson::Make_String ("function"));
+		tool.Set ("name", AJson::Make_String (Tools[index].Name));
+		tool.Set ("description", AJson::Make_String (Tools[index].Description));
+		tool.Set ("parameters", Schema_Of (Tools[index]));
+		list.Add (tool);
+	}
+	return list;
+}
+
+
+AJson
+AssistantToolsClass::Chat_Tools (void)
+{
+	AJson list = AJson::Make_Array ();
+	for (int index = 0; index < ToolCount; index ++) {
+		AJson function = AJson::Make_Object ();
+		function.Set ("name", AJson::Make_String (Tools[index].Name));
+		function.Set ("description", AJson::Make_String (Tools[index].Description));
+		function.Set ("parameters", Schema_Of (Tools[index]));
+		AJson tool = AJson::Make_Object ();
+		tool.Set ("type", AJson::Make_String ("function"));
+		tool.Set ("function", function);
+		list.Add (tool);
+	}
+	return list;
+}
+
+
+static const ToolInfoStruct *
+Find_Tool (const std::string &name)
+{
+	for (int index = 0; index < ToolCount; index ++) {
+		if (name == Tools[index].Name) {
+			return &Tools[index];
+		}
+	}
+	return NULL;
+}
+
+
+class ToolErrorClass
+{
+public:
+	ToolErrorClass (const std::string &text) : Text (text) {}
+	std::string Text;
+};
+
+
+static std::string
+Token (const AJson *value, const char *name)
+{
+	if (value == NULL) {
+		throw ToolErrorClass (std::string (name) + " is missing");
+	}
+	std::string text;
+	if (value->Is_String ()) {
+		text = Utf8_To_Ansi (value->String);
+	} else if (value->Is_Number ()) {
+		text = value->Dump ();
+	} else if (value->Type == AJson::JBOOL) {
+		text = value->Bool ? "true" : "false";
+	} else {
+		throw ToolErrorClass (std::string (name) + " must be text or a number");
+	}
+
+	if (text.find_first_of ("\"\r\n") != std::string::npos) {
+		throw ToolErrorClass ("values cannot contain double quotes or line breaks");
+	}
+	if (text.empty () || text.find_first_of (" \t#") != std::string::npos) {
+		return "\"" + text + "\"";
+	}
+	return text;
+}
+
+static std::string
+Number_Token (const AJson &args, const char *name)
+{
+	const AJson *value = args.Get (name);
+	if (value == NULL || !value->Is_Number ()) {
+		throw ToolErrorClass (std::string (name) + " must be a number");
+	}
+	char buffer[64];
+	if (value->Is_Integer ()) {
+		::sprintf (buffer, "%d", (int)value->Number);
+	} else {
+		::sprintf (buffer, "%.9g", value->Number);
+	}
+	return buffer;
+}
+
+static std::string
+Ids_Tokens (const AJson &args)
+{
+	const AJson *ids = args.Get ("ids");
+	if (ids == NULL || !ids->Is_Array () || ids->Items.empty ()) {
+		throw ToolErrorClass ("ids must be a list of object IDs or names");
+	}
+	std::string text;
+	for (size_t index = 0; index < ids->Items.size (); index ++) {
+		text += " " + Token (&ids->Items[index], "ids");
+	}
+	return text;
+}
+
+static int
+Int_Arg (const AJson &args, const char *name, int def)
+{
+	const AJson *value = args.Get (name);
+	return (value != NULL && value->Is_Number ()) ? (int)value->Number : def;
+}
+
+
+static bool
+Run_Line (const std::string &line, std::string &result, std::string &error)
+{
+	std::string ansi_result;
+	std::string ansi_error;
+	bool ok = EditorBatchClass::Run_Command (line.c_str (), ansi_result, ansi_error);
+	result = Ansi_To_Utf8 (ansi_result);
+	error = Ansi_To_Utf8 (ansi_error);
+	if (!ok && error.empty ()) {
+		error = "the command failed";
+	}
+	return ok;
+}
+
+static std::string
+Run_Or_Throw (const std::string &line)
+{
+	std::string result;
+	std::string error;
+	if (!Run_Line (line, result, error)) {
+		throw ToolErrorClass (error);
+	}
+	return result.empty () ? std::string ("null") : result;
+}
+
+
+static bool
+Ask_User (const std::string &question_utf8)
+{
+	std::wstring text = Utf8_To_Wide (question_utf8);
+	HWND owner = (::AfxGetMainWnd () != NULL) ? ::AfxGetMainWnd ()->m_hWnd : NULL;
+	return ::MessageBoxW (owner, text.c_str (), L"Assistant", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+}
+
+static std::string
+Describe_Request (const AssistantToolCall &call)
+{
+	const AJson &args = call.Arguments;
+	if (call.Name == "level_save") {
+		return "save the level" + (args.Has ("path") ? " as " + args.Get_String ("path") : std::string ());
+	} else if (call.Name == "level_save_copy") {
+		return "save a copy of the level as " + args.Get_String ("path");
+	} else if (call.Name == "level_export") {
+		return "export " + args.Get_String ("kind") + " data to " + args.Get_String ("path");
+	} else if (call.Name == "presets_save") {
+		return "save the changed presets to the mod package";
+	} else if (call.Name == "pathfind_generate") {
+		return "generate pathfind data (this can take minutes)";
+	} else if (call.Name == "vis_generate") {
+		return "generate VIS (this can take minutes)";
+	} else if (call.Name == "vis_check") {
+		return std::string ("run the VIS checker") + (args.Get_Bool ("fix") ? " and add VIS samples" : "") + " (this can take minutes)";
+	} else if (call.Name == "strings_export") {
+		return "export the strings table to " + args.Get_String ("path");
+	} else if (call.Name == "strings_import") {
+		return "import strings from " + args.Get_String ("path");
+	} else if (call.Name == "editor_command") {
+		return "run the editor command: " + args.Get_String ("line");
+	}
+	return call.Name + " " + call.ArgumentsText;
+}
+
+
+static bool
+Is_Read_Only_Command (const std::string &line)
+{
+	std::string first = line.substr (0, line.find_first_of (" \t"));
+	std::transform (first.begin (), first.end (), first.begin (), ::tolower);
+	static const char *read_only[] = { "help", "describe", "list", "status", "presets", "preset", "groups", "echo" };
+	for (int index = 0; index < (int)(sizeof (read_only) / sizeof (read_only[0])); index ++) {
+		if (first == read_only[index]) {
+			return true;
+		}
+	}
+	return false;
+}
+
+
+static std::string
+Run_Tool_Body (const AssistantToolCall &call, const ToolInfoStruct &tool, bool confirm_writes, AssistantToolResult &result)
+{
+	const AJson &args = call.Arguments;
+	const std::string &name = call.Name;
+
+	bool ask = confirm_writes && ((tool.Flags & (TOOL_WRITES_FILES | TOOL_LONG)) != 0);
+	if (name == "editor_command") {
+		std::string line = args.Get_String ("line");
+		if (line.find_first_of ("\r\n") != std::string::npos) {
+			throw ToolErrorClass ("one command line only");
+		}
+		std::string first = line.substr (0, line.find_first_of (" \t"));
+		if (::_stricmp (first.c_str (), "quit") == 0 || ::_stricmp (first.c_str (), "debug-crash") == 0) {
+			throw ToolErrorClass ("that command is not available to the assistant");
+		}
+		ask = confirm_writes && !Is_Read_Only_Command (line);
+	}
+	if (ask && !Ask_User ("The assistant wants to " + Describe_Request (call) + ".\n\nAllow it?")) {
+		throw ToolErrorClass ("the user said no to this; ask them what they want instead");
+	}
+
+	if ((tool.Flags & TOOL_REPLACES) != 0) {
+		CLevelEditDoc *doc = ::Get_Current_Document ();
+		if (doc != NULL && doc->IsModified () && !doc->SaveModified ()) {
+			throw ToolErrorClass ("the user cancelled (the open level has unsaved changes)");
+		}
+	}
+
+	if (name == "editor_status") {
+		return Run_Or_Throw ("status");
+	} else if (name == "editor_command") {
+		return Run_Or_Throw (Utf8_To_Ansi (args.Get_String ("line")));
+	} else if (name == "level_open") {
+		return Run_Or_Throw ("open " + Token (args.Get ("path"), "path"));
+	} else if (name == "level_new") {
+		return Run_Or_Throw ("new");
+	} else if (name == "level_save") {
+		return Run_Or_Throw ("save" + (args.Has ("path") ? " " + Token (args.Get ("path"), "path") : std::string ()));
+	} else if (name == "level_save_copy") {
+		return Run_Or_Throw ("save-copy " + Token (args.Get ("path"), "path"));
+	} else if (name == "level_info") {
+		return Run_Or_Throw ("describe");
+	} else if (name == "level_check") {
+		std::string problems;
+		std::string error;
+		bool ok = Run_Line ("check", problems, error);
+		if (!ok && problems.empty ()) {
+			throw ToolErrorClass (error);
+		}
+		return "{\"problems\":" + (problems.empty () ? std::string ("[]") : problems) + ",\"summary\":" +
+			AJson::Quote (ok ? "no errors" : error) + "}";
+	} else if (name == "level_export") {
+		std::string kind = args.Get_String ("kind");
+		std::string command;
+		if (kind == "game") {
+			command = "export-game";
+		} else if (kind == "json") {
+			command = "export-json";
+		} else if (kind == "pathfind") {
+			command = "export-pathfind";
+		} else if (kind == "vis") {
+			command = "export-vis";
+		} else {
+			throw ToolErrorClass ("kind must be game, json, pathfind or vis");
+		}
+		Run_Or_Throw (command + " " + Token (args.Get ("path"), "path"));
+		return "{\"exported\":" + AJson::Quote (kind) + ",\"path\":" + AJson::Quote (args.Get_String ("path")) + "}";
+	} else if (name == "objects_list") {
+		std::string command = "list" + (args.Has ("type") ? " " + Token (args.Get ("type"), "type") : std::string ());
+		std::string text = Run_Or_Throw (command);
+		AJson objects;
+		std::string error;
+		if (!AJson::Parse (text, objects, error) || !objects.Is_Array ()) {
+			throw ToolErrorClass ("the object list could not be read: " + error);
+		}
+		std::string contains = args.Get_String ("contains");
+		std::transform (contains.begin (), contains.end (), contains.begin (), ::tolower);
+		int offset = Int_Arg (args, "offset", 0);
+		int limit = Int_Arg (args, "limit", 100);
+		AJson page = AJson::Make_Array ();
+		int total = 0;
+		for (size_t index = 0; index < objects.Items.size (); index ++) {
+			if (!contains.empty ()) {
+				std::string dump = objects.Items[index].Dump ();
+				std::transform (dump.begin (), dump.end (), dump.begin (), ::tolower);
+				if (dump.find (contains) == std::string::npos) {
+					continue;
+				}
+			}
+			if (total >= offset && total < offset + limit) {
+				page.Add (objects.Items[index]);
+			}
+			total ++;
+		}
+		AJson answer = AJson::Make_Object ();
+		answer.Set ("total", AJson::Make_Number (total));
+		answer.Set ("offset", AJson::Make_Number (offset));
+		answer.Set ("objects", page);
+		return answer.Dump ();
+	} else if (name == "object_get") {
+		return Run_Or_Throw ("describe " + Token (args.Get ("id"), "id"));
+	} else if (name == "object_place") {
+		std::string command = "place " + Token (args.Get ("preset"), "preset") + " " + Number_Token (args, "x") + " " +
+			Number_Token (args, "y") + " " + Number_Token (args, "z");
+		if (args.Has ("heading_deg")) {
+			command += " " + Number_Token (args, "heading_deg");
+		}
+		return Run_Or_Throw (command);
+	} else if (name == "objects_move") {
+		Run_Or_Throw ("move " + Number_Token (args, "dx") + " " + Number_Token (args, "dy") + " " + Number_Token (args, "dz") +
+			Ids_Tokens (args));
+		return "{\"moved\":" + AJson::Make_Number ((double)args.Get ("ids")->Items.size ()).Dump () + "}";
+	} else if (name == "object_set_position") {
+		std::string command = "set-position " + Token (args.Get ("id"), "id") + " " + Number_Token (args, "x") + " " +
+			Number_Token (args, "y") + " " + Number_Token (args, "z");
+		if (args.Has ("heading_deg")) {
+			command += " " + Number_Token (args, "heading_deg");
+		}
+		return Run_Or_Throw (command);
+	} else if (name == "object_rename") {
+		Run_Or_Throw ("rename " + Token (args.Get ("id"), "id") + " " + Token (args.Get ("name"), "name"));
+		return "{\"renamed\":true}";
+	} else if (name == "object_comment") {
+		Run_Or_Throw ("comment " + Token (args.Get ("id"), "id") + " " + Token (args.Get ("text"), "text"));
+		return "{\"commented\":true}";
+	} else if (name == "object_add_script") {
+		std::string command = "add-script " + Token (args.Get ("id"), "id") + " " + Token (args.Get ("script"), "script");
+		if (args.Has ("params")) {
+			command += " " + Token (args.Get ("params"), "params");
+		}
+		return Run_Or_Throw (command);
+	} else if (name == "level_include") {
+		return Run_Or_Throw ("include" + (args.Has ("file") ? " " + Token (args.Get ("file"), "file") : std::string ()));
+	} else if (name == "objects_delete") {
+		return "{\"deleted\":" + Run_Or_Throw ("delete" + Ids_Tokens (args)) + "}";
+	} else if (name == "objects_drop") {
+		Run_Or_Throw ("drop" + Ids_Tokens (args) + (args.Get_Bool ("align") ? " align" : ""));
+		return "{\"dropped\":true}";
+	} else if (name == "objects_select") {
+		Run_Or_Throw ("select" + Ids_Tokens (args));
+		return "{\"selected\":true}";
+	} else if (name == "undo" || name == "redo") {
+		int steps = Int_Arg (args, "steps", 1);
+		for (int index = 0; index < steps; index ++) {
+			Run_Or_Throw (name);
+		}
+		char text[64];
+		::sprintf (text, "{\"%s\":%d}", (name == "undo") ? "undone" : "redone", steps);
+		return text;
+	} else if (name == "presets_list") {
+		char limit[32];
+		::sprintf (limit, " %d", Int_Arg (args, "limit", 100));
+		AJson contains = AJson::Make_String (args.Get_String ("contains"));
+		return Run_Or_Throw ("presets " + Token (&contains, "contains") + limit);
+	} else if (name == "preset_get") {
+		return Run_Or_Throw ("preset " + Token (args.Get ("preset"), "preset"));
+	} else if (name == "preset_set") {
+		return Run_Or_Throw ("set-preset " + Token (args.Get ("preset"), "preset") + " " + Token (args.Get ("parameter"), "parameter") +
+			" " + Token (args.Get ("value"), "value"));
+	} else if (name == "preset_undo") {
+		return Run_Or_Throw ("preset-undo");
+	} else if (name == "preset_redo") {
+		return Run_Or_Throw ("preset-redo");
+	} else if (name == "presets_save") {
+		return "{\"saved\":" + Run_Or_Throw ("save-presets") + "}";
+	} else if (name == "pathfind_generate") {
+		return Run_Or_Throw ("pathfind");
+	} else if (name == "vis_generate") {
+		char text[64];
+		::sprintf (text, "vis %.9g", args.Get_Number ("granularity", 1));
+		return Run_Or_Throw (text);
+	} else if (name == "vis_check") {
+		char text[96];
+		::sprintf (text, "vis-check %.9g%s %d", args.Get_Number ("spacing", 4), args.Get_Bool ("fix") ? " fix" : "",
+			Int_Arg (args, "rows", 20));
+		return Run_Or_Throw (text);
+	} else if (name == "render_view") {
+		const AJson *camera = args.Get ("camera");
+		const AJson *target = args.Get ("target");
+		if ((camera != NULL) != (target != NULL)) {
+			throw ToolErrorClass ("give both camera and target, or neither");
+		}
+		char temp[MAX_PATH] = { 0 };
+		::GetTempPathA (MAX_PATH, temp);
+		std::string folder = std::string (temp) + "RenegadeLevelEditorAssistant";
+		::CreateDirectoryA (folder.c_str (), NULL);
+		char file_name[64];
+		::sprintf (file_name, "\\view-%lu.jpg", ::GetTickCount ());
+		std::string path = folder + file_name;
+
+		std::string command = "render \"" + path + "\"";
+		if (camera != NULL) {
+			if (!camera->Is_Array () || camera->Items.size () != 3 || !target->Is_Array () || target->Items.size () != 3) {
+				throw ToolErrorClass ("camera and target must be [x, y, z]");
+			}
+			for (int index = 0; index < 3; index ++) {
+				command += " " + camera->Items[index].Dump ();
+			}
+			for (int index = 0; index < 3; index ++) {
+				command += " " + target->Items[index].Dump ();
+			}
+		}
+		Run_Or_Throw (command);
+
+		std::string bytes;
+		FILE *file = ::fopen (path.c_str (), "rb");
+		if (file != NULL) {
+			char buffer[65536];
+			size_t read = 0;
+			while ((read = ::fread (buffer, 1, sizeof (buffer), file)) > 0) {
+				bytes.append (buffer, read);
+			}
+			::fclose (file);
+		}
+		char keep[MAX_PATH] = { 0 };
+		if (!bytes.empty () && ::GetEnvironmentVariableA ("RENEGADE_ASSISTANT_KEEP_RENDERS", keep, MAX_PATH) > 0) {
+			static int kept = 0;
+			char kept_name[MAX_PATH + 32];
+			::sprintf (kept_name, "%s\\view-%02d.jpg", keep, ++ kept);
+			::CopyFileA (path.c_str (), kept_name, FALSE);
+		}
+		::DeleteFileA (path.c_str ());
+		if (bytes.empty ()) {
+			throw ToolErrorClass ("the view could not be rendered");
+		}
+		result.ImageBase64 = Base64 (bytes);
+		char text[96];
+		::sprintf (text, "{\"rendered\":true,\"bytes\":%u}", (unsigned)bytes.size ());
+		return text;
+	} else if (name == "strings_export") {
+		char lang[32];
+		::sprintf (lang, " %d", Int_Arg (args, "language", 1));
+		Run_Or_Throw ("export-strings " + Token (args.Get ("path"), "path") + lang);
+		return "{\"exported\":true}";
+	} else if (name == "strings_import") {
+		char lang[32];
+		::sprintf (lang, " %d", Int_Arg (args, "language", 1));
+		Run_Or_Throw ("import-strings " + Token (args.Get ("path"), "path") + lang);
+		return "{\"imported\":true}";
+	}
+
+	throw ToolErrorClass ("unknown tool " + name);
+}
+
+
+void
+AssistantToolsClass::Run (const AssistantToolCall &call, bool confirm_writes, AssistantToolResult &result)
+{
+	result.CallId = call.Id;
+	result.IsError = false;
+	result.Undoable = false;
+
+	const ToolInfoStruct *tool = Find_Tool (call.Name);
+	if (tool == NULL) {
+		result.IsError = true;
+		result.Text = "there is no tool called " + call.Name;
+		return ;
+	}
+	if (!call.Arguments.Is_Object ()) {
+		result.IsError = true;
+		result.Text = "the arguments must be a JSON object";
+		return ;
+	}
+
+	try {
+		result.Text = Run_Tool_Body (call, *tool, confirm_writes, result);
+		result.Undoable = ((tool->Flags & TOOL_UNDOABLE) != 0);
+	} catch (const ToolErrorClass &error) {
+		result.IsError = true;
+		result.Text = error.Text;
+	}
+
+	const size_t limit = 60000;
+	if (result.Text.size () > limit) {
+		char note[160];
+		::sprintf (note, "\n[cut at %u of %u characters: use filters, offset and limit for less]",
+			(unsigned)limit, (unsigned)result.Text.size ());
+		result.Text = result.Text.substr (0, limit) + note;
+	}
+	return ;
+}
+
+
+std::string
+AssistantToolsClass::System_Prompt (void)
+{
+	return
+		"You are the assistant inside the Command & Conquer Renegade Level Editor (Westwood's LevelEdit), working "
+		"with a level designer on Renegade maps. You change the level through the tools; every change appears in the "
+		"editor at once.\n\n"
+		"How the editor works:\n"
+		"- Units are metres. X and Y are horizontal and Z is up. Headings are degrees around Z.\n"
+		"- Objects (nodes) have numeric IDs that stay the same when the level is saved and loaded. Use IDs, not "
+		"names, when you can.\n"
+		"- Objects are made from presets (templates such as buildings, vehicles, spawners, sounds, zones). Find a "
+		"preset with presets_list before placing it; never guess a preset name.\n"
+		"- Object edits (place, move, set position, rename, comment, delete, drop) can be undone with Ctrl+Z; preset "
+		"changes with preset_undo. Saving, exporting and generating pathfind or VIS write files or take time, so only "
+		"do them when the user asks.\n"
+		"- To place things on the ground, place them a little above the surface and use objects_drop.\n"
+		"- render_view shows you the 3D view as a picture when you need to see the level.\n\n"
+		"Each user message may start with an [Editor context] block: the open level, the user's current selection and "
+		"where the camera is. \"This\", \"here\" and \"the selected ...\" usually mean that selection or that camera "
+		"position.\n\n"
+		"Work in small, checkable steps. Before changing many objects, say what you will do. If a tool fails, read the "
+		"error and fix the call instead of repeating it. Keep replies short and plain; say what you changed, with "
+		"object IDs.";
+}
+
+
+std::string
+AssistantToolsClass::Editor_Context (void)
+{
+	std::string text = "[Editor context]\n";
+	CLevelEditDoc *doc = ::Get_Current_Document ();
+	if (doc == NULL || ::Get_Scene_Editor () == NULL) {
+		return text + "No level is open.\n[/Editor context]\n\n";
+	}
+
+	std::string level = Ansi_To_Utf8 (EditorCommandsClass::Describe_Level (false));
+	if (level.size () > 4000) {
+		level = level.substr (0, 4000) + "...";
+	}
+	text += "Level: " + level + "\n";
+
+	NODE_LIST selection;
+	EditorCommandsClass::Get_Selection (selection);
+	char line[256];
+	::sprintf (line, "Selection: %d object(s)\n", selection.Count ());
+	text += line;
+	for (int index = 0; index < selection.Count () && index < 25; index ++) {
+		JsonWriterClass json;
+		EditorCommandsClass::Describe_Node (json, selection[index], false);
+		text += "  " + Ansi_To_Utf8 (json.Get_Text ()) + "\n";
+	}
+	if (selection.Count () > 25) {
+		text += "  (more not shown)\n";
+	}
+
+	CameraClass *camera = ::Get_Scene_Editor ()->Get_Render_Camera ();
+	if (camera != NULL) {
+		Matrix3D tm = camera->Get_Transform ();
+		Vector3 pos = tm.Get_Translation ();
+		Vector3 forward = -tm.Get_Z_Vector ();
+		::sprintf (line, "Camera: at (%.1f, %.1f, %.1f) looking along (%.2f, %.2f, %.2f)\n",
+			pos.X, pos.Y, pos.Z, forward.X, forward.Y, forward.Z);
+		text += line;
+	}
+	return text + "[/Editor context]\n\n";
+}
+
+
+void
+AssistantToolsClass::Undo_Counts (int &undo, int &preset_undo)
+{
+	undo = 0;
+	preset_undo = 0;
+	std::string result;
+	std::string error;
+	if (!Run_Line ("status", result, error)) {
+		return ;
+	}
+	AJson status;
+	if (AJson::Parse (result, status, error)) {
+		undo = (int)status.Get_Number ("undo_steps", 0);
+		preset_undo = (int)status.Get_Number ("preset_undo_steps", 0);
+	}
+	return ;
+}

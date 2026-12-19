@@ -1,0 +1,2 @@
+# Keep the original bytes (many files are Latin-1 with CRLF line endings).
+* -text
