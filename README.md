@@ -5,10 +5,6 @@
 A modernised build of Westwood's Level Editor (LevelEdit) for Command & Conquer
 Renegade.
 
-This is the editor only. It edits Renegade maps and needs your own copy of the
-game for its data (`always.dat` and friends). It does not include or replace the
-game.
-
 ## What is new compared with the original editor
 
 **Speed**
