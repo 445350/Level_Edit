@@ -49,10 +49,15 @@ game.
 17. High-DPI screens are supported, and presets the game can't find a model for are
     refused instead of crashing the editor.
 
-## Download
+## Releases
 
-Ready-made builds are linked from the Releases page. Unzip anywhere and start
-`LevelEdit.exe`. See `RELEASE-README.txt` in the zip for first-run steps.
+### Windows
+
+Download the latest build from
+https://renegadeneverdies.com/downloads-library/level-editor/
+
+It's portable: unzip it anywhere and start `LevelEdit.exe`. It uses the game data
+from your Renegade install. See `RELEASE-README.txt` in the zip for first-run steps.
 
 ## Building
 
