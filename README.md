@@ -3,8 +3,7 @@
 [![Download v0.9.0](https://img.shields.io/badge/Download-v0.9.0-blue?logo=windows)](https://renegadeneverdies.com/downloads-library/level-editor/)
 
 A modernised build of Westwood's Level Editor (LevelEdit) for Command & Conquer
-Renegade, made from the source code EA released under the GPL. It builds with
-Visual Studio 2022 and runs on current Windows without administrator rights.
+Renegade.
 
 This is the editor only. It edits Renegade maps and needs your own copy of the
 game for its data (`always.dat` and friends). It does not include or replace the
