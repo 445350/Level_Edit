@@ -291,6 +291,26 @@ ZoneNodeClass::On_Vertex_Drag
 
 /////////////////////////////////////////////////////////////////
 //
+//
+/////////////////////////////////////////////////////////////////
+void
+ZoneNodeClass::Set_Size (const Vector3 &size)
+{
+	m_CachedSize = size;
+	Box3DClass *box = (m_PhysObj != NULL) ? m_PhysObj->Get_Box () : NULL;
+	if (box != NULL) {
+		box->Set_Dimensions (size);
+		if (m_IsInScene) {
+			m_GrabHandles.Position_Around_Node (this);
+		}
+	}
+	Update_Zone_Obj ();
+	return ;
+}
+
+
+/////////////////////////////////////////////////////////////////
+//
 //	Update_Zone_Obj
 //
 /////////////////////////////////////////////////////////////////

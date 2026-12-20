@@ -92,6 +92,17 @@ static const ToolInfoStruct Tools[] =
 		OBJ ("\"preset\":{\"type\":[\"string\",\"integer\"]},\"x\":" NUM ",\"y\":" NUM ",\"z\":" NUM ",\"heading_deg\":" NUM,
 			  "\"preset\",\"x\",\"y\",\"z\""), TOOL_UNDOABLE },
 
+	{ "waypath_create", "Create a waypath (a route for harvesters, vehicles, infantry or aircraft) through a list of "
+		"points in order, [[x,y,z],...] in metres with Z up. Put the points at ground height on drivable terrain; "
+		"object_get on an existing waypath shows its points and flags. Use a waypath preset from presets_list (for example Vehicle Waypath Innate). "
+		"flags, when given, replace the preset's: two_way, looping, human, ground_vehicle, flying_vehicle, "
+		"innate_pathfind. Returns the path with its points. To change an existing path, delete it and create a new one. "
+		"Undoable (undo removes the whole path).",
+		OBJ ("\"preset\":{\"type\":[\"string\",\"integer\"]},"
+			  "\"points\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"array\",\"items\":" NUM ",\"minItems\":3,\"maxItems\":3}},"
+			  "\"flags\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"enum\":[\"two_way\",\"looping\",\"human\",\"ground_vehicle\",\"flying_vehicle\",\"innate_pathfind\"]}}",
+			  "\"preset\",\"points\""), TOOL_UNDOABLE },
+
 	{ "objects_move", "Move objects by an offset in metres. Undoable.",
 		OBJ ("\"ids\":" IDS ",\"dx\":" NUM ",\"dy\":" NUM ",\"dz\":" NUM, "\"ids\",\"dx\",\"dy\",\"dz\""), TOOL_UNDOABLE },
 
@@ -509,6 +520,38 @@ Run_Tool_Body (const AssistantToolCall &call, const ToolInfoStruct &tool, bool c
 			Number_Token (args, "y") + " " + Number_Token (args, "z");
 		if (args.Has ("heading_deg")) {
 			command += " " + Number_Token (args, "heading_deg");
+		}
+		return Run_Or_Throw (command);
+	} else if (name == "waypath_create") {
+		std::string command = "waypath " + Token (args.Get ("preset"), "preset");
+		const AJson *flags = args.Get ("flags");
+		if (flags != NULL && flags->Is_Array ()) {
+			std::string list;
+			for (size_t index = 0; index < flags->Items.size (); index ++) {
+				if (!flags->Items[index].Is_String ()) {
+					throw ToolErrorClass ("flags must be names");
+				}
+				list += (list.empty () ? "" : ",") + flags->Items[index].String;
+			}
+			command += " flags=" + list;
+		}
+		const AJson *points = args.Get ("points");
+		if (points == NULL || !points->Is_Array () || points->Items.empty ()) {
+			throw ToolErrorClass ("points must be a list of [x,y,z]");
+		}
+		for (size_t index = 0; index < points->Items.size (); index ++) {
+			const AJson &point = points->Items[index];
+			if (!point.Is_Array () || point.Items.size () != 3) {
+				throw ToolErrorClass ("each point must be [x,y,z]");
+			}
+			for (int axis = 0; axis < 3; axis ++) {
+				if (!point.Items[axis].Is_Number ()) {
+					throw ToolErrorClass ("point coordinates must be numbers");
+				}
+				char buffer[64];
+				::sprintf (buffer, " %.9g", point.Items[axis].Number);
+				command += buffer;
+			}
 		}
 		return Run_Or_Throw (command);
 	} else if (name == "objects_move") {

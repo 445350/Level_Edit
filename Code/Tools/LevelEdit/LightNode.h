@@ -144,6 +144,11 @@ public:
 	uint32		Get_Vis_Sector_ID (void) const		{ return m_VisSectorID; }
 	void			Set_Vis_Sector_ID (uint32 vis_id);
 
+	//
+	//
+	DefinitionClass *	Get_Instance_Settings (void)		{ return &m_InstanceSettings; }
+	void			Apply_Instance_Settings (void)			{ Update_Light (); m_UsePreset = false; }
+
 protected:
 
 	//////////////////////////////////////////////////////////////////

@@ -43,7 +43,9 @@ def phase_without_always2(args):
         data, result, _ = c.call("object_place", {"preset": "GDI_Guard_Tower", "x": 0, "y": 0, "z": 0},
                                  expect_error=True)
         text = json.dumps(data)
-        check("guard tower without Always2.dat is refused", result.get("isError") and "missing" in text, text[:200])
+        fallback = not result.get("isError")
+        check("guard tower without Always2.dat is refused, or placed from the installed game's copy",
+              fallback or "missing" in text, ("placed via fallback " if fallback else "") + text[:160])
         status, _, _ = c.call("editor_status")
         check("editor still running after the refused place", isinstance(status, dict) and status.get("serving"),
               json.dumps(status)[:120])
@@ -56,7 +58,8 @@ def phase_without_always2(args):
         data, _, elapsed = c.call("presets_missing_models", progress_token="m1")
         missing = data.get("missing", [])
         names = [m["name"] for m in missing]
-        check("missing-models lists the guard tower", "GDI_Guard_Tower" in names,
+        check("missing-models lists the guard tower unless the fallback loaded it",
+              fallback or "GDI_Guard_Tower" in names,
               "%d of %d presets missing a model, %.0f s" % (len(missing), data.get("checked", 0), elapsed))
         with open(os.path.join(args.out, "missing-without-always2.json"), "w") as file:
             json.dump(data, file, indent=1)

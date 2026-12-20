@@ -126,6 +126,7 @@ public:
 	void			Set_Normalized_Health (float health);
 	void			Remove_Child_Node (NodeClass *child_node);
 	void			Update_Lines (void);
+	BuildingGameObj *	Get_Building (void) const		{ return reinterpret_cast<BuildingGameObj *> (m_GameObj); }
 
 protected:
 
@@ -134,7 +135,6 @@ protected:
 	//////////////////////////////////////////////////////////////////
 	bool					Load_Variables (ChunkLoadClass &cload);
 	void					Free_Child_Nodes (void);
-	BuildingGameObj *	Get_Building (void) const		{ return reinterpret_cast<BuildingGameObj *> (m_GameObj); }
 
 	//////////////////////////////////////////////////////////////////
 	//	Protected member data

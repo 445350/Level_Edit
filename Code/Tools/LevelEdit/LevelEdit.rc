@@ -203,6 +203,7 @@ BEGIN
     SEPARATOR
     BUTTON      IDM_DISPLAY_VIS_GRID
     BUTTON      IDM_DISPLAY_VIS_GRID_LITTLE_BOXES
+    BUTTON      IDM_VIS_CHECK
     SEPARATOR
     BUTTON      IDM_SHOW_EDITOR_OBJECTS
     BUTTON      IDM_COMPRESS_TEXTURES
@@ -4681,6 +4682,7 @@ BEGIN
     IDM_BATCH_EXPORT        "Export multiple levels\nBatch Export"
     IDM_VIS_LOCKSAMPLEPOINT "Lock vis sample point\nLock vis sample point"
     IDM_LOCK_VIS_SAMPLE_POINT "Lock vis sample point\nLock vis sample point"
+    IDM_VIS_CHECK           "Walk bots over the level and list places where objects vanish\nCheck VIS (bots)"
 END
 
 STRINGTABLE DISCARDABLE 

@@ -477,7 +477,7 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 
 	if (command == "help") {
 		result = "\"commands: open, new, save, save-copy, export-game, export-json, export-pathfind, export-vis, "
-					"describe, list, place, move, set-position, rename, comment, delete, drop, select, undo, redo, "
+					"describe, list, place, waypath, move, set-position, rename, comment, delete, drop, select, undo, redo, "
 					"pathfind, vis, check, render, export-strings, import-strings, checkin, autosave, echo, "
 					"status, presets, preset, set-preset, preset-undo, preset-redo, save-presets, vis-check, bounds, missing-models, "
 					"group-create, group-select, group-delete, groups, raw-sectors, show-sectors, vis-camera, auto-view-distance, "
@@ -626,6 +626,16 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 		}
 		script->Set_Composite_Values (params.c_str ());
 		object->Get_Scripts ().Add (script);
+
+		if(object->Peek_Game_Obj () != NULL)
+		{
+			ScriptClass *game_script = script->Create_Script ();
+			if(game_script != NULL)
+			{
+				object->Peek_Game_Obj ()->Add_Observer (game_script);
+			}
+		}
+
 		::Set_Modified (true);
 		result = Node_Json (node);
 		return true;
@@ -714,6 +724,62 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 		}
 		Matrix3D tm = Make_Transform (pos, heading);
 		NodeClass *node = EditorCommandsClass::Place_Preset (preset, &tm, cerror);
+		if (node == NULL) {
+			error = (LPCTSTR)cerror;
+			return false;
+		}
+		LastPlacedId = node->Get_ID ();
+		result = Node_Json (node);
+		return true;
+	}
+
+	if (command == "waypath") {
+		if (!Need_Level (error)) {
+			return false;
+		}
+		size_t first = 2;
+		int flags = -1;
+		if (argc >= 2 && tokens[2].compare (0, 6, "flags=") == 0) {
+			flags = 0;
+			std::string list = tokens[2].substr (6) + ",";
+			for (size_t start = 0, comma; (comma = list.find (',', start)) != std::string::npos; start = comma + 1) {
+				std::string flag_name = list.substr (start, comma - start);
+				if (flag_name.empty ()) {
+					continue;
+				}
+				int index = 0;
+				while (EditorCommandsClass::WaypathFlagNames[index].Name != NULL &&
+						 ::_stricmp (EditorCommandsClass::WaypathFlagNames[index].Name, flag_name.c_str ()) != 0)
+				{
+					index ++;
+				}
+				if (EditorCommandsClass::WaypathFlagNames[index].Name == NULL) {
+					error = "unknown waypath flag " + flag_name + " (use two_way, looping, human, ground_vehicle, flying_vehicle, innate_pathfind)";
+					return false;
+				}
+				flags |= EditorCommandsClass::WaypathFlagNames[index].Flag;
+			}
+			first = 3;
+		}
+		DynamicVectorClass<Vector3> points;
+		for (size_t index = first; index + 2 < tokens.size () + 0; index += 3) {
+			Vector3 point;
+			if (!Parse_Float (tokens[index], point.X) || !Parse_Float (tokens[index + 1], point.Y) || !Parse_Float (tokens[index + 2], point.Z)) {
+				error = "waypath points must be numbers";
+				return false;
+			}
+			points.Add (point);
+		}
+		if (argc < 1 || points.Count () == 0 || (tokens.size () - first) % 3 != 0) {
+			error = "usage: waypath <preset> [flags=two_way,ground_vehicle,...] <x y z> [<x y z>...]";
+			return false;
+		}
+		PresetClass *preset = EditorCommandsClass::Find_Preset (tokens[1].c_str ());
+		if (preset == NULL) {
+			error = "no preset with name or ID " + tokens[1];
+			return false;
+		}
+		NodeClass *node = EditorCommandsClass::Create_Waypath (preset, points, flags, cerror);
 		if (node == NULL) {
 			error = (LPCTSTR)cerror;
 			return false;

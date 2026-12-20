@@ -49,6 +49,7 @@
 #include "textureloader.h"
 #include "d3d8types.h"
 #include "dx8wrapper.h"
+#include <d3dx8.h>
 #include "bitmaphandler.h"
 
 
@@ -280,18 +281,33 @@ HeightfieldEditorClass::Create_Texture_Thumbnail (const char *filename, int widt
 	//
 	//	Load the d3d surface for this texture
 	//	
-	IDirect3DSurface8 *d3d_surface = TextureLoader::Load_Surface_Immediate (filename, WW3D_FORMAT_R8G8B8, false);
+	//
+	//
+	const char *extension = ::strrchr (filename, '.');
+	bool is_dds = (extension != NULL && ::lstrcmpi (extension, ".dds") == 0);
+	IDirect3DSurface8 *d3d_surface = TextureLoader::Load_Surface_Immediate (filename,
+			is_dds ? WW3D_FORMAT_DXT1 : WW3D_FORMAT_A8R8G8B8, is_dds);
+	if (d3d_surface == NULL) {
+		return NULL;
+	}
 
-	//
-	//	Get information about the texture
-	//
 	D3DSURFACE_DESC sd;
 	::ZeroMemory (&sd, sizeof(sd));
 	DX8_ErrorCode (d3d_surface->GetDesc (&sd));
+	if (sd.Format != D3DFMT_A8R8G8B8) {
+		IDirect3DSurface8 *converted = DX8Wrapper::_Create_DX8_Surface (sd.Width, sd.Height, WW3D_FORMAT_A8R8G8B8);
+		if (converted == NULL || FAILED (::D3DXLoadSurfaceFromSurface (converted, NULL, NULL, d3d_surface, NULL, NULL, D3DX_FILTER_NONE, 0))) {
+			if (converted != NULL) {
+				converted->Release ();
+			}
+			d3d_surface->Release ();
+			return NULL;
+		}
+		d3d_surface->Release ();
+		d3d_surface = converted;
+		DX8_ErrorCode (d3d_surface->GetDesc (&sd));
+	}
 
-	//
-	//	Get the texture's bits so we can copy tthem
-	//
 	D3DLOCKED_RECT lock_rect;	
 	::ZeroMemory (&lock_rect, sizeof (D3DLOCKED_RECT));
 	DX8_ErrorCode (d3d_surface->LockRect (&lock_rect, 0, 0));
@@ -329,7 +345,7 @@ HeightfieldEditorClass::Create_Texture_Thumbnail (const char *filename, int widt
 	//	Scale the texture to the size requested
 	//
 	BitmapHandlerClass::Copy_Image (dest_bits, width, height, dest_pitch, WW3D_FORMAT_R8G8B8,
-								src_bits, sd.Width, sd.Height, src_pitch, WW3D_FORMAT_R8G8B8,
+								src_bits, sd.Width, sd.Height, src_pitch, WW3D_FORMAT_A8R8G8B8,
 								NULL, 0, false);
 
 	//

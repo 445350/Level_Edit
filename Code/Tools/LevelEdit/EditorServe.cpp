@@ -4,6 +4,7 @@
 
 #include "stdafx.h"
 #include "editorserve.h"
+#include "editorservetools.h"
 #include "editorbatch.h"
 #include "editorcommands.h"
 #include "leveledit.h"
@@ -16,6 +17,7 @@
 #include "presetsform.h"
 #include "undomgr.h"
 #include "utils.h"
+#include "mousemgr.h"
 #include "vischeck.h"
 #include "definition.h"
 #include "definitionmgr.h"
@@ -561,7 +563,7 @@ Parse_Number (const std::string &text, float &value)
 }
 
 
-static bool
+bool
 Text_To_Parameter (ParameterClass *parameter, const std::string &text, std::string &error)
 {
 	int int_value = 0;
@@ -664,7 +666,7 @@ Text_To_Parameter (ParameterClass *parameter, const std::string &text, std::stri
 }
 
 
-static void
+void
 Parameter_Json (JsonWriterClass &json, int index, ParameterClass *parameter)
 {
 	json.Begin_Object ();
@@ -771,7 +773,7 @@ Preset_Summary_Json (JsonWriterClass &json, PresetClass *preset)
 }
 
 
-static ParameterClass *
+ParameterClass *
 Find_Parameter (DefinitionClass *definition, const std::string &name_or_index, int &found_index)
 {
 	int count = definition->Get_Parameter_Count ();
@@ -1013,6 +1015,9 @@ EditorServeClass::Run_Extra_Command (const std::vector<std::string> &tokens, std
 		json.Integer ("preset_undo_steps", (int)PresetUndo.size ());
 		json.Integer ("preset_redo_steps", (int)PresetRedo.size ());
 		json.Bool ("presets_changed", PresetMgrClass::Are_Presets_Dirty ());
+		if (::Get_Mouse_Mgr () != NULL) {
+			json.Integer ("mouse_mode", (int)::Get_Mouse_Mgr ()->Get_Mouse_Mode ());
+		}
 		json.End_Object ();
 		result = json.Get_Text ();
 		return true;
@@ -1304,6 +1309,5 @@ EditorServeClass::Run_Extra_Command (const std::vector<std::string> &tokens, std
 		return Run_Vis_Check (spacing, fix, rows, result, error);
 	}
 
-	handled = false;
-	return false;
+	return EditorServeTools_Run_Command (tokens, result, error, handled);
 }

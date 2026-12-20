@@ -66,7 +66,46 @@ server with your MCP client, for example:
 | Objects (undoable) | `objects_list`, `object_get`, `object_place`, `objects_move`, `object_set_position`, `object_rename`, `object_comment`, `objects_delete`, `objects_drop`, `objects_select`, `undo`, `redo` |
 | Presets (undoable) | `presets_list`, `preset_get`, `preset_set`, `preset_undo`, `preset_redo`, `presets_save`, `presets_missing_models` |
 | Baking | `pathfind_generate`, `vis_generate`, `vis_check` |
-| Views, strings | `render_view` (JPEG, or PNG), `strings_export`, `strings_import` |
+| Object extras | `object_scripts`, `object_add_script`, `object_set_script`, `object_remove_script`, `objects_duplicate`, `objects_lock`, `objects_replace`, `objects_select_same`, `zone_set_size`, `building_points`, `building_add_point`, `building_move_point`, `building_remove_point`, `waypath_create` |
+| IDs and object files | `ids_check`, `ids_fix`, `ids_remap`, `ids_start`, `objects_export`, `objects_import`, `tiles_export` |
+| Preset files | `preset_create`, `preset_delete`, `presets_export`, `presets_import` |
+| Level settings and light | `level_settings`, `level_background`, `level_lighting`, `light_solve`, `lights_export`, `lights_import` |
+| VIS, culling, pathfind | `vis_discard`, `vis_optimize`, `vis_stats`, `vis_point`, `vis_import`, `culling_rebuild`, `pathfind_raw_sectors`, `pathfind_discard`, `pathfind_import`, `pathfind_show_sectors`, `flight_data_generate`, `path_test` |
+| Views, strings | `render_view` (JPEG, or PNG), `strings_export`, `strings_import`, `strings_list`, `string_add`, `string_set`, `string_delete`, `string_category_add`, `string_ids_export`, `string_ids_import`, `strings_missing_translations` |
+| Package, Git, groups, camera | `report_file_usage`, `package_export`, `always_export`, `package_include`, `asset_checkin`, `level_autosave`, `git_remote`, `groups_list`, `group_create`, `group_select`, `group_delete`, `camera_settings` |
+| Harvester | `harvester_check`, `harvester_setup` |
+| Find, lights and sounds, routes | `objects_find`, `camera_goto`, `object_sphere`, `object_settings`, `path_test_objects` |
+| VIS extras, asset paths | `vis_report`, `vis_run_job`, `vis_remap_export`, `vis_remap_import`, `asset_tree`, `asset_database` |
+| Batch and language export | `levels_batch_export`, `strings_export_language` |
+| Conversations | `conversations_list`, `conversation_get`, `conversation_create`, `conversation_update`, `conversation_delete` |
+
+### Harvester lifecycle
+
+The game runs a team's harvester from these pieces, and `harvester_check`
+reports each one with a fix: the team's refinery building controller (its
+preset names the harvester preset); the refinery's dock point (child point 0:
+the harvester backs in along its X axis and lines up 10 m out); the
+`REF_TIB_DUMP` unloading animation near the refinery; the closest team
+tiberium field zone (or plain tiberium field zone), where it drives to random
+spots; the team's war factory or airstrip with its creation point, the closest
+vehicle construction zone and a waypath that starts inside that zone (how a new
+harvester leaves the factory); pathfind data; and vehicle routes dock to field,
+field to dock and factory to dock. `harvester_setup` builds everything that is
+missing with nothing placed by hand: the refinery and factory building controllers
+(the team's preset whose building meshes are in the level, placed on them), the
+dock point (7 m out from the REF_TIB_DUMP animation, facing away from the
+refinery), the tiberium field zone (over the tiberium nearest the dock: meshes
+with TIB in the name or Ambient_Tiberium sounds, else 20 m beyond the dock), the
+factory creation point (the construction zone, the war factory's WEP#CONSTRUCT
+bay, or the middle of an airstrip), the construction zone and a ground-vehicle
+waypath out of the factory. Any part can be given instead. With
+`generate_pathfind` it regenerates pathfind and checks the routes.
+`tests/test_harvester.py` deletes Westwood's whole set-up on each stock map and
+rebuilds it: every check passes on all five; the dock lands within 0.6 to 1.7 m
+of Westwood's and the war factory point within 3 m; airstrip points are about
+37 m along the runway from Westwood's; fields match on Islands, Under and Field
+(Nod) but not City, Mesa (14 to 18 m) or Field (GDI), where Westwood used a
+different patch.
 
 Objects are addressed by node ID (stable across save and load) or name.
 Preset values are text: numbers, `true`/`false`, `x y z` for vectors and
@@ -79,7 +118,25 @@ for now.
 These work in `-run` scripts too: `status`, `presets [text] [limit]`,
 `preset <name|id>`, `set-preset <preset> <parameter> <value...>`,
 `preset-undo`, `preset-redo`, `save-presets`, `vis-check [spacing] [fix] [rows]`,
-`quit` (pipe only).
+`quit` (pipe only). `EditorServeTools.cpp` adds the rest: `scripts`,
+`set-script`, `remove-script`, `duplicate`, `lock`, `unlock`, `replace`,
+`select-same`, `zone-size`, `points`, `add-point`, `move-point`, `remove-point`,
+`check-ids`, `fix-ids`, `remap-ids`, `remap-unimportant-ids`, `start-id`,
+`export-objects`, `import-objects`, `export-tiles`, `preset-add`,
+`preset-delete`, `presets-export`, `presets-import`, `level-settings`,
+`background`, `sunlight`, `ambient`, `building-power`, `light-solve`,
+`export-lights`, `import-lights`, `import-sunlight`, `vis-discard`,
+`vis-optimize`, `vis-stats`, `vis-point`, `import-vis`, `repartition`,
+`verify-culling`, `build-dynamic-culling`, `flight-data`, `pathfind-discard`,
+`import-pathfind`, `path-test`, `strings`, `string-add`, `string-set`,
+`string-delete`, `string-category`, `export-string-ids`, `import-string-ids`,
+`missing-translations`, `file-usage`, `export-package`, `export-always`,
+`harvester-check`, `harvester-setup`, `tiberium-signs`, `find`, `goto`,
+`sphere`, `instance-settings`, `test-goto`, `vis-report`, `run-vis-job`,
+`export-vis-remap`, `import-vis-remap`, `asset-tree`, `asset-database`,
+`batch-export`, `export-language`, `conversations`, `conversation`,
+`conversation-add`, `conversation-set`, `conversation-delete`. A command without
+arguments for its usage.
 
 ## Tests
 
@@ -91,6 +148,9 @@ save a copy and reload, every stock level, stop and restart). It saves only into
 
 ```powershell
 python tests/test_stock_maps.py --exe <exe> --data <stock data> --package StockTest --levels <package>\Levels --out <scratch>
+python tests/test_harvester.py --exe <exe> --data <data with always2.dat> --package StockTest --out <scratch> --levels C&C_ISLANDS.LVL C&C_FIELD.LVL
+python tests/test_tools.py --exe <exe> --data <data with always2.dat> --package StockTest --out <scratch>
+python tests/test_more_tools.py --exe <exe> --data <data with always2.dat> --package StockTest --out <scratch>
 python tests/test_missing_models.py --exe <exe> --data <data without always2.dat> --data2 <data with it> --package StockTest --out <scratch>
 ```
 
@@ -105,4 +165,9 @@ python tests/test_missing_models.py --exe <exe> --data <data without always2.dat
   package's Levels folder). `--exe` and `--data` may be relative to where the server starts.
 - A preset whose model is in none of the archives is refused with an error naming the model;
   `presets_missing_models` lists them all.
+- Conversation tools edit only the open level's own conversations. Global ones live in the shared
+  conversation database, which the editor checks out first, so they stay in the editor window.
+- `asset_tree` and `asset_database` settings are saved for later editor sessions and need a restart.
+- Not exposed on purpose: window and display switches, sound playback (the Test menu's Play is a sound
+  preview, not a game launch), debug menu items and the old EA Sourcesafe tools.
 - MCP tasks (2025-11-25) are not used yet; long jobs block their tool call and report progress.

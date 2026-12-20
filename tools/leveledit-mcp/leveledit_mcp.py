@@ -262,6 +262,8 @@ VEC = {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 
 IDS = {"type": "array", "items": {"type": ["integer", "string"]}, "minItems": 1,
        "description": "Object (node) IDs, or object names"}
 NUM = {"type": "number"}
+ID = {"type": ["integer", "string"], "description": "Node ID or name"}
+PAIR = {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}
 PATH = {"type": "string", "description": "File path. A relative path is relative to the open level's folder "
         "(or, with no level open, the server's work folder); level_open also looks in the mod package's "
         "Levels folder."}
@@ -639,6 +641,754 @@ class Tools:
         self.run("import-strings %s %d" % (quote_token(path), args.get("language", 1)), ctx)
         return {"imported": path}
 
+
+    def id_list(self, ids):
+        return " ".join(quote_token(i) for i in ids)
+
+    def vec(self, value, name):
+        return " ".join(number(v, name) for v in value)
+
+
+    @tool("object_scripts", "List the scripts on an object, with their parameters.",
+          schema({"id": ID}, ["id"]), read_only=True)
+    def object_scripts(self, args, ctx):
+        return self.run("scripts " + quote_token(args["id"]), ctx)
+
+    @tool("object_add_script", "Add a script to an object. params: one comma-separated string in the "
+          "script's own parameter order.",
+          schema({"id": ID, "script": {"type": "string"}, "params": {"type": "string"}}, ["id", "script"]))
+    def object_add_script(self, args, ctx):
+        command = "add-script %s %s" % (quote_token(args["id"]), quote_token(args["script"]))
+        if args.get("params"):
+            command += " " + quote_token(args["params"])
+        return self.run(command, ctx)
+
+    @tool("object_set_script", "Change the parameters of one of an object's scripts (by index from "
+          "object_scripts, or by name). params: one comma-separated string in the script's order.",
+          schema({"id": ID, "script": {"type": ["integer", "string"]}, "params": {"type": "string"}},
+                 ["id", "script", "params"]))
+    def object_set_script(self, args, ctx):
+        return self.run("set-script %s %s %s" % (quote_token(args["id"]), quote_token(args["script"]),
+                                                  quote_token(args["params"])), ctx)
+
+    @tool("object_remove_script", "Remove one script (by index or name) from an object.",
+          schema({"id": ID, "script": {"type": ["integer", "string"]}}, ["id", "script"]), destructive=True)
+    def object_remove_script(self, args, ctx):
+        return self.run("remove-script %s %s" % (quote_token(args["id"]), quote_token(args["script"])), ctx)
+
+    @tool("objects_duplicate", "Copy objects (with their scripts and settings), offset by dx dy dz. "
+          "Returns the new IDs. Undoable.",
+          schema({"ids": IDS, "dx": NUM, "dy": NUM, "dz": NUM}, ["ids", "dx", "dy", "dz"]))
+    def objects_duplicate(self, args, ctx):
+        return self.run("duplicate %s %s %s %s" % (number(args["dx"], "dx"), number(args["dy"], "dy"),
+                                                   number(args["dz"], "dz"), self.id_list(args["ids"])), ctx)
+
+    @tool("objects_lock", "Lock or unlock objects (locked objects cannot be moved in the 3D view).",
+          schema({"ids": IDS, "locked": {"type": "boolean"}}, ["ids", "locked"]))
+    def objects_lock(self, args, ctx):
+        return self.run("%s %s" % ("lock" if args["locked"] else "unlock", self.id_list(args["ids"])), ctx)
+
+    @tool("objects_replace", "Replace objects with another preset at the same positions, keeping their "
+          "scripts. The new objects get new IDs (returned).",
+          schema({"ids": IDS, "preset": ID}, ["ids", "preset"]), destructive=True)
+    def objects_replace(self, args, ctx):
+        return self.run("replace %s %s" % (quote_token(args["preset"]), self.id_list(args["ids"])), ctx)
+
+    @tool("objects_select_same", "Select every object made from the same preset as an object (or from a "
+          "preset given by name). Returns the IDs.",
+          schema({"id_or_preset": ID}, ["id_or_preset"]))
+    def objects_select_same(self, args, ctx):
+        return self.run("select-same " + quote_token(args["id_or_preset"]), ctx)
+
+    @tool("zone_set_size", "Set a zone's size in metres (full width, depth and height around its centre).",
+          schema({"id": ID, "size": VEC}, ["id", "size"]))
+    def zone_set_size(self, args, ctx):
+        return self.run("zone-size %s %s" % (quote_token(args["id"]), self.vec(args["size"], "size")), ctx)
+
+    @tool("building_points", "List a building controller's points: a refinery's dock point (where the "
+          "harvester unloads, backing in along the point's X axis), or a war factory's or airstrip's "
+          "vehicle creation point.",
+          schema({"id": ID}, ["id"]), read_only=True)
+    def building_points(self, args, ctx):
+        return self.run("points " + quote_token(args["id"]), ctx)
+
+    @tool("building_add_point", "Add a point to a refinery, war factory or airstrip controller at x y z "
+          "with a heading in degrees.",
+          schema({"id": ID, "position": VEC, "heading_deg": NUM}, ["id", "position"]))
+    def building_add_point(self, args, ctx):
+        return self.run("add-point %s %s %s" % (quote_token(args["id"]), self.vec(args["position"], "position"),
+                                                number(args.get("heading_deg", 0), "heading_deg")), ctx)
+
+    @tool("building_move_point", "Move a building controller's point (number from building_points, from 0).",
+          schema({"id": ID, "point": {"type": "integer", "minimum": 0}, "position": VEC, "heading_deg": NUM},
+                 ["id", "point", "position"]))
+    def building_move_point(self, args, ctx):
+        return self.run("move-point %s %d %s %s" % (quote_token(args["id"]), args["point"],
+                                                    self.vec(args["position"], "position"),
+                                                    number(args.get("heading_deg", 0), "heading_deg")), ctx)
+
+    @tool("building_remove_point", "Remove a building controller's point (number from building_points).",
+          schema({"id": ID, "point": {"type": "integer", "minimum": 0}}, ["id", "point"]), destructive=True)
+    def building_remove_point(self, args, ctx):
+        return self.run("remove-point %s %d" % (quote_token(args["id"]), args["point"]), ctx)
+
+    @tool("waypath_create", "Create a waypath through world points (Z up). flags replace the preset's flags: "
+          "two_way, looping, human, ground_vehicle, flying_vehicle, innate_pathfind. Undo removes it.",
+          schema({"points": {"type": "array", "items": VEC, "minItems": 2},
+                  "preset": ID,
+                  "flags": {"type": "array", "items": {"type": "string", "enum": [
+                      "two_way", "looping", "human", "ground_vehicle", "flying_vehicle", "innate_pathfind"]}}},
+                 ["points"]))
+    def waypath_create(self, args, ctx):
+        preset = args.get("preset")
+        if preset is None:
+            found = self.run("presets waypath 50", ctx) or {}
+            for entry in found.get("presets", []):
+                if "waypath" in str(entry.get("class", "")).lower():
+                    preset = entry.get("id", entry.get("name"))
+                    break
+            if preset is None:
+                raise ToolError("no waypath preset was found; give one with preset")
+        command = "waypath " + quote_token(preset)
+        if args.get("flags") is not None:
+            command += " flags=" + ",".join(args["flags"])
+        for point in args["points"]:
+            command += " " + self.vec(point, "point")
+        return self.run(command, ctx)
+
+
+    @tool("ids_check", "List objects whose IDs collide with another object's.", schema(), read_only=True)
+    def ids_check(self, args, ctx):
+        return self.run("check-ids", ctx)
+
+    @tool("ids_fix", "Give new IDs to objects whose IDs collide (unimportant: Remap Unimportant IDs, only "
+          "objects nothing refers to).",
+          schema({"unimportant": {"type": "boolean"}}), destructive=True)
+    def ids_fix(self, args, ctx):
+        return self.run("remap-unimportant-ids" if args.get("unimportant") else "fix-ids", ctx)
+
+    @tool("ids_remap", "Give new IDs to the given objects. Scripts that refer to the old IDs are not changed.",
+          schema({"ids": IDS}, ["ids"]), destructive=True)
+    def ids_remap(self, args, ctx):
+        return self.run("remap-ids " + self.id_list(args["ids"]), ctx)
+
+    @tool("ids_start", "Get, or set, the first ID the editor uses for new objects (a range per mapper keeps "
+          "IDs apart when several people work on one map).",
+          schema({"start_id": {"type": "integer", "minimum": 0}}))
+    def ids_start(self, args, ctx):
+        return self.run("start-id" + ((" %d" % args["start_id"]) if "start_id" in args else ""), ctx)
+
+    @tool("objects_export", "Export the level's dynamic objects (spawners, zones, waypaths, ...) or static "
+          "objects (terrain, tiles, lights) to a file, as the File menu does.",
+          schema({"kind": {"type": "string", "enum": ["dynamic", "static"]}, "path": PATH}, ["kind", "path"]))
+    def objects_export(self, args, ctx):
+        path = self.full_path(args["path"])
+        self.run("export-objects %s %s" % (args["kind"], quote_token(path)), ctx)
+        return {"path": path}
+
+    @tool("objects_import", "Import dynamic or static objects from a file made by objects_export. A static "
+          "import replaces the level's static objects.",
+          schema({"kind": {"type": "string", "enum": ["dynamic", "static"]}, "path": PATH}, ["kind", "path"]),
+          destructive=True, long_running=True)
+    def objects_import(self, args, ctx):
+        path = self.full_path(args["path"], existing=True)
+        self.run("import-objects %s %s" % (args["kind"], quote_token(path)), ctx)
+        return {"imported": path}
+
+    @tool("tiles_export", "Write a text list of the level's tiles (preset, ID, position).",
+          schema({"path": PATH}, ["path"]))
+    def tiles_export(self, args, ctx):
+        path = self.full_path(args["path"])
+        result = self.run("export-tiles " + quote_token(path), ctx)
+        if isinstance(result, dict):
+            result["path"] = path
+        return result
+
+
+    @tool("preset_create", "Make a new preset as a child of another, copying its settings. temporary: keep it "
+          "in the level's own temporary presets instead of the shared database.",
+          schema({"parent": ID, "name": {"type": "string"}, "temporary": {"type": "boolean"}},
+                 ["parent", "name"]))
+    def preset_create(self, args, ctx):
+        return self.run("preset-add %s %s%s" % (quote_token(args["parent"]), quote_token(args["name"]),
+                                                " temp" if args.get("temporary") else ""), ctx)
+
+    @tool("preset_delete", "Delete a preset, its child presets and every object placed from them. "
+          "preset_undo cannot bring it back.",
+          schema({"preset": ID}, ["preset"]), destructive=True)
+    def preset_delete(self, args, ctx):
+        return self.run("preset-delete " + quote_token(args["preset"]), ctx)
+
+    @tool("presets_export", "Export all presets of a preset's class (or a class ID) to a text file that "
+          "presets_import reads back (for spreadsheet editing).",
+          schema({"preset_or_class": ID, "path": PATH}, ["preset_or_class", "path"]))
+    def presets_export(self, args, ctx):
+        path = self.full_path(args["path"])
+        self.run("presets-export %s %s" % (quote_token(args["preset_or_class"]), quote_token(path)), ctx)
+        return {"path": path}
+
+    @tool("presets_import", "Import preset settings from a file made by presets_export.",
+          schema({"path": PATH}, ["path"]), destructive=True)
+    def presets_import(self, args, ctx):
+        path = self.full_path(args["path"], existing=True)
+        self.run("presets-import " + quote_token(path), ctx)
+        return {"imported": path}
+
+
+    @tool("level_settings", "Get or set the level settings: start and respawn scripts, the map screen's "
+          "title (string ID or name), texture, scale and centre, and whether VTOL vehicles are allowed. "
+          "Empty text clears a setting. Returns all settings.",
+          schema({"start_script": {"type": "string"}, "respawn_script": {"type": "string"},
+                  "map_title": {"type": ["integer", "string"]}, "map_texture": {"type": "string"},
+                  "map_scale": PAIR, "map_center": PAIR, "vtol": {"type": "boolean"}}))
+    def level_settings(self, args, ctx):
+        command = "level-settings"
+        for key in ("start_script", "respawn_script", "map_title", "map_texture"):
+            if key in args:
+                command += " %s %s" % (key, quote_token(args[key] if args[key] != "" else "none"))
+        for key in ("map_scale", "map_center"):
+            if key in args:
+                command += " %s %s" % (key, self.vec(args[key], key))
+        if "vtol" in args:
+            command += " vtol " + ("on" if args["vtol"] else "off")
+        return self.run(command, ctx)
+
+    @tool("level_background", "Get or set background music, time of day (hh:mm), sun or moon light, moon "
+          "shape, clouds [cover, gloominess 0-1], fog on/off, fog_range [start, end], fog_color [r g b 0-1], "
+          "wind [heading, speed, variability], precipitation (none, rain, snow, ash with a density) and "
+          "lightning. Returns all settings.",
+          schema({"music": {"type": "string"}, "time": {"type": "string", "pattern": "^\\d{1,2}:\\d{2}$"},
+                  "light": {"type": "string", "enum": ["sun", "moon"]},
+                  "moon": {"type": "string", "enum": ["full", "part"]},
+                  "clouds": PAIR, "fog": {"type": "boolean"}, "fog_range": PAIR, "fog_color": VEC, "wind": VEC,
+                  "precipitation": {"type": "string", "enum": ["none", "rain", "snow", "ash"]},
+                  "precipitation_density": NUM,
+                  "lightning": {"type": "string", "enum": ["none", "lightning", "war_blitz"]},
+                  "lightning_values": {"type": "array", "items": NUM, "minItems": 5, "maxItems": 5,
+                                       "description": "intensity, start distance, end distance, heading, "
+                                       "distribution"}}))
+    def level_background(self, args, ctx):
+        command = "background"
+        if "music" in args:
+            command += " music " + quote_token(args["music"] or "none")
+        for key in ("time", "light", "moon"):
+            if key in args:
+                command += " %s %s" % (key, args[key])
+        for key in ("clouds", "fog_range", "fog_color", "wind"):
+            if key in args:
+                command += " %s %s" % (key, self.vec(args[key], key))
+        if "fog" in args:
+            command += " fog " + ("on" if args["fog"] else "off")
+        if "precipitation" in args:
+            command += " precipitation " + args["precipitation"]
+            if args["precipitation"] != "none":
+                command += " " + number(args.get("precipitation_density", 0.5), "precipitation_density")
+        if "lightning" in args:
+            command += " lightning " + args["lightning"]
+            if args["lightning"] != "none":
+                if not args.get("lightning_values"):
+                    raise ToolError("lightning_values are needed with lightning or war_blitz")
+                command += " " + self.vec(args["lightning_values"], "lightning_values")
+        return self.run(command, ctx)
+
+    @tool("level_lighting", "Get or set the sun (on, yaw and pitch in degrees, intensity, colour), the ambient "
+          "light colour and whether buildings are powered (lights on). Returns all values.",
+          schema({"sun": {"type": "boolean"}, "yaw": NUM, "pitch": NUM, "intensity": NUM, "color": VEC,
+                  "ambient": VEC, "building_power": {"type": "boolean"}}))
+    def level_lighting(self, args, ctx):
+        if "ambient" in args:
+            self.run("ambient " + self.vec(args["ambient"], "ambient"), ctx)
+        if "building_power" in args:
+            self.run("building-power " + ("on" if args["building_power"] else "off"), ctx)
+        command = "sunlight"
+        if "sun" in args:
+            command += " on" if args["sun"] else " off"
+        for key in ("yaw", "pitch", "intensity"):
+            if key in args:
+                command += " %s %s" % (key, number(args[key], key))
+        if "color" in args:
+            command += " color " + self.vec(args["color"], "color")
+        return self.run(command, ctx)
+
+    @tool("light_solve", "Compute static vertex lighting (Lighting > Compute Vertex Solve). occlusion casts "
+          "shadows; filtering smooths. Long on big maps.",
+          schema({"occlusion": {"type": "boolean"}, "filtering": {"type": "boolean"}}),
+          destructive=True, long_running=True)
+    def light_solve(self, args, ctx):
+        command = "light-solve"
+        if args.get("occlusion"):
+            command += " occlusion"
+        if args.get("filtering"):
+            command += " filtering"
+        self.run(command, ctx, timeout=24 * 3600)
+        return {"solved": True}
+
+    @tool("lights_export", "Export the level's lights to a .wlt file.", schema({"path": PATH}, ["path"]))
+    def lights_export(self, args, ctx):
+        path = self.full_path(args["path"])
+        self.run("export-lights " + quote_token(path), ctx)
+        return {"path": path}
+
+    @tool("lights_import", "Import lights from a .wlt file (sun_only: take only its sun settings).",
+          schema({"path": PATH, "sun_only": {"type": "boolean"}}, ["path"]), destructive=True)
+    def lights_import(self, args, ctx):
+        path = self.full_path(args["path"], existing=True)
+        self.run(("import-sunlight " if args.get("sun_only") else "import-lights ") + quote_token(path), ctx)
+        return {"imported": path}
+
+
+    @tool("vis_discard", "Throw away the level's VIS data.", schema(), destructive=True)
+    def vis_discard(self, args, ctx):
+        return self.run("vis-discard", ctx)
+
+    @tool("vis_optimize", "Optimize VIS data (merge identical sectors and objects). Returns before and after counts.",
+          schema(), destructive=True, long_running=True)
+    def vis_optimize(self, args, ctx):
+        return self.run("vis-optimize", ctx, timeout=6 * 3600)
+
+    @tool("vis_stats", "VIS statistics: the heaviest VIS sectors by visible polygons, with textures.",
+          schema({"limit": {"type": "integer", "minimum": 0}}), read_only=True)
+    def vis_stats(self, args, ctx):
+        return self.run("vis-stats %d" % args.get("limit", 30), ctx)
+
+    @tool("vis_point", "Record a manual VIS sample from a camera position looking at a target.",
+          schema({"camera": VEC, "target": VEC}, ["camera", "target"]))
+    def vis_point(self, args, ctx):
+        return self.run("vis-point %s %s" % (self.vec(args["camera"], "camera"),
+                                             self.vec(args["target"], "target")), ctx)
+
+    @tool("vis_import", "Import VIS data from .vis files (several files, for example from a VIS farm, are merged).",
+          schema({"paths": {"type": "array", "items": PATH, "minItems": 1}}, ["paths"]),
+          destructive=True, long_running=True)
+    def vis_import(self, args, ctx):
+        paths = [self.full_path(p, existing=True) for p in args["paths"]]
+        return self.run("import-vis " + " ".join(quote_token(p) for p in paths), ctx)
+
+    @tool("culling_rebuild", "Repartition static objects, lights and sounds; optionally build the dynamic-object "
+          "culling system from pathfind start points; then verify the culling systems.",
+          schema({"dynamic": {"type": "boolean"}}), long_running=True)
+    def culling_rebuild(self, args, ctx):
+        self.run("repartition", ctx)
+        if args.get("dynamic"):
+            self.run("build-dynamic-culling", ctx, timeout=6 * 3600)
+        return self.run("verify-culling", ctx)
+
+    @tool("pathfind_raw_sectors", "Build the raw pathfind sectors only (no portals), to check coverage.",
+          schema(), long_running=True)
+    def pathfind_raw_sectors(self, args, ctx):
+        return self.run("raw-sectors", ctx, timeout=6 * 3600)
+
+    @tool("flight_data_generate", "Generate flight data (the height map flying vehicles use).",
+          schema(), destructive=True, long_running=True)
+    def flight_data_generate(self, args, ctx):
+        self.run("flight-data", ctx, timeout=6 * 3600)
+        return {"generated": True}
+
+    @tool("pathfind_discard", "Throw away the level's pathfind data.", schema(), destructive=True)
+    def pathfind_discard(self, args, ctx):
+        return self.run("pathfind-discard", ctx)
+
+    @tool("pathfind_import", "Import pathfind data from a file.", schema({"path": PATH}, ["path"]),
+          destructive=True)
+    def pathfind_import(self, args, ctx):
+        path = self.full_path(args["path"], existing=True)
+        self.run("import-pathfind " + quote_token(path), ctx)
+        return {"imported": path}
+
+    @tool("pathfind_show_sectors", "Show or hide pathfind sectors in the 3D view (for render_view).",
+          schema({"show": {"type": "boolean"}}, ["show"]))
+    def pathfind_show_sectors(self, args, ctx):
+        return self.run("show-sectors " + ("on" if args["show"] else "off"), ctx)
+
+    @tool("path_test", "Ask the pathfinder for a route between two points, as a soldier or a vehicle. "
+          "Returns whether it was solved and the length in metres.",
+          schema({"start": VEC, "end": VEC, "vehicle": {"type": "boolean"}}, ["start", "end"]), read_only=True)
+    def path_test(self, args, ctx):
+        return self.run("path-test %s %s %s" % (self.vec(args["start"], "start"), self.vec(args["end"], "end"),
+                                                "vehicle" if args.get("vehicle") else "human"), ctx)
+
+
+    @tool("strings_list", "List strings (ID, name, English text, category) whose name or text contains filter "
+          "(first 200), and the string categories.",
+          schema({"filter": {"type": "string"}}), read_only=True)
+    def strings_list(self, args, ctx):
+        return self.run("strings" + ((" " + quote_token(args["filter"])) if args.get("filter") else ""), ctx)
+
+    @tool("string_add", "Add a string to the strings database (category name, or none).",
+          schema({"name": {"type": "string"}, "text": {"type": "string"}, "category": {"type": "string"}},
+                 ["name", "text"]), destructive=True)
+    def string_add(self, args, ctx):
+        return self.run("string-add %s %s %s" % (quote_token(args["name"]), quote_token(args.get("category") or "-"),
+                                                 quote_token(args["text"])), ctx)
+
+    @tool("string_set", "Change a string's English text (by name or ID).",
+          schema({"string": {"type": ["integer", "string"]}, "text": {"type": "string"}}, ["string", "text"]),
+          destructive=True)
+    def string_set(self, args, ctx):
+        return self.run("string-set %s %s" % (quote_token(args["string"]), quote_token(args["text"])), ctx)
+
+    @tool("string_delete", "Delete a string (by name or ID).",
+          schema({"string": {"type": ["integer", "string"]}}, ["string"]), destructive=True)
+    def string_delete(self, args, ctx):
+        return self.run("string-delete " + quote_token(args["string"]), ctx)
+
+    @tool("string_category_add", "Add a string category.", schema({"name": {"type": "string"}}, ["name"]))
+    def string_category_add(self, args, ctx):
+        return self.run("string-category " + quote_token(args["name"]), ctx)
+
+    @tool("string_ids_export", "Write the string IDs as a C header (string_ids.h) for scripts.",
+          schema({"path": PATH}, ["path"]))
+    def string_ids_export(self, args, ctx):
+        path = self.full_path(args["path"])
+        self.run("export-string-ids " + quote_token(path), ctx)
+        return {"path": path}
+
+    @tool("string_ids_import", "Read string IDs from a C header into the strings database.",
+          schema({"path": PATH}, ["path"]), destructive=True)
+    def string_ids_import(self, args, ctx):
+        path = self.full_path(args["path"], existing=True)
+        self.run("import-string-ids " + quote_token(path), ctx)
+        return {"imported": path}
+
+    @tool("strings_missing_translations", "Write a report of strings with no translation in a language "
+          "(1 = French, 2 = German, ...).",
+          schema({"path": PATH, "language": {"type": "integer", "minimum": 1}}, ["path"]))
+    def strings_missing_translations(self, args, ctx):
+        path = self.full_path(args["path"])
+        self.run("missing-translations %s %d" % (quote_token(path), args.get("language", 1)), ctx)
+        return {"path": path}
+
+
+    @tool("report_file_usage", "Write a report of which asset files the level uses.",
+          schema({"path": PATH}, ["path"]))
+    def report_file_usage(self, args, ctx):
+        path = self.full_path(args["path"])
+        self.run("file-usage " + quote_token(path), ctx)
+        return {"path": path}
+
+    @tool("package_export", "Export the mod package (.pkg).", schema({"path": PATH}, ["path"]),
+          long_running=True)
+    def package_export(self, args, ctx):
+        path = self.full_path(args["path"])
+        self.run("export-package " + quote_token(path), ctx, timeout=6 * 3600)
+        return {"path": path}
+
+    @tool("always_export", "Export the always files (always.dat and friends) to a folder.",
+          schema({"folder": PATH}, ["folder"]), long_running=True)
+    def always_export(self, args, ctx):
+        folder = self.full_path(args["folder"])
+        self.run("export-always %s local" % quote_token(folder), ctx, timeout=6 * 3600)
+        return {"folder": folder}
+
+    @tool("package_include", "List the extra files packed into an exported .mix, or add one (file name or mask).",
+          schema({"file": {"type": "string"}}))
+    def package_include(self, args, ctx):
+        return self.run("include" + ((" " + quote_token(args["file"])) if args.get("file") else ""), ctx)
+
+    @tool("asset_checkin", "Check a changed file of the mod package into the asset database, with a comment.",
+          schema({"file": {"type": "string"}, "comment": {"type": "string"}}, ["file"]), destructive=True)
+    def asset_checkin(self, args, ctx):
+        command = "checkin " + quote_token(args["file"])
+        if args.get("comment"):
+            command += " " + quote_token(args["comment"])
+        return self.run(command, ctx)
+
+    @tool("level_autosave", "Write a recovery copy of the open level now. Returns its path.", schema())
+    def level_autosave(self, args, ctx):
+        return self.run("autosave", ctx)
+
+    @tool("git_remote", "Test, pull from or push to the asset database's Git remote. Push only when the user "
+          "has asked for that push in this conversation.",
+          schema({"action": {"type": "string", "enum": ["test", "pull", "push"]}}, ["action"]),
+          destructive=True, long_running=True)
+    def git_remote(self, args, ctx):
+        return self.run("git-" + args["action"], ctx, timeout=3600)
+
+
+    @tool("groups_list", "List object groups and their members.", schema(), read_only=True)
+    def groups_list(self, args, ctx):
+        return self.run("groups", ctx)
+
+    @tool("group_create", "Make a group from objects (selects them, then adds them to the group).",
+          schema({"name": {"type": "string"}, "ids": IDS}, ["name", "ids"]))
+    def group_create(self, args, ctx):
+        self.run("select " + self.id_list(args["ids"]), ctx)
+        return self.run("group-create " + quote_token(args["name"]), ctx)
+
+    @tool("group_select", "Select a group's objects.", schema({"name": {"type": "string"}}, ["name"]))
+    def group_select(self, args, ctx):
+        return self.run("group-select " + quote_token(args["name"]), ctx)
+
+    @tool("group_delete", "Delete a group (its objects stay).", schema({"name": {"type": "string"}}, ["name"]),
+          destructive=True)
+    def group_delete(self, args, ctx):
+        return self.run("group-delete " + quote_token(args["name"]), ctx)
+
+    @tool("camera_settings", "Camera: mode (default, fly, orbit), automatic view distance on or off, level the "
+          "camera, and move it to the VIS camera.",
+          schema({"mode": {"type": "string", "enum": ["default", "fly", "orbit"]},
+                  "auto_view_distance": {"type": "boolean"}, "level": {"type": "boolean"},
+                  "vis_camera": {"type": "boolean"}}))
+    def camera_settings(self, args, ctx):
+        result = {}
+        if "mode" in args:
+            result["mode"] = self.run("camera-mode " + args["mode"], ctx)
+        if "auto_view_distance" in args:
+            result["auto_view_distance"] = self.run(
+                "auto-view-distance " + ("on" if args["auto_view_distance"] else "off"), ctx)
+        if args.get("level"):
+            result["level"] = self.run("auto-level", ctx)
+        if args.get("vis_camera"):
+            result["vis_camera"] = self.run("vis-camera", ctx)
+        return result
+
+
+    @tool("harvester_check", "Check everything a team's harvester needs for its loop: the refinery controller "
+          "and its harvester preset, dock point, unload animation, tiberium field zone, war factory or "
+          "airstrip with creation point, construction zone and delivery waypath, pathfind data, and vehicle "
+          "routes dock to field, field to dock and factory to dock. Each check says how to fix it.",
+          schema({"team": {"type": "string", "enum": ["gdi", "nod", "both"]}, "test_routes": {"type": "boolean"}}),
+          read_only=True, long_running=True)
+    def harvester_check(self, args, ctx):
+        command = "harvester-check"
+        if args.get("team", "both") != "both":
+            command += " " + args["team"]
+        if args.get("test_routes") is False:
+            command += " nopaths"
+        return self.run(command, ctx, timeout=3600)
+
+    @tool("harvester_setup", "Set up a team's whole harvester loop with nothing placed by hand. Places what "
+          "is missing: the refinery and factory building controllers (on the team's building meshes), the "
+          "refinery dock point (7 m out from the REF_TIB_DUMP animation; the harvester backs in along "
+          "heading_deg), the tiberium field zone (over the nearest tiberium, else 20 m beyond the dock), the "
+          "factory creation point, the construction zone and a ground-vehicle delivery waypath out of the "
+          "factory. Give dock, field, creation, construction or path to override a part. "
+          "generate_pathfind regenerates pathfind afterwards so the route checks can run. Ends with "
+          "harvester_check.",
+          schema({"team": {"type": "string", "enum": ["gdi", "nod"]},
+                  "dock": {"type": "object", "properties": {"position": VEC, "heading_deg": NUM},
+                           "required": ["position", "heading_deg"], "additionalProperties": False},
+                  "field": {"type": "object", "properties": {"center": VEC, "size": PAIR},
+                            "required": ["center"], "additionalProperties": False},
+                  "creation": {"type": "object", "properties": {"position": VEC, "heading_deg": NUM},
+                               "required": ["position", "heading_deg"], "additionalProperties": False},
+                  "construction": {"type": "object", "properties": {"center": VEC, "size": PAIR},
+                                   "required": ["center"], "additionalProperties": False},
+                  "path": {"type": "array", "items": VEC},
+                  "generate_pathfind": {"type": "boolean"}},
+                 ["team"]), long_running=True)
+    def harvester_setup(self, args, ctx):
+        command = "harvester-setup " + args["team"]
+        for key in ("dock", "creation"):
+            if key in args:
+                command += " %s %s %s" % (key, self.vec(args[key]["position"], key),
+                                          number(args[key]["heading_deg"], "heading_deg"))
+        for key, default in (("field", [30, 30]), ("construction", [12, 12])):
+            if key in args:
+                size = args[key].get("size", default)
+                command += " %s %s %s" % (key, self.vec(args[key]["center"], key), self.vec(size, "size"))
+        if args.get("path"):
+            command += " path " + " ".join(self.vec(p, "path") for p in args["path"])
+        result = self.run(command, ctx, timeout=3600)
+        if args.get("generate_pathfind"):
+            self.run("pathfind", ctx, timeout=6 * 3600)
+            result["check"] = [self.run("harvester-check " + args["team"], ctx, timeout=3600)["teams"][0]]
+            result["pathfind"] = "generated"
+        return result
+
+
+
+    @tool("objects_find", "Find objects whose name, preset name or ID contains some text (Edit > Find).",
+          schema({"text": {"type": "string"}, "limit": {"type": "integer", "minimum": 1}}, ["text"]),
+          read_only=True)
+    def objects_find(self, args, ctx):
+        return self.run("find %s %d" % (quote_token(args["text"]), args.get("limit", 100)), ctx)
+
+    @tool("camera_goto", "Move the editor camera to an object (Goto Object) or to a position (Goto Location). "
+          "Give id or position.", schema({"id": ID, "position": VEC}))
+    def camera_goto(self, args, ctx):
+        if "position" in args:
+            return self.run("goto " + self.vec(args["position"], "position"), ctx)
+        if "id" not in args:
+            raise ToolError("give id or position")
+        return self.run("goto " + quote_token(args["id"]), ctx)
+
+    @tool("object_sphere", "Read or set the attenuation sphere radius (metres) of a light or a sound "
+          "(Increase/Decrease Sphere).", schema({"id": ID, "radius": NUM}, ["id"]))
+    def object_sphere(self, args, ctx):
+        command = "sphere " + quote_token(args["id"])
+        if "radius" in args:
+            command += " " + number(args["radius"], "radius")
+        return self.run(command, ctx)
+
+    @tool("object_settings", "Read or change the settings a placed light or sound keeps for itself, apart from "
+          "its preset (the third tab of its settings dialog). Without parameter, lists the settings. Other "
+          "objects: use object_set_script, zone_set_size, object_rename/comment/set_position or preset_set.",
+          schema({"id": ID, "parameter": {"type": ["string", "integer"], "description": "Name or index"},
+                  "value": {"type": ["string", "number", "boolean"]}}, ["id"]))
+    def object_settings(self, args, ctx):
+        command = "instance-settings " + quote_token(args["id"])
+        if "parameter" in args:
+            if "value" not in args:
+                raise ToolError("give a value with the parameter")
+            value = args["value"]
+            if isinstance(value, bool):
+                value = "true" if value else "false"
+            command += " %s %s" % (quote_token(args["parameter"]), quote_token(value))
+        return self.run(command, ctx)
+
+    @tool("path_test_objects", "Test Goto: can a soldier (or a vehicle) get from one object to another on the "
+          "pathfind data? animate also walks the object there in the editor, as the menu command does (that "
+          "moves it in the level; undo afterwards).",
+          schema({"from": ID, "to": ID, "vehicle": {"type": "boolean"}, "animate": {"type": "boolean"}},
+                 ["from", "to"]), read_only=True)
+    def path_test_objects(self, args, ctx):
+        command = "test-goto %s %s" % (quote_token(args["from"]), quote_token(args["to"]))
+        if args.get("vehicle"):
+            command += " vehicle"
+        if args.get("animate"):
+            command += " animate"
+        return self.run(command, ctx, timeout=600)
+
+
+    @tool("vis_report", "VIS debug report: VIS points, bad points and the worst samples with their positions.",
+          schema({"limit": {"type": "integer", "minimum": 0}}), read_only=True)
+    def vis_report(self, args, ctx):
+        return self.run("vis-report %d" % args.get("limit", 25), ctx)
+
+    @tool("vis_run_job", "Run a VIS farm job file (.job), as VIS > Run Job File. It loads the job's level.",
+          schema({"path": PATH}, ["path"]), destructive=True, long_running=True)
+    def vis_run_job(self, args, ctx):
+        path = self.full_path(args["path"], existing=True)
+        self.run("run-vis-job " + quote_token(path), ctx, timeout=48 * 3600)
+        return {"ran": path}
+
+    @tool("vis_remap_export", "Export the VIS remap table (.vrt).", schema({"path": PATH}, ["path"]))
+    def vis_remap_export(self, args, ctx):
+        path = self.full_path(args["path"])
+        self.run("export-vis-remap " + quote_token(path), ctx)
+        return {"path": path}
+
+    @tool("vis_remap_import", "Import a VIS remap table (.vrt).", schema({"path": PATH}, ["path"]),
+          destructive=True)
+    def vis_remap_import(self, args, ctx):
+        path = self.full_path(args["path"], existing=True)
+        self.run("import-vis-remap " + quote_token(path), ctx)
+        return {"imported": path}
+
+
+    @tool("asset_tree", "Read, or set, the editor's asset folder (File > Change Asset Tree). Setting it is "
+          "saved for every later editor session; restart the editor afterwards.",
+          schema({"path": {"type": "string", "description": "Absolute folder path"}}))
+    def asset_tree(self, args, ctx):
+        if "path" in args:
+            return self.run("asset-tree " + quote_token(args["path"]), ctx)
+        return self.run("asset-tree", ctx)
+
+    @tool("asset_database", "Read, or set, the editor's asset database file (Select Asset Database). Setting it "
+          "is saved and takes effect when the editor restarts.",
+          schema({"path": {"type": "string", "description": "Absolute file path"}}))
+    def asset_database(self, args, ctx):
+        if "path" in args:
+            return self.run("asset-database " + quote_token(args["path"]), ctx)
+        return self.run("asset-database", ctx)
+
+
+    @tool("levels_batch_export", "Export several levels to .mix files (File > Batch Export). Each level is opened "
+          "in turn, so save the open level first; the last one stays open.",
+          schema({"levels": {"type": "array", "items": PATH, "minItems": 1}, "output_dir": PATH,
+                  "subfolders": {"type": "boolean"}}, ["levels", "output_dir"]),
+          destructive=True, long_running=True)
+    def levels_batch_export(self, args, ctx):
+        levels = [self.full_path(p, existing=True) for p in args["levels"]]
+        out = self.full_path(args["output_dir"])
+        return self.run("batch-export %s %s %s" % (quote_token(out), "yes" if args.get("subfolders") else "no",
+                                                   " ".join(quote_token(p) for p in levels)),
+                        ctx, timeout=24 * 3600)
+
+    @tool("strings_export_language", "Export one language version of the strings (File > Export Language "
+          "Version): game strings go into a strings database in the given file's folder; installer: true "
+          "writes the installer strings to the file itself.",
+          schema({"path": PATH, "language": {"type": "string", "enum": ["english", "french", "german", "spanish",
+                                                                          "chinese", "japanese", "korean"]},
+                  "installer": {"type": "boolean"}}, ["path", "language"]), long_running=True)
+    def strings_export_language(self, args, ctx):
+        path = self.full_path(args["path"])
+        command = "export-language %s %s" % (quote_token(path), args["language"])
+        if args.get("installer"):
+            command += " installer"
+        return self.run(command, ctx, timeout=3600)
+
+
+    CONVERSATION_OPTIONS = {
+        "state": {"type": "string", "enum": ["idle", "secondary", "search", "combat"]},
+        "orators": {"type": "array", "items": {"type": "object", "properties": {
+            "slot": {"type": "integer", "minimum": 0, "maximum": 5}, "type": {"type": "integer"},
+            "invisible": {"type": "boolean"}}, "required": ["slot"], "additionalProperties": False}},
+        "remarks": {"type": "array", "items": {"type": "object", "properties": {
+            "orator": {"type": "integer", "minimum": 0, "maximum": 5},
+            "string": {"type": ["string", "integer"], "description": "String ID or name from the strings table"},
+            "animation": {"type": "string"}}, "required": ["orator", "string"], "additionalProperties": False}},
+        "look_at": {"type": "integer", "description": "Object ID the speakers look at"},
+        "innate": {"type": "boolean"}, "key": {"type": "boolean"}, "interruptable": {"type": "boolean"},
+        "probability": NUM, "priority": {"type": "integer"}, "max_dist": NUM}
+
+    def conversation_options(self, args):
+        parts = []
+        if "name" in args and "id" in args:
+            parts.append("name=" + str(args["name"]))
+        if "state" in args:
+            parts.append("state=" + args["state"])
+        for orator in args.get("orators", []):
+            text = "orator=%d" % orator["slot"]
+            if "type" in orator:
+                text += ":%d" % orator["type"]
+            if orator.get("invisible"):
+                text += ":invisible"
+            parts.append(text)
+        for remark in args.get("remarks", []):
+            text = "remark=%d:%s" % (remark["orator"], remark["string"])
+            if remark.get("animation"):
+                text += ":" + remark["animation"]
+            parts.append(text)
+        if "look_at" in args:
+            parts.append("look=%d" % args["look_at"])
+        for key in ("innate", "key", "interruptable"):
+            if key in args:
+                parts.append("%s=%s" % (key, "yes" if args[key] else "no"))
+        for key, word in (("probability", "probability"), ("priority", "priority"), ("max_dist", "maxdist")):
+            if key in args:
+                parts.append("%s=%s" % (word, number(args[key], key)))
+        return " ".join(quote_token(p) for p in parts)
+
+    @tool("conversations_list", "List the conversations: global ones (shared by all levels) and this level's own.",
+          schema({"category": {"type": "string", "enum": ["all", "global", "level"]}}), read_only=True)
+    def conversations_list(self, args, ctx):
+        return self.run("conversations " + args.get("category", "all"), ctx)
+
+    @tool("conversation_get", "One conversation in full: speakers, remarks with their text, and options.",
+          schema({"id": ID}, ["id"]), read_only=True)
+    def conversation_get(self, args, ctx):
+        return self.run("conversation " + quote_token(args["id"]), ctx)
+
+    @tool("conversation_create", "Add a conversation to this level (Edit Conversations). Speakers are orator slots "
+          "0 to 5; each remark names its speaker's slot and a string from the strings table.",
+          schema(dict({"name": {"type": "string"}}, **CONVERSATION_OPTIONS), ["name"]))
+    def conversation_create(self, args, ctx):
+        return self.run(("conversation-add %s %s" % (quote_token(args["name"]),
+                                                     self.conversation_options(args))).strip(), ctx)
+
+    @tool("conversation_update", "Change one of this level's conversations. Orators or remarks, when given, "
+          "replace the whole list. Global conversations are edited in the editor window.",
+          schema(dict({"id": ID, "name": {"type": "string"}}, **CONVERSATION_OPTIONS), ["id"]))
+    def conversation_update(self, args, ctx):
+        return self.run(("conversation-set %s %s" % (quote_token(args["id"]),
+                                                     self.conversation_options(args))).strip(), ctx)
+
+    @tool("conversation_delete", "Delete one of this level's conversations.", schema({"id": ID}, ["id"]),
+          destructive=True)
+    def conversation_delete(self, args, ctx):
+        return self.run("conversation-delete " + quote_token(args["id"]), ctx)
 
 
 class CallContext:

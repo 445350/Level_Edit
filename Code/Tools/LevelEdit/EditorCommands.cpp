@@ -19,6 +19,7 @@
 #include "groupmgr.h"
 #include "undomgr.h"
 #include "mover.h"
+#include "mousemgr.h"
 #include "cameramgr.h"
 #include "utils.h"
 #include "chunkio.h"
@@ -28,6 +29,7 @@
 #include "castres.h"
 #include "collisiongroups.h"
 #include "phys.h"
+#include "rendobj.h"
 #include "pathfind.h"
 #include "definition.h"
 #include "assetpackagemgr.h"
@@ -35,6 +37,19 @@
 #include <vector>
 #include <stdio.h>
 #include <math.h>
+#include "waypathnode.h"
+
+
+const EditorCommandsClass::WaypathFlagName EditorCommandsClass::WaypathFlagNames[] =
+{
+	{ "two_way",				WaypathNodeClass::FLAG_TWO_WAY },
+	{ "looping",				WaypathNodeClass::FLAG_LOOPING },
+	{ "human",					WaypathNodeClass::FLAG_HUMAN },
+	{ "ground_vehicle",		WaypathNodeClass::FLAG_GROUND_VEHICLE },
+	{ "flying_vehicle",		WaypathNodeClass::FLAG_FLYING_VEHICLE },
+	{ "innate_pathfind",		WaypathNodeClass::FLAG_INNATE_PATHFIND },
+	{ NULL,						0 }
+};
 
 
 static const char *NODE_TYPE_NAMES[] =
@@ -344,6 +359,17 @@ EditorCommandsClass::Place_Preset (PresetClass *preset, const Matrix3D *transfor
 	}
 
 	add_tracker.Finish ();
+
+	if (node->Get_Type () == NODE_TYPE_WAYPATH && ::Get_Mouse_Mgr () != NULL &&
+		 ::Get_Mouse_Mgr ()->Get_Mouse_Mode () == MouseMgrClass::MODE_WAYPATH_EDIT)
+	{
+		MMWaypathEditClass *mode = (MMWaypathEditClass *)::Get_Mouse_Mgr ()->Get_Mode_Mgr ();
+		if (mode != NULL) {
+			mode->Set_Waypath (NULL, -1);
+		}
+		::Get_Mouse_Mgr ()->Set_Mouse_Mode (MouseMgrClass::MODE_OBJECT_MANIPULATE);
+	}
+
 	::Refresh_Main_View ();
 	return node;
 }
@@ -519,6 +545,30 @@ EditorCommandsClass::Drop_To_Surface (const NODE_LIST &nodes, bool align, CStrin
 		}
 
 		MoverClass::Position_Node_Along_Ray (node, start, end);
+
+		RenderObjClass *model = phys_obj->Peek_Model ();
+		if (phys_obj->As_MoveablePhysClass () != NULL && model != NULL) {
+			float surface = node->Get_Position ().Z;
+			float bottom = surface;
+			for (int sub_index = 0; sub_index < model->Get_Num_Sub_Objects (); sub_index ++) {
+				RenderObjClass *sub_obj = model->Get_Sub_Object (sub_index);
+				if (sub_obj != NULL) {
+					CString name = sub_obj->Get_Name ();
+					name.MakeUpper ();
+					if (sub_obj->Is_Not_Hidden_At_All () && name.Find ("BOX") < 0 && name.Find ("SHAD") < 0) {
+						const AABoxClass &sub_box = sub_obj->Get_Bounding_Box ();
+						bottom = min (bottom, sub_box.Center.Z - sub_box.Extent.Z);
+					}
+					sub_obj->Release_Ref ();
+				}
+			}
+
+			float lift = surface - bottom;
+			if (lift > 0.0F && lift < 10.0F) {
+				node->Translate (Vector3 (0, 0, lift));
+			}
+		}
+
 		dropped ++;
 	}
 
@@ -532,6 +582,44 @@ EditorCommandsClass::Drop_To_Surface (const NODE_LIST &nodes, bool align, CStrin
 	}
 
 	return true;
+}
+
+
+NodeClass *
+EditorCommandsClass::Create_Waypath (PresetClass *preset, const DynamicVectorClass<Vector3> &points, int flags, CString &error)
+{
+	if (preset == NULL || points.Count () == 0) {
+		error = "a waypath needs a preset and at least one point";
+		return NULL;
+	}
+
+	Matrix3D tm (points[0]);
+	NodeClass *node = Place_Preset (preset, &tm, error);
+	if (node == NULL) {
+		return NULL;
+	}
+
+	WaypathNodeClass *waypath = node->As_WaypathNodeClass ();
+	if (waypath == NULL) {
+		NODE_LIST list;
+		list.Add (node);
+		CString ignored;
+		Delete_Nodes (list, ignored);
+		error = CString ("preset ") + preset->Get_Name () + " is not a waypath";
+		return NULL;
+	}
+
+	for (int index = 1; index < points.Count (); index ++) {
+		waypath->Add_Point (points[index]);
+	}
+	if (flags >= 0) {
+		waypath->Set_Flags (flags);
+	}
+	waypath->Update_Line ();
+
+	::Set_Modified ();
+	::Refresh_Main_View ();
+	return node;
 }
 
 
@@ -885,6 +973,24 @@ EditorCommandsClass::Describe_Node (JsonWriterClass &json, NodeClass *node, bool
 				}
 				json.End_Object ();
 				json.End_Object ();
+			}
+			json.End_Array ();
+		}
+
+		WaypathNodeClass *waypath = node->As_WaypathNodeClass ();
+		if (waypath != NULL) {
+			json.Begin_Array ("points");
+			for (int index = 0; index < waypath->Get_Point_Count (); index ++) {
+				Vector3 point (0, 0, 0);
+				waypath->Get_Point (index, point);
+				json.Vector (NULL, point);
+			}
+			json.End_Array ();
+			json.Begin_Array ("flags");
+			for (int index = 0; WaypathFlagNames[index].Name != NULL; index ++) {
+				if (waypath->Get_Flag (WaypathFlagNames[index].Flag)) {
+					json.String (NULL, WaypathFlagNames[index].Name);
+				}
 			}
 			json.End_Array ();
 		}

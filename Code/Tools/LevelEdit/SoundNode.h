@@ -135,6 +135,11 @@ public:
 	void			On_Translate (void);
 	void			On_Transform (void);
 
+	//
+	//
+	DefinitionClass *	Get_Instance_Settings (void)		{ return &InstanceSettings; }
+	void			Apply_Instance_Settings (void)			{ OverridePreset = true; Update_Sound (); }
+
 protected:
 
 	//////////////////////////////////////////////////////////////////

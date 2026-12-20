@@ -294,6 +294,14 @@ SOURCE=.\EditorServe.cpp
 # End Source File
 # Begin Source File
 
+SOURCE=.\EditorServeTools.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorTerrainCommands.cpp
+# End Source File
+# Begin Source File
+
 SOURCE=.\EditorCommands.cpp
 # End Source File
 # Begin Source File

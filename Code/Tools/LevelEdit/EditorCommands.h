@@ -78,6 +78,15 @@ public:
 	static bool					Set_Node_Comments (NodeClass *node, const char *comments, CString &error);
 	static bool					Drop_To_Surface (const NODE_LIST &nodes, bool align, CString &error);
 
+	static NodeClass *		Create_Waypath (PresetClass *preset, const DynamicVectorClass<Vector3> &points, int flags, CString &error);
+
+	struct WaypathFlagName
+	{
+		const char *	Name;
+		int				Flag;
+	};
+	static const WaypathFlagName	WaypathFlagNames[];
+
 	static bool					Edit_Node_Properties (NodeClass *node);
 
 	static void					Select_Nodes (const NODE_LIST &nodes, bool go_to = false);
