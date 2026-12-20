@@ -305,6 +305,39 @@ Resolve_Editor_Data_Path (CString &data_path)
 
 //
 //
+static bool
+Load_Miles_Runtime (void)
+{
+	TCHAR exe_path[MAX_PATH] = { 0 };
+	::GetModuleFileName (NULL, exe_path, MAX_PATH);
+	CString beside_exe = exe_path;
+	int slash = beside_exe.ReverseFind ('\\');
+	beside_exe = beside_exe.Left (slash + 1) + "mss32.dll";
+	if (::GetFileAttributes (beside_exe) != INVALID_FILE_ATTRIBUTES) {
+		return true;
+	}
+
+	CString data_path;
+	Resolve_Editor_Data_Path (data_path);
+	data_path.TrimRight ("\\/");
+	if (!data_path.IsEmpty ()) {
+		int data_slash = max (data_path.ReverseFind ('\\'), data_path.ReverseFind ('/'));
+		CString game_dll = (data_slash >= 0 ? data_path.Left (data_slash + 1) : CString ("")) + "mss32.dll";
+		if (::LoadLibraryEx (game_dll, NULL, LOAD_WITH_ALTERED_SEARCH_PATH) != NULL) {
+			return true;
+		}
+	}
+
+	::MessageBox (NULL, "The Level Editor needs mss32.dll from Command & Conquer Renegade.\n\n"
+		"Install Renegade, start the editor with -data <your Renegade Data folder>, "
+		"or copy mss32.dll from the game folder next to LevelEdit.exe.",
+		"Renegade Level Editor", MB_OK | MB_ICONERROR);
+	return false;
+}
+
+
+//
+//
 class EditorCommandLineInfoClass : public CCommandLineInfo
 {
 public:
@@ -610,6 +643,10 @@ CLevelEditApp::InitInstance (void)
 	//
 	//
 	Editor_Extensions_Init_Early ();
+
+	if (!Load_Miles_Runtime ()) {
+		return FALSE;
+	}
 
 	//
 	//

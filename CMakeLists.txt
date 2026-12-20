@@ -120,12 +120,13 @@ target_link_libraries(LevelEdit PRIVATE combat ww3d2 wwbitpack imagehlp dbghelp
     wwutil wwsaveload wwui shlwapi version dxguid dinput8
     "${MILES_LIB}" "${DX8_SDK}/lib/d3dx8.lib"
     user32 gdi32 comdlg32 advapi32 ole32 oleaut32 uuid shell32 comctl32
-    legacy_stdio_definitions winhttp crypt32)
+    legacy_stdio_definitions winhttp crypt32 delayimp)
 set_source_files_properties(Code/Tools/ProcMap/ProcMap.cpp Code/ww3d2/meshmdlio.cpp
     Code/ww3d2/vertmaterial.cpp
     PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 # The historical D3DX objects need SafeSEH off; large levels need more than 2 GB.
-target_link_options(LevelEdit PRIVATE /NODEFAULTLIB:libci.lib /SAFESEH:NO /MAP /DEBUG /LARGEADDRESSAWARE)
+# mss32.dll is delay-loaded so a portable copy can use the one in the game folder.
+target_link_options(LevelEdit PRIVATE /NODEFAULTLIB:libci.lib /SAFESEH:NO /MAP /DEBUG /LARGEADDRESSAWARE /DELAYLOAD:mss32.dll)
 set_target_properties(LevelEdit PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
     PDB_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
