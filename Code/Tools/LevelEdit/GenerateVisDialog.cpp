@@ -137,6 +137,10 @@ GenerateVisDialogClass::OnOK (void)
 	DWORD start_time = ::GetTickCount();
 
 	//
+	//
+	bool kept = scene->Keep_Vis_For_Cancel ();
+
+	//
 	// Reset the vis data (which also causes the culling systems to re-partition)
 	//
 	if (selection_only != TRUE) {
@@ -146,24 +150,37 @@ GenerateVisDialogClass::OnOK (void)
 	//
 	//	Kick off the vis
 	//
+	bool finished = false;
 	if (SendDlgItemMessage (IDC_USE_EDGE_SAMPLING, BM_GETCHECK) != 0) {
-		scene->Generate_Edge_Sampled_Vis (granularity, (ignore_bias == TRUE));
+		finished = scene->Generate_Edge_Sampled_Vis (granularity, (ignore_bias == TRUE));
 	} else {
-		scene->Generate_Uniform_Sampled_Vis (granularity, sample_height, (ignore_bias == TRUE), (selection_only == TRUE));
+		finished = scene->Generate_Uniform_Sampled_Vis (granularity, sample_height, (ignore_bias == TRUE), (selection_only == TRUE));
 	}
 
-	if (selection_only != TRUE) {
+	if (finished && selection_only != TRUE) {
 		
 		// 
 		// Now do the manual vis points ();
 		//
-		scene->Generate_Manual_Vis ();
+		finished = scene->Generate_Manual_Vis ();
 
 		// 
 		// Now vis the light sources
 		//
-		scene->Generate_Light_Vis ();
+		finished = finished && scene->Generate_Light_Vis ();
 	}
+
+	//
+	//
+	if (!finished) {
+		bool restored = kept && scene->Restore_Kept_Vis ();
+		MessageBox (restored ? "VIS generation was cancelled. The level keeps the VIS it had before."
+			: "VIS generation was cancelled. The previous VIS could not be put back, so the level has no VIS now.",
+			"Generate VIS", MB_OK | (restored ? MB_ICONINFORMATION : MB_ICONEXCLAMATION));
+		CDialog::OnOK ();
+		return ;
+	}
+	scene->Forget_Kept_Vis ();
 
 	//
 	//	Now make sure each dynamic object has updated visibility

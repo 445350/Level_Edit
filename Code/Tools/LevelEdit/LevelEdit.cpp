@@ -20,6 +20,8 @@
 //
 
 #include "stdafx.h"
+#include <shlwapi.h>
+#include "editorkeptsettings.h"
 #include "leveledit.h"
 
 #include "mainfrm.h"
@@ -86,6 +88,7 @@
 #include <algorithm>
 #include <math.h>
 #include "editorextensions.h"
+#include "EditorUpdate.h"
 #include "editorbatch.h"
 #include "assistantagent.h"
 
@@ -245,6 +248,129 @@ Is_Unattended_Run (void)
 	return Has_Command_Line_Switch ("-bench") || (::strstr (theApp.m_lpCmdLine, "-j=") != NULL) ||
 		(Has_Command_Line_Switch ("-run") && !Has_Command_Line_Switch ("-run-keep-open")) ||
 		Has_Command_Line_Switch ("-serve");
+}
+
+
+bool
+Is_Hidden_Run (void)
+{
+	return Has_Command_Line_Switch ("-hidden") && (Is_Unattended_Run () || Has_Command_Line_Switch ("-assistant-test"));
+}
+
+
+bool
+Is_Background_Run (void)
+{
+	return Has_Command_Line_Switch ("-serve") && !Is_Hidden_Run ();
+}
+
+
+int
+Progress_Show_Command (void)
+{
+	CWnd *main_wnd = theApp.m_pMainWnd;
+	bool unseen = Is_Hidden_Run () || (Is_Background_Run () && main_wnd != NULL && ::IsIconic (main_wnd->m_hWnd));
+	return unseen ? SW_HIDE : SW_SHOW;
+}
+
+
+static LRESULT CALLBACK
+Background_Run_Hook (int code, WPARAM wparam, LPARAM lparam)
+{
+	static bool _opened = false;
+	HWND main_wnd = (theApp.m_pMainWnd != NULL) ? theApp.m_pMainWnd->m_hWnd : NULL;
+	if (code == HCBT_MINMAX && main_wnd != NULL && (HWND)wparam == main_wnd) {
+		int show = LOWORD (lparam);
+		_opened = (show != SW_HIDE && show != SW_MINIMIZE && show != SW_SHOWMINIMIZED && show != SW_SHOWMINNOACTIVE && show != SW_FORCEMINIMIZE);
+	} else if ((code == HCBT_ACTIVATE || code == HCBT_SETFOCUS) && !_opened) {
+		return 1;
+	} else if (code == HCBT_CREATEWND && !_opened && (((CBT_CREATEWND *)lparam)->lpcs->style & WS_CHILD) == 0 &&
+		(HWND)wparam != main_wnd && main_wnd != NULL)
+	{
+		HWND wnd = (HWND)wparam;
+		::SetWindowLong (wnd, GWL_EXSTYLE, ::GetWindowLong (wnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE);
+	}
+	return ::CallNextHookEx (NULL, code, wparam, lparam);
+}
+
+
+void
+Keep_Background_Run_Quiet (void)
+{
+	if (Is_Background_Run ()) {
+		::SetWindowsHookEx (WH_CBT, Background_Run_Hook, NULL, ::GetCurrentThreadId ());
+	}
+	return ;
+}
+
+
+CString
+Hidden_Run_Suffix (void)
+{
+	char name[64] = { 0 };
+	DWORD length = ::GetEnvironmentVariableA ("LEVELEDIT_TEST_NAME", name, sizeof (name));
+	if (length == 0 || length >= sizeof (name) || ::strpbrk (name, "\\/:*?\"<>|.") != NULL) {
+		return "";
+	}
+	return CString (" ") + name;
+}
+
+
+static LRESULT CALLBACK
+Unseen_Dialog_Proc (HWND wnd, UINT message, WPARAM wparam, LPARAM lparam)
+{
+	WNDPROC old = (WNDPROC)::GetProp (wnd, "UnseenDialog");
+	if (message == WM_WINDOWPOSCHANGING) {
+		WINDOWPOS *place = (WINDOWPOS *)lparam;
+		place->x = -32000;
+		place->y = -32000;
+		place->flags = (place->flags & ~SWP_SHOWWINDOW) | SWP_NOACTIVATE;
+		return 0;
+	}
+	if (message == WM_NCDESTROY) {
+		::RemoveProp (wnd, "UnseenDialog");
+	}
+	return ::IsWindowUnicode (wnd) ? ::CallWindowProcW (old, wnd, message, wparam, lparam) :
+		::CallWindowProcA (old, wnd, message, wparam, lparam);
+}
+
+
+bool Hidden_Run_Allows_Dialog = false;
+int Hidden_Run_Progress_Dialogs = 0;
+
+static LRESULT CALLBACK
+Hidden_Run_Hook (int code, WPARAM wparam, LPARAM lparam)
+{
+	if (code == HCBT_CREATEWND) {
+		const CREATESTRUCT *info = ((CBT_CREATEWND *)lparam)->lpcs;
+		char name[64] = { 0 };
+		::GetClassName ((HWND)wparam, name, sizeof (name));
+		if (!Hidden_Run_Allows_Dialog && (info->style & WS_CHILD) == 0 && ::lstrcmp (name, "#32770") == 0) {
+			if (Hidden_Run_Progress_Dialogs > 0 || ::GetEnvironmentVariableA ("LEVELEDIT_TEST_DIALOGS", NULL, 0) > 0) {
+				HWND wnd = (HWND)wparam;
+				((CBT_CREATEWND *)lparam)->lpcs->x = -32000;
+				((CBT_CREATEWND *)lparam)->lpcs->y = -32000;
+				if (::IsWindowUnicode (wnd)) {
+					::SetProp (wnd, "UnseenDialog", (HANDLE)::GetWindowLongPtrW (wnd, GWLP_WNDPROC));
+					::SetWindowLongPtrW (wnd, GWLP_WNDPROC, (LONG_PTR)Unseen_Dialog_Proc);
+				} else {
+					::SetProp (wnd, "UnseenDialog", (HANDLE)::GetWindowLongPtrA (wnd, GWLP_WNDPROC));
+					::SetWindowLongPtrA (wnd, GWLP_WNDPROC, (LONG_PTR)Unseen_Dialog_Proc);
+				}
+				return ::CallNextHookEx (NULL, code, wparam, lparam);
+			}
+			FILE *file = ::fopen ("hidden-dialogs.log", "a");
+			if (file != NULL) {
+				::fprintf (file, "%s\n", (info->lpszName != NULL && HIWORD (info->lpszName) != 0) ? info->lpszName : "?");
+				::fclose (file);
+			}
+			return 1;
+		}
+	}
+	if (code == HCBT_ACTIVATE && ::GetProp ((HWND)wparam, "UnseenDialog") != NULL) {
+		return 1;
+	}
+	return ::CallNextHookEx (NULL, code, wparam, lparam);
 }
 
 
@@ -647,6 +773,7 @@ CLevelEditApp::InitInstance (void)
 	if (!Load_Miles_Runtime ()) {
 		return FALSE;
 	}
+	EditorKeptSettings_Install ();
 
 	//
 	//
@@ -767,7 +894,11 @@ CLevelEditApp::InitInstance (void)
 	//	Display the splash screen
 	//
 	SplashClass splash_screen;
-	if (!ProcMapBatchMode) {
+	if (Is_Hidden_Run ()) {
+		::SetWindowsHookEx (WH_CBT, Hidden_Run_Hook, NULL, ::GetCurrentThreadId ());
+	}
+	Keep_Background_Run_Quiet ();
+	if (!ProcMapBatchMode && !Is_Hidden_Run () && !Is_Background_Run ()) {
 		splash_screen.Show (true);
 	}
 
@@ -797,7 +928,22 @@ CLevelEditApp::InitInstance (void)
 	// Change the registry key under which our settings are stored.
 	// You should modify this string to be something appropriate
 	// such as the name of your company or organization.
-	SetRegistryKey(_T("Westwood Studios"));	
+	if (Is_Hidden_Run ()) {
+
+		//
+		//
+		CString test_company = "Westwood Studios Test" + Hidden_Run_Suffix ();
+		CString test_key = "Software\\" + test_company + "\\LevelEdit";
+		HKEY settings = NULL;
+		::SHDeleteKey (HKEY_CURRENT_USER, test_key);
+		if (::RegCreateKeyEx (HKEY_CURRENT_USER, test_key, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &settings, NULL) == ERROR_SUCCESS) {
+			::SHCopyKey (HKEY_CURRENT_USER, "Software\\Westwood Studios\\LevelEdit", settings, 0);
+			::RegCloseKey (settings);
+		}
+		SetRegistryKey(test_company);
+	} else {
+		SetRegistryKey(_T("Westwood Studios"));	
+	}
 
 	//
 	//	Handle the command line
@@ -847,8 +993,10 @@ CLevelEditApp::InitInstance (void)
 #endif //PUBLIC_EDITOR_VER
 
 	// Enable DDE Execute open
-	EnableShellOpen();
-	RegisterShellFileTypes(TRUE);
+	if (!Is_Hidden_Run ()) {
+		EnableShellOpen();
+		RegisterShellFileTypes(TRUE);
+	}
 
 	// Parse command line for standard shell commands, DDE, file open
 	EditorCommandLineInfoClass cmdInfo;
@@ -857,6 +1005,11 @@ CLevelEditApp::InitInstance (void)
 	}
 
 	// Dispatch commands specified on the command line
+	if (Is_Hidden_Run ()) {
+		m_nCmdShow = SW_HIDE;
+	} else if (Is_Background_Run ()) {
+		m_nCmdShow = SW_SHOWMINNOACTIVE;
+	}
 	Write_ProcMap_Batch_Trace ("creating editor document and frame");
 	if (!ProcessShellCommand(cmdInfo))
 		return FALSE;
@@ -865,7 +1018,16 @@ CLevelEditApp::InitInstance (void)
 
 	// The one and only window has been initialized, so show and update it.
 	if (!ProcMapBatchMode) {
-		m_pMainWnd->ShowWindow(SW_SHOW);
+		if (Is_Background_Run ()) {
+
+			WINDOWPLACEMENT placement = { sizeof (placement) };
+			::GetWindowPlacement (m_pMainWnd->m_hWnd, &placement);
+			placement.flags = WPF_RESTORETOMAXIMIZED;
+			placement.showCmd = SW_SHOWMINNOACTIVE;
+			::SetWindowPlacement (m_pMainWnd->m_hWnd, &placement);
+		} else {
+			m_pMainWnd->ShowWindow(Is_Hidden_Run () ? SW_HIDE : SW_SHOW);
+		}
 		m_pMainWnd->UpdateWindow();
 	}
 
@@ -1004,12 +1166,11 @@ CLevelEditApp::InitInstance (void)
 	}
 
 	//
-	//	Update the installation key in the registry
 	//
 	const char *INSTALL_KEY		= "Software\\Westwood Studios\\LevelEdit\\Install";
 	const char *INSTALL_VALUE	= "Exe";
 	HKEY reg_key = NULL;
-	if (::RegCreateKeyEx (	HKEY_CURRENT_USER,
+	if (!Is_Hidden_Run () && !::Is_Unattended_Run () && ::RegCreateKeyEx (	HKEY_CURRENT_USER,
 									INSTALL_KEY,
 									0L,
 									NULL,
@@ -1031,7 +1192,9 @@ CLevelEditApp::InitInstance (void)
 	//
 	//	Register an icon with the light file
 	//
-	Register_Light_Icon ();
+	if (!Is_Hidden_Run () && !::Is_Unattended_Run ()) {
+		Register_Light_Icon ();
+	}
 
 	//
 	//	Handle the command line
@@ -1861,6 +2024,7 @@ CLevelEditApp::ExitInstance (void)
 	
 	// Allow the base class to process this message
 	int retval = CWinApp::ExitInstance();
+	EditorUpdate_On_Exit ();
 	if (EditorBatchClass::Is_Running_Unattended ()) {
 		return EditorBatchClass::Get_Exit_Code ();
 	}

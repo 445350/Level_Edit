@@ -271,6 +271,30 @@ CLevelEditDoc::Change_Base_Path (void)
 
 ///////////////////////////////////////////////////////////////
 //
+//
+//
+///////////////////////////////////////////////////////////////
+static void
+Add_Import_Folders (LPCTSTR folder)
+{
+	EditorFileFactoryClass::Add_Search_Path (folder);
+	WIN32_FIND_DATA info = { 0 };
+	HANDLE find = ::FindFirstFile (::Make_Path (folder, "*"), &info);
+	if (find == INVALID_HANDLE_VALUE) {
+		return ;
+	}
+	do {
+		if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 && info.cFileName[0] != '.') {
+			Add_Import_Folders (::Make_Path (folder, info.cFileName));
+		}
+	} while (::FindNextFile (find, &info));
+	::FindClose (find);
+	return ;
+}
+
+
+///////////////////////////////////////////////////////////////
+//
 //  Update_Core_Files
 //
 ///////////////////////////////////////////////////////////////
@@ -760,6 +784,7 @@ CLevelEditDoc::Init_Scene (void)
 		// Add the texture cache to the search path
 		//
 		EditorFileFactoryClass::Add_Search_Path (::Get_File_Mgr ()->Get_Texture_Cache_Path ());
+		Add_Import_Folders ((LPCTSTR)m_pFileMgr->Make_Full_Path ("Imported"));
 
 		//
 		//	Load the global conversations

@@ -121,7 +121,7 @@ SplashScreenClass::OnCreate (LPCREATESTRUCT lpCreateStruct)
 										CLIP_DEFAULT_PRECIS,
 										DEFAULT_QUALITY,
 										DEFAULT_PITCH,
-										"Small Fonts");
+										"Tahoma");
 	}
 
 	SetForegroundWindow ();

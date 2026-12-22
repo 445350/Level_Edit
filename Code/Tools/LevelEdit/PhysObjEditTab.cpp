@@ -20,6 +20,7 @@
 //
 
 #include "stdafx.h"
+#include "editorcollab.h"
 #include "leveledit.h"
 #include "PhysObjEditTab.h"
 #include "SpecSheet.h"
@@ -192,9 +193,9 @@ PhysObjEditTabClass::Apply_Changes (void)
 				//	Give the definition a new ID
 				//
 				if (m_IsTemp) {
-					m_DefinitionID  = ::Get_Next_Temp_ID ();
+					m_DefinitionID  = EditorCollabClass::Take_Preset_ID (::Get_Next_Temp_ID ());
 				} else {
-					m_DefinitionID = DefinitionMgrClass::Get_New_ID (definition->Get_Class_ID ());
+					m_DefinitionID = EditorCollabClass::Take_Preset_ID (DefinitionMgrClass::Get_New_ID (definition->Get_Class_ID ()));
 				}
 				definition->Set_ID (m_DefinitionID);
 			}

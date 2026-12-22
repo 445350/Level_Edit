@@ -36,9 +36,12 @@
 
 
 #include "stdafx.h"
+#include "textureloader.h"
+#include "uiscale.h"
 #include "editorsafety.h"
 #include "editorextensions.h"
 #include "leveledit.h"
+#include "EditorUpdate.h"
 #include "mainfrm.h"
 #include "leveleditview.h"
 #include "deviceselectiondialog.h"
@@ -49,6 +52,8 @@
 #include "lightambientform.h"
 #include "camerasettingsform.h"
 #include "ww3d.h"
+#include "textureloader.h"
+#include "editormiximport.h"
 #include "filemgr.h"
 #include "sceneeditor.h"
 #include "editorassetmgr.h"
@@ -146,6 +151,8 @@ static char THIS_FILE[] = __FILE__;
 #endif
 
 
+extern bool Is_Hidden_Run (void);
+
 /////////////////////////////////////////////////////////////////////////////
 //	Constants
 /////////////////////////////////////////////////////////////////////////////
@@ -167,6 +174,7 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	//{{AFX_MSG_MAP(CMainFrame)
 	ON_WM_CREATE()
 	ON_WM_CLOSE()
+	ON_WM_DROPFILES()
 	ON_COMMAND(IDM_OBJECT_MANIPULATE, OnObjectManipulate)
 	ON_UPDATE_COMMAND_UI(IDM_OBJECT_MANIPULATE, OnUpdateObjectManipulate)
 	ON_COMMAND(IDM_MODE_CAMERA, OnModeCamera)
@@ -407,6 +415,7 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_COMMAND(IDM_EXPORT_FILE_USAGE_REPORT, OnExportFileUsageReport)
 	ON_COMMAND(IDM_EXPORT_MISSING_TRANSLATION_REPORT, OnExportMissingTranslationReport)
 	ON_COMMAND(IDM_EXPORT_LANGUAGE, OnExportLanguage)
+	ON_COMMAND(IDM_IMPORT_MIX, OnImportMix)
 	ON_WM_INITMENUPOPUP()
 	ON_COMMAND(IDM_ALWAYS_LOCAL_EXPORT, OnAlwaysLocalExport)
 	ON_COMMAND(IDM_EXPORT_INSTALLER_LANGUAGE_VERSION, OnExportInstallerLanguageVersion)
@@ -488,15 +497,15 @@ CMainFrame::OnCreate (LPCREATESTRUCT lpCreateStruct)
 	EnableDocking (CBRS_ALIGN_ANY);
 
 	// Create our global icon imagelist
-	m_ImageList.Create (16, 16, ILC_COLOR | ILC_MASK, 2, 2);
+	m_ImageList.Create (Ui_Scale (16), Ui_Scale (16), ILC_COLOR | ILC_MASK, 2, 2);
 	for (int index = 0; index < ICON_COUNT; index ++) {
 		
 		// Load this icon and add it to our imagelist
 		HICON hicon = (HICON)::LoadImage (::AfxGetResourceHandle (),
 													 MAKEINTRESOURCE (ICON_RESOURCE_IDS[index]),
 													 IMAGE_ICON,
-													 16,
-													 16,
+													 Ui_Scale (16),
+													 Ui_Scale (16),
 													 LR_SHARED);
 		m_ImageList.Add (hicon);
 	}
@@ -512,10 +521,15 @@ CMainFrame::OnCreate (LPCREATESTRUCT lpCreateStruct)
 	Create_Camera_Menu ();
 
 	// Put the focus on the main view
-	GetDlgItem (AFX_IDW_PANE_FIRST)->SetFocus ();
+	bool quiet = ::Is_Background_Run () || Is_Hidden_Run ();
+	if (!quiet) {
+		GetDlgItem (AFX_IDW_PANE_FIRST)->SetFocus ();
+	}
 
 	Restore_Window_State ();
-	SetForegroundWindow ();
+	if (!quiet) {
+		SetForegroundWindow ();
+	}
 
 	return 0;
 }
@@ -600,7 +614,18 @@ CMainFrame::Restore_Window_State (void)
 	//
 	//	Always show the editor maximized
 	//
-	::ShowWindow (m_hWnd, SW_MAXIMIZE);
+	if (::Is_Background_Run ()) {
+
+		//
+		//
+		CRect area;
+		::SystemParametersInfo (SPI_GETWORKAREA, 0, &area, 0);
+		int border = ::GetSystemMetrics (SM_CXPADDEDBORDER);
+		area.InflateRect (::GetSystemMetrics (SM_CXSIZEFRAME) + border, ::GetSystemMetrics (SM_CYSIZEFRAME) + border);
+		::SetWindowPos (m_hWnd, NULL, area.left, area.top, area.Width (), area.Height (), SWP_NOZORDER | SWP_NOACTIVATE);
+	} else if (!Is_Hidden_Run ()) {
+		::ShowWindow (m_hWnd, SW_MAXIMIZE);
+	}
 	return ;
 }
 
@@ -628,10 +653,10 @@ CMainFrame::Create_Toolbars (void)
 	//m_wndToolBar.Create (this);
 	//m_wndToolBar.LoadToolBar (IDR_MAINFRAME);
 	m_AniToolbar.Create (this);
-	m_AniToolbar.LoadToolBar (IDR_ANI_TOOLBAR);
+	Ui_Load_Toolbar (m_AniToolbar, IDR_ANI_TOOLBAR, 16, 15);
 	m_AniToolbar.SetWindowText ("Animation");
 	m_wndBottomToolBar.Create (this);
-	m_wndBottomToolBar.LoadToolBar (IDR_BOTTOM_TOOLBAR);
+	Ui_Load_Toolbar (m_wndBottomToolBar, IDR_BOTTOM_TOOLBAR, 16, 15);
 	m_OutputToolbar.Create (new OutputFormClass, "Output", this, 102);
 	m_AmbientLightToolbar.Create (new LightAmbientFormClass, "Ambient Light", this, 103);
 	m_CameraSettingsToolbar.Create (new CameraSettingsFormClass, "Camera Settings", this, 104);
@@ -960,6 +985,61 @@ CMainFrame::OnClose (void)
 	// Allow the base class to process this message
 	CFrameWnd::OnClose ();
 	return; 
+}
+
+
+/////////////////////////////////////////////////////////////
+//
+//
+//
+void
+CMainFrame::ActivateFrame (int cmd_show)
+{
+	bool minimized = ::Is_Background_Run () && (IsIconic () || !IsWindowVisible ());
+	if (!Is_Hidden_Run () && !minimized) {
+		CFrameWnd::ActivateFrame (cmd_show);
+	}
+	return ;
+}
+
+
+//////////////////////////////////////////////////////////////////////////
+//
+//
+//
+//////////////////////////////////////////////////////////////////////////
+void
+CMainFrame::OnDropFiles (HDROP drop)
+{
+	std::vector<std::wstring>	files;
+	std::vector<CString>			levels;
+
+	UINT count = ::DragQueryFileW (drop, 0xFFFFFFFF, NULL, 0);
+	for (UINT index = 0; index < count; index ++) {
+		std::vector<wchar_t> path (::DragQueryFileW (drop, index, NULL, 0) + 1);
+		::DragQueryFileW (drop, index, &path[0], (UINT)path.size ());
+
+		const wchar_t *extension = ::wcsrchr (&path[0], L'.');
+		if (extension != NULL && ::_wcsicmp (extension, L".lvl") == 0) {
+			levels.push_back (CString (&path[0]));
+		} else {
+			files.push_back (&path[0]);
+		}
+	}
+	::DragFinish (drop);
+
+	SetActiveWindow ();
+
+	//
+	//
+	if (!levels.empty ()) {
+		theApp.OpenDocumentFile (levels[0]);
+	}
+
+	if (!files.empty ()) {
+		m_TestBar.Attach_To_Assistant (files);
+	}
+	return ;
 }
 
 
@@ -1777,14 +1857,23 @@ CMainFrame::OnDestroy (void)
 	//
 	// Cache this information in the registry
 	//
-	theApp.WriteProfileInt ("Window", "Left", rect.left);
-	theApp.WriteProfileInt ("Window", "Right", rect.right);
-	theApp.WriteProfileInt ("Window", "Top", rect.top);
-	theApp.WriteProfileInt ("Window", "Bottom", rect.bottom);
-	theApp.WriteProfileInt ("Window", "Maximized", int(wnd_info.showCmd == SW_SHOWMAXIMIZED));
+	if (!Is_Hidden_Run ()) {
+		theApp.WriteProfileInt ("Window", "Left", rect.left);
+		theApp.WriteProfileInt ("Window", "Right", rect.right);
+		theApp.WriteProfileInt ("Window", "Top", rect.top);
+		theApp.WriteProfileInt ("Window", "Bottom", rect.bottom);
+		theApp.WriteProfileInt ("Window", "Maximized", int(wnd_info.showCmd == SW_SHOWMAXIMIZED));
+	}
+
+	//
+	//
+	if (WW3D::Is_Initted ()) {
+		TextureLoader::Flush_Pending_Load_Tasks ();
+	}
 
 	// We're closing the application so cleanup resources
 	CLevelEditDoc *pCDoc = (CLevelEditDoc *)GetActiveDocument ();
+	EditorUpdate_On_Frame_Closing (pCDoc != NULL ? pCDoc->GetPathName () : "");
 	if (pCDoc) {
 		
 		// Ask the Doc to free its resources
@@ -6484,4 +6573,60 @@ CMainFrame::OnUpdateModeHeightEdit (CCmdUI *pCmdUI)
 	}
 
 	return ;	
+}
+
+
+/////////////////////////////////////////////////////////////
+//
+//
+//
+void
+CMainFrame::OnImportMix (void)
+{
+	CLevelEditDoc *doc = ::Get_Current_Document ();
+	if (doc == NULL || doc->SaveModified () == FALSE) {
+		return ;
+	}
+
+	CFileDialog dialog (TRUE, ".mix", NULL, OFN_HIDEREADONLY | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_ALLOWMULTISELECT | OFN_EXPLORER,
+		"Renegade maps (*.mix)|*.mix|All files (*.*)|*.*||", this);
+	dialog.m_ofn.lpstrTitle = "Import Map (choose the map, and any .mix its models are in)";
+	std::vector<char> names (16384, 0);
+	dialog.m_ofn.lpstrFile = &names[0];
+	dialog.m_ofn.nMaxFile = (DWORD)names.size ();
+	if (dialog.DoModal () != IDOK) {
+		return ;
+	}
+
+	//
+	//
+	std::string map;
+	std::vector<std::string> companions;
+	for (POSITION position = dialog.GetStartPosition (); position != NULL; ) {
+		std::string path = (LPCTSTR)dialog.GetNextPathName (position);
+		if (!EditorMixImport_Is_Map (path)) {
+			companions.push_back (path);
+		} else if (map.empty ()) {
+			map = path;
+		} else {
+			::MessageBox (m_hWnd, "Choose one map at a time.", "Import Map", MB_OK | MB_ICONEXCLAMATION);
+			return ;
+		}
+	}
+	if (map.empty ()) {
+		::MessageBox (m_hWnd, "There is no level in this file.", "Import Map", MB_OK | MB_ICONEXCLAMATION);
+		return ;
+	}
+
+	std::string result;
+	std::string summary;
+	std::string error;
+	bool ok = false;
+	{
+		CWaitCursor wait_cursor;
+		ok = EditorMixImport_Import (map, companions, "", false, result, summary, error);
+	}
+
+	::MessageBox (m_hWnd, ok ? summary.c_str () : error.c_str (), "Import Map", MB_OK | (ok ? MB_ICONINFORMATION : MB_ICONEXCLAMATION));
+	return ;
 }

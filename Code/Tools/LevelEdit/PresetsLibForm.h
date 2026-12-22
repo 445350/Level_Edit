@@ -30,6 +30,9 @@
 #include <afxext.h>
 #endif
 
+#include <set>
+#include <string>
+
 #include "dialogtoolbar.h"
 #include "bittype.h"
 #include "vector.h"
@@ -143,6 +146,7 @@ public:
 	//	Public methods
 	/////////////////////////////////////////////////////////
 	void								Reload_Presets (void);	
+	void								Refresh_Presets (void);
 
 	//
 	//
@@ -182,6 +186,9 @@ protected:
 	/////////////////////////////////////////////////////////
 	void								Fill_In_Presets (HTREEITEM root_item);
 	void								Defer_Fill (HTREEITEM folder_item);
+	std::string						Get_Item_Key (HTREEITEM item);
+	void								Find_Open_Items (HTREEITEM parent_item, std::set<std::string> &open);
+	HTREEITEM						Reopen_Items (HTREEITEM parent_item, const std::set<std::string> &open, const std::string &selected);
 	void								Fill_Pending_Folder (HTREEITEM folder_item);
 	void								Fill_In_Preset_Children (HTREEITEM root_item, uint32 parent_id);
 

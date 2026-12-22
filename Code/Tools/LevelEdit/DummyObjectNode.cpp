@@ -164,7 +164,12 @@ DummyObjectNodeClass::Initialize (void)
 			
 			m_RealObj->Set_Model (render_obj);			
 			MEMBER_RELEASE (render_obj);
-		}		
+		} else {
+
+			//
+			//
+			m_RealObj->Set_Model_By_Name ("NULL");
+		}
 
 		//
 		//	Update the transforms of both objects

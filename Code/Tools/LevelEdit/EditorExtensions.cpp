@@ -3,12 +3,16 @@
 
 
 #include "stdafx.h"
+#include "uiscale.h"
+#include "textureloader.h"
 #include "editormeshcommands.h"
 #include "editorextensions.h"
 #include "editorsafety.h"
+#include "EditorUpdate.h"
 #include "editorcommands.h"
 #include "editorbatch.h"
 #include "editorserve.h"
+#include "editorcollab.h"
 #include "editorfeatures.h"
 #include "leveledit.h"
 #include "leveleditdoc.h"
@@ -31,6 +35,7 @@
 #include "phys.h"
 #include "pathfind.h"
 #include "dx8wrapper.h"
+#include "editorstandindevice.h"
 #include <shellapi.h>
 #include <math.h>
 #include <map>
@@ -665,10 +670,10 @@ protected:
 		CDialog::OnInitDialog ();
 		CListCtrl *list = (CListCtrl *)GetDlgItem (IDC_CHECK_LIST);
 		list->SetExtendedStyle (list->GetExtendedStyle () | LVS_EX_FULLROWSELECT);
-		list->InsertColumn (0, "Severity", LVCFMT_LEFT, 60);
-		list->InsertColumn (1, "ID", LVCFMT_RIGHT, 60);
-		list->InsertColumn (2, "Object", LVCFMT_LEFT, 160);
-		list->InsertColumn (3, "Problem", LVCFMT_LEFT, 480);
+		list->InsertColumn (0, "Severity", LVCFMT_LEFT, Ui_Scale (60));
+		list->InsertColumn (1, "ID", LVCFMT_RIGHT, Ui_Scale (60));
+		list->InsertColumn (2, "Object", LVCFMT_LEFT, Ui_Scale (160));
+		list->InsertColumn (3, "Problem", LVCFMT_LEFT, Ui_Scale (480));
 
 		CRect rect;
 		GetClientRect (&rect);
@@ -1015,6 +1020,30 @@ Editor_Capture_Back_Buffer (void)
 }
 
 
+static bool
+Can_Draw (CLevelEditView *view, std::string &error)
+{
+	for (int attempt = 0; attempt < 4; attempt ++) {
+		if (attempt > 0) {
+			::Sleep (250);
+		}
+		EditorStandInDeviceClass::Try_Real_Device ();
+		IDirect3DDevice8 *device = DX8Wrapper::_Get_D3D_Device8 ();
+		HRESULT hr = (device != NULL) ? device->TestCooperativeLevel () : D3DERR_DEVICELOST;
+		if (hr == D3DERR_DEVICENOTRESET) {
+			view->Repaint_View ();
+			hr = device->TestCooperativeLevel ();
+		}
+		if (SUCCEEDED (hr)) {
+			return true;
+		}
+	}
+	error = "the 3D view cannot draw while another program, such as the game, uses the full screen. "
+		"Opening, editing and saving levels still work. Try again when that program is minimized or closed.";
+	return false;
+}
+
+
 bool
 Editor_Capture_Next_Frame (const char *path, std::string &error)
 {
@@ -1023,6 +1052,13 @@ Editor_Capture_Next_Frame (const char *path, std::string &error)
 		error = "there is no 3D view";
 		return false;
 	}
+
+	TextureLoader::Flush_Pending_Load_Tasks ();
+	if (!Can_Draw (view, error)) {
+		return false;
+	}
+	view->Repaint_View ();
+	TextureLoader::Flush_Pending_Load_Tasks ();
 
 	CapturePath = path;
 	CaptureDone = false;
@@ -1070,6 +1106,7 @@ Editor_Extensions_After_Startup (void)
 	if (!batch && !::Is_Unattended_Run () && !::Is_Silent_Mode () && !Has_Switch ("-no-recovery")) {
 		EditorSafetyClass::Startup_Recovery_Check ();
 	}
+	EditorUpdate_After_Startup ();
 
 	return ;
 }
@@ -1084,13 +1121,16 @@ Editor_Extensions_On_Idle (void)
 	}
 	_running = true;
 
+	EditorCollabClass::On_Idle ();
 	EditorServeClass::On_Idle ();
+	EditorCollabClass::Ensure_Menu ();
 	EditorMesh_Ensure_Menu ();
 
 	if (EditorBatchClass::Is_Pending ()) {
 		EditorBatchClass::Run_Pending ();
 	} else {
 		EditorSafetyClass::On_Idle ();
+		EditorUpdate_On_Idle ();
 	}
 
 	_running = false;
@@ -1101,6 +1141,7 @@ Editor_Extensions_On_Idle (void)
 void
 Editor_Extensions_Shutdown (void)
 {
+	EditorCollabClass::Shutdown ();
 	EditorServeClass::Shutdown ();
 	EditorSafetyClass::Shutdown ();
 	return ;
@@ -1110,7 +1151,7 @@ Editor_Extensions_Shutdown (void)
 bool
 Editor_Extensions_Is_Value_Switch (const char *param)
 {
-	static const char *SWITCHES[] = { "run", "run-out", "run-events", "serve", "serve-out" };
+	static const char *SWITCHES[] = { "run", "run-out", "run-events", "serve", "serve-out", "open-level" };
 	for (int index = 0; index < sizeof (SWITCHES) / sizeof (SWITCHES[0]); index ++) {
 		if (::lstrcmpi (param, SWITCHES[index]) == 0) {
 			return true;
@@ -1234,6 +1275,10 @@ Editor_Extensions_On_Command (UINT id)
 			}
 			break;
 
+		case IDM_EX_CHECK_UPDATES:
+			EditorUpdate_Show ();
+			break;
+
 		case IDM_EX_SETTINGS:
 		{
 			EditorSettingsDialogClass dialog (::AfxGetMainWnd ());
@@ -1249,7 +1294,7 @@ Editor_Extensions_On_Command (UINT id)
 		}
 
 		default:
-			if (!EditorMesh_On_Command (id)) {
+			if (!EditorCollabClass::On_Command (id) && !EditorMesh_On_Command (id)) {
 				Editor_Features_On_Command (id);
 			}
 			break;
@@ -1289,7 +1334,7 @@ Editor_Extensions_On_Update_Command (CCmdUI *cmd_ui)
 			break;
 
 		default:
-			if (!EditorMesh_On_Update_Command (cmd_ui) && !Editor_Features_On_Update_Command (cmd_ui)) {
+			if (!EditorCollabClass::On_Update_Command (cmd_ui) && !EditorMesh_On_Update_Command (cmd_ui) && !Editor_Features_On_Update_Command (cmd_ui)) {
 				cmd_ui->Enable (TRUE);
 			}
 			break;

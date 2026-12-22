@@ -85,9 +85,11 @@ public:
 	//	Name/string methods
 	//
 	LPCTSTR				Get_Name (void) const;
+	LPCTSTR				Get_Param_Desc (void) const	{ return m_ParamDescription; }
 	void					Set_Name (LPCTSTR name);
 	void					Set_Param_Desc (LPCTSTR param_desc);
 	void					Lookup_Param_Description (void);
+	static CString		Unknown_Param_Description (LPCTSTR values);
 	CString				Get_Composite_String (void)						{ return Build_Composite_String (); }
 	void					Set_Composite_Values (LPCTSTR values);
 

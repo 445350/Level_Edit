@@ -12,6 +12,8 @@
 #include "node.h"
 #include "groupmgr.h"
 #include "cameramgr.h"
+#include "leveleditview.h"
+#include "mainfrm.h"
 #include "mousemgr.h"
 #include "editorcommands.h"
 #include "utils.h"
@@ -22,9 +24,21 @@
 #include "ww3d.h"
 #include "aabox.h"
 #include "gitdatabase.h"
+#include "EditorLibrary.h"
+#include "filemgr.h"
 #include "pscene.h"
 #include <algorithm>
 #include <stdio.h>
+
+extern bool Is_Hidden_Run (void);
+
+
+std::string
+EditorLibrary_Mod_Folder (void)
+{
+	return std::string ((LPCTSTR)::Get_File_Mgr ()->Get_Base_Path ());
+}
+
 
 
 
@@ -778,6 +792,10 @@ Editor_Features_On_Command (UINT id)
 			Set_Camera_Mouse_Mode (MouseMgrClass::MODE_CAMERA_FLY);
 			break;
 
+		case IDM_EX_LIBRARY:
+			EditorLibrary_Show_Settings ();
+			break;
+
 		case IDM_EX_GIT_TEST:
 		case IDM_EX_GIT_PULL:
 		case IDM_EX_GIT_PUSH:
@@ -852,6 +870,7 @@ Editor_Features_On_Update_Command (CCmdUI *cmd_ui)
 			return true;
 
 		case IDM_EX_BATCH_EXPORT:
+		case IDM_EX_LIBRARY:
 		case IDM_EX_GIT_TEST:
 		case IDM_EX_GIT_PULL:
 		case IDM_EX_GIT_PUSH:
@@ -1028,6 +1047,102 @@ Editor_Features_Run_Command (const std::vector<std::string> &tokens, std::string
 			onoff ? "true" : "false", znear, zfar, auto_near, auto_far);
 		result = buffer;
 		::Refresh_Main_View ();
+		return true;
+	}
+
+	if (command == "window-picture") {
+		handled = true;
+		CMainFrame *frame = (CMainFrame *)::AfxGetMainWnd ();
+		if (tokens.size () < 2 || !::Is_Hidden_Run () || frame == NULL) {
+			error = "usage, in a hidden run: window-picture <file.bmp> [tab 0-5]";
+			return false;
+		}
+
+		if (tokens.size () > 2) {
+			CWnd *tab = frame->Get_Main_Dialog_Bar ().GetDlgItem (IDC_LIBRARY_TAB);
+			NMHDR notify = { tab->m_hWnd, IDC_LIBRARY_TAB, (UINT)TCN_SELCHANGE };
+			tab->SendMessage (TCM_SETCURSEL, ::atoi (tokens[2].c_str ()));
+			frame->Get_Main_Dialog_Bar ().SendMessage (WM_NOTIFY, IDC_LIBRARY_TAB, (LPARAM)&notify);
+		}
+
+		CRect rect;
+		frame->GetWindowRect (&rect);
+		BITMAPINFOHEADER info = { sizeof (info), rect.Width (), rect.Height (), 1, 24, BI_RGB };
+		info.biSizeImage = ((info.biWidth * 3 + 3) & ~3) * info.biHeight;
+		void *bits = NULL;
+		HDC dc = ::CreateCompatibleDC (NULL);
+		HBITMAP bitmap = ::CreateDIBSection (dc, (BITMAPINFO *)&info, DIB_RGB_COLORS, &bits, NULL, 0);
+		HGDIOBJ old = ::SelectObject (dc, bitmap);
+		frame->SendMessage (WM_PRINT, (WPARAM)dc, PRF_CHILDREN | PRF_CLIENT | PRF_NONCLIENT | PRF_ERASEBKGND);
+		::GdiFlush ();
+
+		BITMAPFILEHEADER header = { 0x4D42, 0, 0, 0, sizeof (header) + sizeof (info) };
+		header.bfSize = header.bfOffBits + info.biSizeImage;
+		FILE *file = ::fopen (tokens[1].c_str (), "wb");
+		bool written = (file != NULL && bits != NULL);
+		if (written) {
+			::fwrite (&header, sizeof (header), 1, file);
+			::fwrite (&info, sizeof (info), 1, file);
+			::fwrite (bits, info.biSizeImage, 1, file);
+		}
+		if (file != NULL) {
+			::fclose (file);
+		}
+		::SelectObject (dc, old);
+		::DeleteObject (bitmap);
+		::DeleteDC (dc);
+		if (!written) {
+			error = "could not write " + tokens[1];
+			return false;
+		}
+		result = Json_String (tokens[1].c_str ());
+		return true;
+	}
+
+	if (command == "panel-width") {
+		handled = true;
+		CMainFrame *frame = (CMainFrame *)::AfxGetMainWnd ();
+		CLevelEditView *view = ::Get_Main_View ();
+		if (frame == NULL || view == NULL) {
+			error = "no window";
+			return false;
+		}
+
+		MainDialogBarClass &panel = frame->Get_Main_Dialog_Bar ();
+		if (tokens.size () > 1 && (tokens[1] == "drag" || tokens[1] == "double-click")) {
+			if (!::Is_Hidden_Run () || (tokens[1] == "drag" && tokens.size () < 4)) {
+				error = "usage, in a hidden run: panel-width drag <from x> <to x>, or panel-width double-click";
+				return false;
+			}
+			if (tokens[1] == "drag") {
+				int from = ::atoi (tokens[2].c_str ());
+				int to = ::atoi (tokens[3].c_str ());
+				panel.SendMessage (WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM (from, 200));
+				panel.SendMessage (WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM ((from + to) / 2, 200));
+				panel.SendMessage (WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM (to, 200));
+				panel.SendMessage (WM_LBUTTONUP, 0, MAKELPARAM (to, 200));
+			} else {
+				panel.SendMessage (WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM (2, 200));
+			}
+		} else if (tokens.size () > 1) {
+			int width = ::atoi (tokens[1].c_str ());
+			if (width <= 0) {
+				error = "usage: panel-width [pixels]";
+				return false;
+			}
+			panel.Set_Panel_Width (width);
+		}
+
+		CRect frame_rect, panel_rect, view_rect, tab_rect;
+		frame->GetClientRect (&frame_rect);
+		frame->ClientToScreen (&frame_rect);
+		panel.GetWindowRect (&panel_rect);
+		view->GetWindowRect (&view_rect);
+		panel.GetDlgItem (IDC_LIBRARY_TAB)->GetWindowRect (&tab_rect);
+		::sprintf (buffer, "{\"panel\":%d,\"default\":%d,\"view\":%d,\"gap\":%d,\"tabs\":%d,\"window\":%d}",
+			panel_rect.Width (), panel.Get_Default_Panel_Width (), view_rect.Width (), panel_rect.left - view_rect.right,
+			tab_rect.Width (), frame_rect.Width ());
+		result = buffer;
 		return true;
 	}
 

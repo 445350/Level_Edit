@@ -233,6 +233,14 @@ void
 TerrainNodeClass::Special_Set_Transform (const Matrix3D &tm)
 {
 	Matrix3D curr_tm = Get_Transform ();
+
+	//
+	//
+	if (curr_tm == tm) {
+		NodeClass::Set_Transform (tm);
+		return ;
+	}
+
 	Matrix3D inv_tm (1);
 	curr_tm.Get_Orthogonal_Inverse (inv_tm);
 
@@ -276,7 +284,14 @@ TerrainNodeClass::Special_Set_Transform (const Matrix3D &tm)
 		}
 	}
 
+	//
+	//
+	Transform = tm;
 	NodeClass::Set_Transform (tm);
+
+	//
+	//
+	Transform = tm;
 	return ;
 }
 

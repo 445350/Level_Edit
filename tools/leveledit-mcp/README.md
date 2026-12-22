@@ -27,7 +27,8 @@ agent  --stdio JSON-RPC-->  leveledit_mcp.py  --named pipe-->  LevelEdit.exe -se
   taking the focus, muted, below-normal priority. It runs fine while the game
   is open. It closes without saving when the server exits.
 - Nothing is written to disk until `level_save`, `level_save_copy`,
-  `presets_save` or an export.
+  `presets_save` or an export. Two exceptions write at once: temporary presets,
+  and files copied in by `preset_file_import` and `preset_package_import`.
 
 ## Running it
 
@@ -56,18 +57,43 @@ server with your MCP client, for example:
 | `--threads` | `LEVELEDIT_THREADS` | threads for pathfind and VIS (default: cores - 1) |
 | `--workdir` | `LEVELEDIT_WORKDIR` | scratch folder for renders, events and cancel files |
 
+## Online asset library
+
+Optional, and off until a person turns it on in the editor under Tools > Asset
+Library, where the address can also be changed to another library. While it is
+off, nothing is sent and the `library_` tools say so. No tool can turn it on.
+
+`library_check_files` sends only SHA-256 values. `library_updates` asks about the
+packages that were installed in the open mod from the current library, and
+installs nothing.
+
+`library_install` always needs a person's yes. With a client that supports MCP
+elicitation the server asks them itself; otherwise the first call returns a
+question and a code, and the second call needs that code.
+
+An installed package is updated in place, so objects placed from its presets stay
+linked. `library_update_plan` downloads the newer version beside the mod and says
+for each preset, file and text what would happen; `library_update_apply` does it,
+after a person's yes, with an answer for everything the person changed or that
+only has the same name. `library_update_undo` puts back the last update. What came
+from which package is in `library-packages.json` in the mod's folder; what an
+update replaced is in `.backups`. During a shared session a package can only be
+looked at: installing, updating and undoing are refused until the editor has left
+it, because the others could end up with only a part of the package.
+
 ## Tools
 
 | Group | Tools |
 |---|---|
 | Editor | `editor_start`, `editor_stop`, `editor_status`, `editor_command` |
-| Levels | `level_open`, `level_new`, `level_save`, `level_save_copy`, `level_info`, `level_check`, `level_export` |
+| Levels | `level_open`, `level_import_mix`, `level_new`, `level_save`, `level_save_copy`, `level_info`, `level_check`, `level_export` |
 | Objects (undoable) | `objects_list`, `object_get`, `object_place`, `objects_move`, `object_set_position`, `object_rename`, `object_comment`, `objects_delete`, `objects_drop`, `objects_select`, `undo`, `redo` |
-| Presets (undoable) | `presets_list`, `preset_get`, `preset_set`, `preset_undo`, `preset_redo`, `presets_save`, `presets_missing_models` |
+| Presets (undoable) | `presets_list`, `preset_get`, `preset_set`, `preset_create`, `preset_classes`, `preset_rename`, `preset_uses`, `preset_delete`, `preset_undo`, `preset_redo`, `presets_save` |
 | Baking | `pathfind_generate`, `vis_generate`, `vis_check` |
 | Object extras | `object_scripts`, `object_add_script`, `object_set_script`, `object_remove_script`, `objects_duplicate`, `objects_lock`, `objects_replace`, `objects_select_same`, `zone_set_size`, `building_points`, `building_add_point`, `building_move_point`, `building_remove_point`, `waypath_create` |
 | IDs and object files | `ids_check`, `ids_fix`, `ids_remap`, `ids_start`, `objects_export`, `objects_import`, `tiles_export` |
-| Preset files | `preset_create`, `preset_delete`, `presets_export`, `presets_import` |
+| Preset files | `preset_files`, `presets_check_files`, `presets_missing_models`, `preset_file_import`, `preset_package_export`, `preset_package_import`, `presets_export`, `presets_import` |
+| Online asset library (optional) | `library_status`, `library_find_presets`, `library_resolve`, `library_package`, `library_install`, `library_connect`, `library_disconnect`, `library_find_files`, `library_find_textures`, `library_check_files`, `library_updates`, `library_update_plan`, `library_update_apply`, `library_update_undo`, `library_my_uploads` |
 | Level settings and light | `level_settings`, `level_background`, `level_lighting`, `light_solve`, `lights_export`, `lights_import` |
 | VIS, culling, pathfind | `vis_discard`, `vis_optimize`, `vis_stats`, `vis_point`, `vis_import`, `culling_rebuild`, `pathfind_raw_sectors`, `pathfind_discard`, `pathfind_import`, `pathfind_show_sectors`, `flight_data_generate`, `path_test` |
 | Views, strings | `render_view` (JPEG, or PNG), `strings_export`, `strings_import`, `strings_list`, `string_add`, `string_set`, `string_delete`, `string_category_add`, `string_ids_export`, `string_ids_import`, `strings_missing_translations` |
@@ -77,6 +103,38 @@ server with your MCP client, for example:
 | VIS extras, asset paths | `vis_report`, `vis_run_job`, `vis_remap_export`, `vis_remap_import`, `asset_tree`, `asset_database` |
 | Batch and language export | `levels_batch_export`, `strings_export_language` |
 | Conversations | `conversations_list`, `conversation_get`, `conversation_create`, `conversation_update`, `conversation_delete` |
+| Missions | `scripts_list`, `mission_file`, `scripts_build`, `spawn_points`, `string_voice` |
+
+### Presets and their files
+
+- `preset_create` makes a child of a preset (a copy of all its settings, with its
+  own physics settings) or an empty preset of a class. The model is the physics
+  setting `phys.ModelName`. A permanent preset is on disk only after
+  `presets_save`; `level_save` does not save it.
+- `preset_delete` refuses while a preset has placed objects, child presets or
+  other presets that use it, and lists them. `force` deletes the children and the
+  placed objects too. Only the open level is checked, not the mod's other levels.
+- `preset_undo` takes back values, making, renaming and deleting. After a forced
+  delete it brings the presets back; then `undo` brings the objects back.
+- `preset_files` follows models (and the models in them), textures, animations,
+  skeletons, sounds and the presets it refers to, and says where each file is:
+  in the mod, in a game archive, missing, or in a mod folder the editor does not
+  search. It cannot list what the game picks in code (soldier animations,
+  `dazzle.ini` and other shared tables).
+- `preset_file_import` copies `.w3d`, `.tga`, `.dds`, `.wav` and `.mp3` files or
+  folders into the mod, by default into `Imported`, which the editor always
+  searches. It refuses paths outside the mod, damaged models, a second file of
+  the same name, and the names of the game's own files. `overwrite` allows
+  replacing; old files go to `.backups` in the mod.
+- For a custom model: import it with its textures, make a child of a similar
+  preset, set `phys.ModelName` to the `use_as_ModelName` in the answer, place it.
+  The model inside a `.w3d` must have the same name as the file.
+- `preset_package_export` writes a folder (`package.json`, `presets.bin`,
+  `files`) that `preset_package_import` loads into another mod. The game's own
+  files are listed, not copied, unless `include_game_files` is set.
+- Importing files is not undoable, and neither is `presets_import`. A replaced
+  skeleton or animation that was already loaded shows after a restart
+  (`restart_needed`).
 
 ### Harvester lifecycle
 
@@ -116,13 +174,16 @@ for now.
 
 These work in `-run` scripts too: `status`, `presets [text] [limit]`,
 `preset <name|id>`, `set-preset <preset> <parameter> <value...>`,
-`preset-undo`, `preset-redo`, `save-presets`, `vis-check [spacing] [fix] [rows]`,
+`preset-undo`, `preset-redo`, `preset-classes`, `preset-add`, `preset-add-class`,
+`preset-rename`, `preset-uses`, `preset-delete <preset> [force]`
+(`EditorPresetCommands.cpp`), `preset-files`, `preset-files-check`,
+`preset-file-import`, `preset-package-export`, `preset-package-import`
+(`EditorPresetFiles.cpp`), `save-presets`, `vis-check [spacing] [fix] [rows]`,
 `quit` (pipe only). `EditorServeTools.cpp` adds the rest: `scripts`,
 `set-script`, `remove-script`, `duplicate`, `lock`, `unlock`, `replace`,
 `select-same`, `zone-size`, `points`, `add-point`, `move-point`, `remove-point`,
 `check-ids`, `fix-ids`, `remap-ids`, `remap-unimportant-ids`, `start-id`,
-`export-objects`, `import-objects`, `export-tiles`, `preset-add`,
-`preset-delete`, `presets-export`, `presets-import`, `level-settings`,
+`export-objects`, `import-objects`, `export-tiles`, `presets-export`, `presets-import`, `level-settings`,
 `background`, `sunlight`, `ambient`, `building-power`, `light-solve`,
 `export-lights`, `import-lights`, `import-sunlight`, `vis-discard`,
 `vis-optimize`, `vis-stats`, `vis-point`, `import-vis`, `repartition`,
@@ -134,7 +195,9 @@ These work in `-run` scripts too: `status`, `presets [text] [limit]`,
 `sphere`, `instance-settings`, `test-goto`, `vis-report`, `run-vis-job`,
 `export-vis-remap`, `import-vis-remap`, `asset-tree`, `asset-database`,
 `batch-export`, `export-language`, `conversations`, `conversation`,
-`conversation-add`, `conversation-set`, `conversation-delete`. A command without
+`conversation-add`, `conversation-set`, `conversation-delete`, `script-list`, `script-build`, `script-load`, `mission-files`,
+`mission-file-read`, `mission-file-search`, `mission-file-write`, `spawn-points`, `spawn-point-add`,
+`spawn-point-move`, `spawn-point-remove`, `string-voice`. A command without
 arguments for its usage.
 
 ## Tests
@@ -150,8 +213,12 @@ python tests/test_stock_maps.py --exe <exe> --data <stock data> --package StockT
 python tests/test_harvester.py --exe <exe> --data <data with always2.dat> --package StockTest --out <scratch> --levels C&C_ISLANDS.LVL C&C_FIELD.LVL
 python tests/test_tools.py --exe <exe> --data <data with always2.dat> --package StockTest --out <scratch>
 python tests/test_more_tools.py --exe <exe> --data <data with always2.dat> --package StockTest --out <scratch>
+python tests/test_presets.py --exe <exe> --data <data with always2.dat> --package <StockTest folder> --out <scratch>
 python tests/test_missing_models.py --exe <exe> --data <data without always2.dat> --data2 <data with it> --package StockTest --out <scratch>
 ```
+
+`test_presets.py` copies the package to `PresetTestA` and `PresetTestB` beside the
+editor and changes only those. It leaves pictures of the test model in `--out`.
 
 ## Limits
 
@@ -169,4 +236,5 @@ python tests/test_missing_models.py --exe <exe> --data <data without always2.dat
 - `asset_tree` and `asset_database` settings are saved for later editor sessions and need a restart.
 - Not exposed on purpose: window and display switches, sound playback (the Test menu's Play is a sound
   preview, not a game launch), debug menu items and the old EA Sourcesafe tools.
+- The game test (`game-test`) has no tool here: the editor's Assistant runs it, after asking.
 - MCP tasks (2025-11-25) are not used yet; long jobs block their tool call and report progress.

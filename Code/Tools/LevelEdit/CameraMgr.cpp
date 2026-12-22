@@ -326,13 +326,21 @@ CameraMgr::Update_Camera
 //
 ////////////////////////////////////////////////////////////////////////////
 void
-CameraMgr::Level_Camera (void)
+CameraMgr::Level_Camera (bool now)
 {
 	m_bAutoLevel = true;
 
 	// Reset the initial rotation matrix and percent
 	m_AutoLevelInitalMatrix = m_pCamera->Get_Transform ();
 	m_AutoLevelPercent = 0.00F;
+
+	//
+	//
+	if (now) {
+		m_AutoLevelPercent = 1.00F;
+		Auto_Level (true);
+	}
+
 	return ;
 }
 
@@ -343,7 +351,7 @@ CameraMgr::Level_Camera (void)
 //
 ////////////////////////////////////////////////////////////////////////////
 void
-CameraMgr::Auto_Level (void)
+CameraMgr::Auto_Level (bool ignore_buttons)
 {
 	// Is there a mouse button down?
 	// We don't want to auto-level if the mouse button is down
@@ -351,7 +359,7 @@ CameraMgr::Auto_Level (void)
 	mouse_down |= BOOL(::GetKeyState (VK_RBUTTON) & 0xF000);
 
 	// Should we auto-level the camera?
-	if ((m_AutoLevelPercent <= 1) && (mouse_down == false)) {
+	if ((m_AutoLevelPercent <= 1) && (ignore_buttons || mouse_down == false)) {
 		
 		// Get the camera's current transformation matrix
 		Matrix3D matrix = m_pCamera->Get_Transform ();
@@ -362,11 +370,16 @@ CameraMgr::Auto_Level (void)
 		// Get the camera position
 		matrix.Get_Translation (&cam_pos);
 
-		// Get a vector 1 meter below the camera position
-		cam_target = matrix * Vector3 (0.00F, 0.00F, -1.00F);
-		
-		// Force the z components of the 2 vectors to be the same.
-		cam_target.Z = cam_pos.Z;
+		Vector3 direction = -matrix.Get_Z_Vector ();
+		bool looking_down = (direction.Z < 0);
+		direction.Z = 0;
+
+		if (direction.Length2 () < 0.000001F) {
+			direction = looking_down ? matrix.Get_Y_Vector () : -matrix.Get_Y_Vector ();
+			direction.Z = 0;
+		}
+
+		cam_target = cam_pos + direction;
 
 		// Create a new transformation matrix which is positioned
 		// at the camera and is looking at the vector we created

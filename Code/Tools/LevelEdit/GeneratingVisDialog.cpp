@@ -42,6 +42,8 @@
 #include "pscene.h"
 #include <vector>
 
+extern bool Is_Hidden_Run (void);
+
 //
 //
 double VisBenchPointsMs	= 0;
@@ -143,7 +145,7 @@ GeneratingVisDialogClass::OnInitDialog (void)
 	m_ProgressCtrl.SetRange (0, 100);	
 	m_ProgressCtrl.SetPos (0);
 
-	ShowWindow (SW_SHOW);
+	ShowWindow (::Progress_Show_Command ());
 	PostMessage (WM_USER+101);
 	return TRUE;
 }
@@ -307,9 +309,8 @@ GeneratingVisDialogClass::WindowProc
 			scene_editor->Display_Vis_Points (true);
 		}
 
-		// Close the dialog
 		::Get_Main_View ()->Allow_Repaint (true);
-		EndDialog (TRUE);
+		EndDialog (m_bStop ? IDCANCEL : IDOK);
 	}
 
 	// Allow the base class to process this message
@@ -447,6 +448,53 @@ GeneratingVisDialogClass::Render_Vis_Points (VIS_POINT_LIST &point_list)
 //
 //
 //////////////////////////////////////////////////////////////////////////////
+static HWND _StopDialog = NULL;
+
+static bool
+Vis_Batch_Stop_Check (int thread_index)
+{
+	static thread_local DWORD _last_check = 0;
+	DWORD now = ::GetTickCount ();
+	if ((now - _last_check) < 50) {
+		return false;
+	}
+	_last_check = now;
+
+	if (EditorJobsClass::Cancel_Signalled ()) {
+		return true;
+	}
+	HWND cancel_button = ::GetDlgItem (_StopDialog, IDCANCEL);
+	bool in_front = (_StopDialog != NULL && ::GetForegroundWindow () == _StopDialog);
+	if (in_front && (::GetAsyncKeyState (VK_ESCAPE) & 0x8000) != 0) {
+		return true;
+	}
+	if (cancel_button != NULL && (::GetAsyncKeyState (VK_LBUTTON) & 0x8000) != 0) {
+		RECT rect;
+		POINT cursor;
+		if (::GetWindowRect (cancel_button, &rect) && ::GetCursorPos (&cursor) && ::PtInRect (&rect, cursor) &&
+			 ::WindowFromPoint (cursor) == cancel_button)
+		{
+			return true;
+		}
+	}
+	if (thread_index == 0) {
+		MSG msg;
+		if (cancel_button != NULL && ::PeekMessage (&msg, cancel_button, WM_LBUTTONUP, WM_LBUTTONUP, PM_NOREMOVE | PM_NOYIELD)) {
+			return true;
+		}
+		if (::PeekMessage (&msg, NULL, WM_KEYDOWN, WM_KEYDOWN, PM_NOREMOVE | PM_NOYIELD) && msg.wParam == VK_ESCAPE) {
+			return true;
+		}
+	}
+	return false;
+}
+
+
+//////////////////////////////////////////////////////////////////////////////
+//
+//
+//
+//////////////////////////////////////////////////////////////////////////////
 void
 GeneratingVisDialogClass::Render_Vis_Points_Batched (VIS_POINT_LIST &point_list)
 {
@@ -484,9 +532,19 @@ GeneratingVisDialogClass::Render_Vis_Points_Batched (VIS_POINT_LIST &point_list)
 		}
 
 		double render_start = Vis_Bench_Now ();
+		_StopDialog = m_hWnd;
+		PhysicsSceneClass::Set_Vis_Batch_Stop_Check (Vis_Batch_Stop_Check);
 		scene->Update_Vis_Batch (&jobs[0], int (jobs.size ()));
+		PhysicsSceneClass::Set_Vis_Batch_Stop_Check (NULL);
 		double render_end = Vis_Bench_Now ();
 		VisBenchRenderMs += render_end - render_start;
+
+		//
+		//
+		if (PhysicsSceneClass::Was_Vis_Batch_Stopped ()) {
+			m_bStop = true;
+			break;
+		}
 
 		//
 		//

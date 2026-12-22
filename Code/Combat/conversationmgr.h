@@ -143,6 +143,7 @@ public:
 	static void								Reset_Conversations (int category_index, bool reset_start_id = false);
 	static void								Reset_Active_Conversations (void);
 	static void								Set_Category_To_Save (CATEGORY category_index) { SaveCategoryID = category_index; }
+	static void								Reserve_Level_ID (int id)						{ if (NextLevelConversationID <= id) NextLevelConversationID = id + 1; }
 
 	//
 	//	EmotIcon control

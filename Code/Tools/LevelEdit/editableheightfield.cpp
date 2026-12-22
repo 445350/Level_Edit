@@ -54,6 +54,7 @@
 #include "staticphys.h"
 #include "sceneeditor.h"
 #include "filemgr.h"
+#include "editorcollab.h"
 #include "nodemgr.h"
 
 ////////////////////////////////////////////////////////////////
@@ -387,6 +388,8 @@ EditableHeightfieldClass::Update_Texture_Quad_List (int min_x, int min_y, int ma
 	//
 	//	Determine which patches this operation would possibly affect
 	//
+	EditorCollabClass::Ground_Changed (this, min_x, min_y, max_x, max_y);
+
 	int min_patch_x = min_x / (PatchGridPointsX - 1);
 	int min_patch_y = min_y / (PatchGridPointsY - 1);
 	int max_patch_x = max_x / (PatchGridPointsX - 1);
@@ -2007,6 +2010,8 @@ EditableHeightfieldClass::Update_Patch_Pos_And_Normals
 	//
 	//	Determine which patches this operation would possibly affect
 	//
+	EditorCollabClass::Ground_Changed (this, min_x, min_y, max_x, max_y);
+
 	int min_patch_x = min_x / (PatchGridPointsX - 1);
 	int min_patch_y = min_y / (PatchGridPointsY - 1);
 	int max_patch_x = max_x / (PatchGridPointsX - 1);

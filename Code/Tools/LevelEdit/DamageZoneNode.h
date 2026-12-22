@@ -126,6 +126,7 @@ public:
 	//	DamageZoneNodeClass specific
 	//
 	Box3DClass *			Get_Box (void);
+	void						Set_Size (const Vector3 &size);
 	//DamageZoneGameObj *	Get_Zone_Obj (void) const { return DamageZoneGameObj; }
 
 protected:

@@ -896,6 +896,7 @@
 #define IDM_SAVE_LEVEL                  34002
 #define IDM_COMPUTE_VERTEX_SOLVE        34003
 #define IDM_MODE_HEIGHT_EDIT            34004
+#define IDM_IMPORT_MIX                  34005
 #define IDS_NO_GLOBAL_PRESET_LIB_MESSAGE 61204
 #define IDS_NO_GLOBAL_PRESET_LIB_TITLE  61205
 #define IDS_BASE_INFO_NONAME_TITLE      61206
@@ -992,8 +993,36 @@
 #define IDM_EX_GIT_PUSH                 34520
 #define IDM_EX_GIT_TEST                 34521
 #define IDM_EX_AUTO_VIEW_DISTANCE       34522
+#define IDM_EX_LIBRARY                  34534
+#define IDM_EX_SESSION_START            34535
+#define IDM_EX_SESSION_JOIN             34536
+#define IDM_EX_SESSION_LEAVE            34537
+#define IDM_EX_SESSION_STATUS           34538
+#define IDM_EX_CHECK_UPDATES            34539
 #define IDM_EX_LAST                     34539
 #define IDD_EX_GROUPS                   383
+#define IDD_EDITOR_UPDATE               391
+#define IDC_UPD_TEXT                    1960
+#define IDC_UPD_NOTES                   1961
+#define IDC_UPD_PROGRESS                1962
+#define IDC_UPD_AUTO                    1963
+#define IDC_UPD_SKIP                    1964
+#define IDC_UPD_WEBSITE                 1965
+#define IDD_ASSET_LIBRARY               384
+#define IDC_LIB_ENABLED                 1940
+#define IDC_LIB_ADDRESS                 1941
+#define IDC_LIB_DEFAULT                 1942
+#define IDC_LIB_STATUS                  1943
+#define IDC_LIB_CONNECT                 1944
+#define IDC_LIB_DISCONNECT              1945
+#define IDC_LIB_UPDATES                 1946
+#define IDD_LIBRARY_UPDATES             396
+#define IDC_LUP_PACKAGE                 1947
+#define IDC_LUP_LOOK                    1948
+#define IDC_LUP_SHOW                    1949
+#define IDC_LUP_TEXT                    1950
+#define IDC_LUP_LIST                    1951
+#define IDC_LUP_UNDO                    1952
 #define IDC_EXG_LIST                    1930
 #define IDC_EXG_SELECT                  1931
 #define IDC_EXG_ADD                     1932
@@ -1015,7 +1044,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_3D_CONTROLS                     1
 #define _APS_NEXT_RESOURCE_VALUE        337
-#define _APS_NEXT_COMMAND_VALUE         34004
+#define _APS_NEXT_COMMAND_VALUE         34006
 #define _APS_NEXT_CONTROL_VALUE         1340
 #define _APS_NEXT_SYMED_VALUE           101
 #endif

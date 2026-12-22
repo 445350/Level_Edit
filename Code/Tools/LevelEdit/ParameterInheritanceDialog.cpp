@@ -20,6 +20,7 @@
 //
 
 #include "stdafx.h"
+#include "uiscale.h"
 #include "leveledit.h"
 #include "ParameterInheritanceDialog.h"
 #include "definition.h"
@@ -126,9 +127,9 @@ ParameterInheritanceDialogClass::OnInitDialog (void)
 	// Create a small imagelist for the list control to use
 	//
 	CImageList *imagelist = new CImageList;
-	imagelist->Create (16, 16, ILC_COLOR | ILC_MASK, 2, 0);
-	HICON icon1 = (HICON)::LoadImage (::AfxGetInstanceHandle (), MAKEINTRESOURCE(IDI_PARAM), IMAGE_ICON, 16, 16, LR_SHARED | LR_DEFAULTCOLOR);
-	HICON icon2 = (HICON)::LoadImage (::AfxGetInstanceHandle (), MAKEINTRESOURCE(IDI_PHYS), IMAGE_ICON, 16, 16, LR_SHARED | LR_DEFAULTCOLOR);
+	imagelist->Create (Ui_Scale (16), Ui_Scale (16), ILC_COLOR | ILC_MASK, 2, 0);
+	HICON icon1 = (HICON)::LoadImage (::AfxGetInstanceHandle (), MAKEINTRESOURCE(IDI_PARAM), IMAGE_ICON, Ui_Scale (16), Ui_Scale (16), LR_SHARED | LR_DEFAULTCOLOR);
+	HICON icon2 = (HICON)::LoadImage (::AfxGetInstanceHandle (), MAKEINTRESOURCE(IDI_PHYS), IMAGE_ICON, Ui_Scale (16), Ui_Scale (16), LR_SHARED | LR_DEFAULTCOLOR);
 	imagelist->Add (icon1);
 	imagelist->Add (icon2);
 	m_ListCtrl.SetImageList (imagelist, LVSIL_SMALL);
@@ -137,14 +138,14 @@ ParameterInheritanceDialogClass::OnInitDialog (void)
 	// Create a state imagelist for the list control to use for checkboxes
 	//
 	imagelist = new CImageList;
-	imagelist->Create (MAKEINTRESOURCE (IDB_CHECKBOX_STATES1), 13, 0, RGB (255, 0, 255));
+	Ui_Create_Image_List (*imagelist, IDB_CHECKBOX_STATES1, 13, RGB (255, 0, 255));
 	m_ListCtrl.SetImageList (imagelist, LVSIL_STATE);
 
 	//
 	// Create a state imagelist for the tree control to use for checkboxes
 	//
 	imagelist = new CImageList;
-	imagelist->Create (MAKEINTRESOURCE (IDB_CHECKBOX_STATES), 13, 0, RGB (255, 0, 255));
+	Ui_Create_Image_List (*imagelist, IDB_CHECKBOX_STATES, 13, RGB (255, 0, 255));
 	m_TreeCtrl.SetImageList (imagelist, TVSIL_STATE);
 
 	//

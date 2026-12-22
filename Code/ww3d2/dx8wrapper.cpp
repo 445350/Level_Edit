@@ -130,6 +130,7 @@ unsigned							DX8Wrapper::texture_stage_state_changes			= 0;
 unsigned							DX8Wrapper::_MainThreadID								= 0;
 bool								DX8Wrapper::CurrentDX8LightEnables[RENEGADE_NATIVE_LIGHT_CAPACITY];
 bool								DX8Wrapper::IsDeviceLost;
+DX8Wrapper::DeviceFallbackType	DX8Wrapper::DeviceFallback = NULL;
 int								DX8Wrapper::ZBias;
 float								DX8Wrapper::ZNear;
 float								DX8Wrapper::ZFar;
@@ -490,6 +491,13 @@ bool DX8Wrapper::Create_Device(void)
 				}
 			}
 		}
+
+	if ((FAILED(hr) || D3DDevice == NULL) && DeviceFallback != NULL) {
+		D3DDevice = DeviceFallback(D3DInterface, CurRenderDevice, WW3D_DEVTYPE, _Hwnd, vertex_processing_type, _PresentParameters);
+		if (D3DDevice != NULL) {
+			hr = D3D_OK;
+		}
+	}
 
 	if (FAILED(hr) || D3DDevice == NULL) {
 		WWDEBUG_SAY(("Direct3D device creation failed: %08lx\n", static_cast<unsigned long>(hr)));

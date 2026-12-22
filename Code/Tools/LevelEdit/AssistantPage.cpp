@@ -2,69 +2,25 @@
 // terms in LICENSE.md, like the rest of the Command & Conquer Renegade source.
 
 #include "stdafx.h"
+#include "uiscale.h"
 #include "AssistantPage.h"
 #include "editorbatch.h"
+#include "AssistantMissionTools.h"
+#include "EditorLibrary.h"
 #include "leveleditdoc.h"
+#include "editorpresetcommands.h"
+#include "presetmgr.h"
 #include "utils.h"
 #include <map>
 #include <stdio.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <commdlg.h>
+#include "dialogtemplate.h"
 
 using namespace AssistantNet;
 
 
-class DialogTemplateClass
-{
-public:
-	DialogTemplateClass (std::vector<BYTE> &data, DWORD style, int cx, int cy, const wchar_t *title)
-		:	Data (data),
-			Count (0)
-	{
-		Data.clear ();
-		DLGTEMPLATE header = { 0 };
-		header.style = style | DS_SETFONT;
-		header.cx = (short)cx;
-		header.cy = (short)cy;
-		Put (&header, sizeof (header));
-		Word (0);
-		Word (0);
-		String (title);
-		Word (8);
-		String (L"MS Shell Dlg");
-	}
-
-	void Add (WORD class_atom, DWORD style, int x, int y, int cx, int cy, int id, const wchar_t *text)
-	{
-		Align ();
-		DLGITEMTEMPLATE item = { 0 };
-		item.style = style | WS_CHILD | WS_VISIBLE;
-		item.x = (short)x;
-		item.y = (short)y;
-		item.cx = (short)cx;
-		item.cy = (short)cy;
-		item.id = (WORD)id;
-		Put (&item, sizeof (item));
-		Word (0xFFFF);
-		Word (class_atom);
-		String (text);
-		Word (0);
-		Count ++;
-		((DLGTEMPLATE *)&Data[0])->cdit = (WORD)Count;
-	}
-
-	enum { BUTTON = 0x0080, EDIT = 0x0081, STATIC = 0x0082, COMBO = 0x0085 };
-
-private:
-	void Put (const void *bytes, size_t size)	{ Data.insert (Data.end (), (const BYTE *)bytes, (const BYTE *)bytes + size); }
-	void Word (WORD value)								{ Put (&value, sizeof (value)); }
-	void String (const wchar_t *text)				{ Put (text, (::wcslen (text) + 1) * sizeof (wchar_t)); }
-	void Align (void)										{ while (Data.size () % 4 != 0) { Data.push_back (0); } }
-
-	std::vector<BYTE> &	Data;
-	int						Count;
-};
 
 
 static void
@@ -473,7 +429,7 @@ AssistantPageClass::OnInitDialog (void)
 	Append (L"Ask for changes to the open level, for example: \"put a GDI guard tower at each corner of the "
 		L"selected building\" or \"which spawners are below the terrain?\". The assistant edits the level with the "
 		L"editor's own commands; Ctrl+Z or Undo reply takes its changes back.\r\n\r\n"
-		L"To add pictures, Word, PDF or text files, use Attach, drop them here, or paste a screenshot into the message.\r\n\r\n");
+		L"To add pictures, Word, PDF or text files, models (.w3d) or sounds, use Attach, drop them here, or paste a screenshot into the message.\r\n\r\n");
 	Update_Buttons ();
 	Update_Idle_Status ();
 	Layout ();
@@ -517,29 +473,30 @@ AssistantPageClass::Layout (void)
 	GetClientRect (&rect);
 	int width = rect.Width ();
 	int height = rect.Height ();
-	const int margin = 4;
-	const int row = 23;
-	const int button = 70;
+	const int margin = Ui_Scale (4);
+	const int row = Ui_Scale (23);
+	const int button = Ui_Scale (70);
+	const int status = Ui_Scale (16);
 	int inner = width - margin * 2;
 
-	::MoveWindow (Control (IDC_A_CONNECTION), margin, margin, inner - button - margin, 300, TRUE);
+	::MoveWindow (Control (IDC_A_CONNECTION), margin, margin, inner - button - margin, Ui_Scale (300), TRUE);
 	::MoveWindow (Control (IDC_A_SETTINGS), width - margin - button, margin, button, row, TRUE);
 
 	int bottom = height - margin;
-	::MoveWindow (Control (IDC_A_STATUS), margin, bottom - 16, inner, 16, TRUE);
-	bottom -= 16 + margin;
+	::MoveWindow (Control (IDC_A_STATUS), margin, bottom - status, inner, status, TRUE);
+	bottom -= status + margin;
 	::MoveWindow (Control (IDC_A_SEND), margin, bottom - row, button, row, TRUE);
 	::MoveWindow (Control (IDC_A_STOP), margin * 2 + button, bottom - row, button, row, TRUE);
 	::MoveWindow (Control (IDC_A_ATTACH), width - margin - button, bottom - row, button, row, TRUE);
 	bottom -= row + margin;
-	int input_height = 70;
+	int input_height = Ui_Scale (70);
 	::MoveWindow (Control (IDC_A_INPUT), margin, bottom - input_height, inner, input_height, TRUE);
 	bottom -= input_height + margin;
 
 	int count = (int)Attachments.size ();
 	if (count > 0) {
-		const int chip = 30;
-		int per_row = (inner + margin) / (140 + margin);
+		const int chip = Ui_Scale (30);
+		int per_row = (inner + margin) / (Ui_Scale (140) + margin);
 		per_row = (per_row < 1) ? 1 : per_row;
 		int rows = (count + per_row - 1) / per_row;
 		int chip_width = (inner + margin) / per_row - margin;
@@ -658,6 +615,21 @@ AssistantPageClass::Status (const std::string &utf8)
 
 void
 AssistantPageClass::Run_Tool (const AssistantToolCall &call, AssistantToolResult &result)
+{
+	if (EditorLibrary_Is_Tool (call.Name)) {
+		for (bool first = true; EditorLibrary_Worker_Step (call, Agent.Cancel_Flag (), first, result); first = false) {
+			Run_On_Editor (call, result);
+		}
+		return ;
+	}
+	AssistantMission_Wait (call.Name, call.Arguments, Agent.Cancel_Flag ());
+	Run_On_Editor (call, result);
+	return ;
+}
+
+
+void
+AssistantPageClass::Run_On_Editor (const AssistantToolCall &call, AssistantToolResult &result)
 {
 	ToolJobStruct job = { &call, &result, false };
 	for (;;) {
@@ -997,21 +969,24 @@ AssistantPageClass::On_Undo_Reply (void)
 	std::string result;
 	std::string error;
 	int steps = 0;
-	for (int index = UndoBefore; index < UndoAfter; index ++) {
-		if (EditorBatchClass::Run_Command ("undo", result, error)) {
+
+	bool ok = true;
+	while (ok && (UndoAfter > UndoBefore || PresetUndoAfter > PresetUndoBefore)) {
+		bool object = UndoAfter > UndoBefore && (PresetUndoAfter <= PresetUndoBefore || UndoAfter > Preset_Undo_Object_Steps ());
+		ok = EditorBatchClass::Run_Command (object ? "undo" : "preset-undo", result, error);
+		if (ok) {
 			steps ++;
+			(object ? UndoAfter : PresetUndoAfter) --;
 		}
 	}
-	for (int index = PresetUndoBefore; index < PresetUndoAfter; index ++) {
-		if (EditorBatchClass::Run_Command ("preset-undo", result, error)) {
-			steps ++;
-		}
+	char text[160];
+	::sprintf (text, "Undid the last reply's changes (%d step%s). Files it saved or copied, if any, are still there.", steps,
+		(steps == 1) ? "" : "s");
+	if (!ok) {
+		Append_Utf8 ('n', "Not all of it could be undone: " + Ansi_To_Utf8 (error));
 	}
 	UndoAfter = UndoBefore;
 	PresetUndoAfter = PresetUndoBefore;
-
-	char text[96];
-	::sprintf (text, "Undid the last reply's changes (%d step%s).", steps, (steps == 1) ? "" : "s");
 	Append_Utf8 ('n', text);
 	Update_Buttons ();
 	return ;
@@ -1057,11 +1032,11 @@ AssistantPageClass::On_Attach (void)
 	OPENFILENAMEW dialog = { 0 };
 	dialog.lStructSize = sizeof (dialog);
 	dialog.hwndOwner = ::GetAncestor (m_hWnd, GA_ROOT);
-	dialog.lpstrFilter = L"Pictures and documents\0*.docx;*.docm;*.doc;*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.tga;*.dds;*.txt;*.log;*.ini;*.csv;*.json;*.xml;*.md;*.cpp;*.h\0"
-		L"Pictures\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.tga;*.dds\0Word and PDF\0*.docx;*.docm;*.doc;*.pdf\0All files\0*.*\0";
+	dialog.lpstrFilter = L"Pictures, documents, models and sounds\0*.w3d;*.wav;*.mp3;*.docx;*.docm;*.doc;*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.tga;*.dds;*.txt;*.log;*.ini;*.csv;*.json;*.xml;*.md;*.cpp;*.h\0"
+		L"Pictures\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.tga;*.dds\0Models, textures and sounds\0*.w3d;*.tga;*.dds;*.wav;*.mp3\0Word and PDF\0*.docx;*.docm;*.doc;*.pdf\0All files\0*.*\0";
 	dialog.lpstrFile = &names[0];
 	dialog.nMaxFile = (DWORD)names.size ();
-	dialog.lpstrTitle = L"Attach pictures or documents";
+	dialog.lpstrTitle = L"Attach pictures, documents, models or sounds";
 	dialog.Flags = OFN_EXPLORER | OFN_ALLOWMULTISELECT | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
 	if (!::GetOpenFileNameW (&dialog)) {
 		return ;
@@ -1249,21 +1224,26 @@ AssistantPageClass::Draw_Attachment (const DRAWITEMSTRUCT &draw)
 	::SetBkMode (draw.hDC, TRANSPARENT);
 	::SetTextColor (draw.hDC, ::GetSysColor (COLOR_WINDOWTEXT));
 
-	RECT box = { left, middle - ASSISTANT_THUMB_SIZE / 2, left + ASSISTANT_THUMB_SIZE, middle + ASSISTANT_THUMB_SIZE / 2 };
+	int thumb = Ui_Scale (ASSISTANT_THUMB_SIZE);
+	RECT box = { left, middle - thumb / 2, left + thumb, middle + thumb / 2 };
 	if (Thumbnails[index] != NULL) {
 		BITMAP info = { 0 };
 		::GetObject (Thumbnails[index], sizeof (info), &info);
 		HDC dc = ::CreateCompatibleDC (draw.hDC);
 		HGDIOBJ old = ::SelectObject (dc, Thumbnails[index]);
-		::BitBlt (draw.hDC, left + (ASSISTANT_THUMB_SIZE - info.bmWidth) / 2, middle - info.bmHeight / 2,
-			info.bmWidth, info.bmHeight, dc, 0, 0, SRCCOPY);
+		int width = Ui_Scale (info.bmWidth);
+		int height = Ui_Scale (info.bmHeight);
+		::SetStretchBltMode (draw.hDC, HALFTONE);
+		::SetBrushOrgEx (draw.hDC, 0, 0, NULL);
+		::StretchBlt (draw.hDC, left + (thumb - width) / 2, middle - height / 2, width, height,
+			dc, 0, 0, info.bmWidth, info.bmHeight, SRCCOPY);
 		::SelectObject (dc, old);
 		::DeleteDC (dc);
 	} else {
-		::DrawTextW (draw.hDC, Attachments[index].IsImage ? L"img" : Attachments[index].IsPdf ? L"pdf" : Attachments[index].IsWord ? L"doc" : L"txt", -1, &box, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+		::DrawTextW (draw.hDC, Attachments[index].GameFile == "model" ? L"w3d" : Attachments[index].GameFile == "sound" ? L"snd" : Attachments[index].GameFile == "texture" ? L"dds" : Attachments[index].IsImage ? L"img" : Attachments[index].IsPdf ? L"pdf" : Attachments[index].IsWord ? L"doc" : L"txt", -1, &box, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 	}
 
-	RECT cross = { rect.right - 18, rect.top, rect.right - 2, rect.bottom };
+	RECT cross = { rect.right - Ui_Scale (18), rect.top, rect.right - 2, rect.bottom };
 	::DrawTextW (draw.hDC, L"\x00D7", 1, &cross, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 	RECT name = { box.right + 4, rect.top, cross.left - 2, rect.bottom };
 	::DrawTextW (draw.hDC, Utf8_To_Wide (Attachments[index].Name).c_str (), -1, &name,
@@ -1490,7 +1470,18 @@ AssistantPageClass::Test_Attach (void)
 	files->fWide = TRUE;
 	::memcpy (files + 1, list.data (), list.size () * sizeof (wchar_t));
 	::GlobalUnlock (memory);
-	::SendMessage (m_hWnd, WM_DROPFILES, (WPARAM)memory, 0);
+
+	bool on_frame = ::atoi (Spec (TestSpec, "attach_on_frame", "0").c_str ()) != 0;
+	CLevelEditDoc *doc = ::Get_Current_Document ();
+	CString level = (doc != NULL) ? doc->GetPathName () : CString ();
+	::SendMessage (on_frame ? ::AfxGetMainWnd ()->m_hWnd : m_hWnd, WM_DROPFILES, (WPARAM)memory, 0);
+	if (on_frame) {
+		doc = ::Get_Current_Document ();
+		bool same = doc != NULL && !level.IsEmpty () && level == doc->GetPathName ();
+		Test_Log (same ? "PASS drop on the main window: the level stayed open" : "FAIL drop on the main window: the level changed");
+		Test_Log (::IsWindowVisible (Control (IDC_A_ATTACH)) || (GetStyle () & WS_VISIBLE) ? "PASS the Assistant tab is in front" :
+			"FAIL the Assistant tab is not in front");
+	}
 
 	char text[256];
 	::sprintf (text, "%s attached %u of %u files", (Attachments.size () == wanted) ? "PASS" : "FAIL", (unsigned)Attachments.size (),
@@ -1565,7 +1556,7 @@ AssistantPageClass::Test_Show_Page (void)
 	CWnd *main = ::AfxGetMainWnd ();
 	if (main != NULL) {
 		HWND frame = main->m_hWnd;
-		::SetWindowLong (frame, GWL_EXSTYLE, ::GetWindowLong (frame, GWL_EXSTYLE) | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
+		::SetWindowLong (frame, GWL_EXSTYLE, ::GetWindowLong (frame, GWL_EXSTYLE) | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
 		::SetLayeredWindowAttributes (frame, 0, 0, LWA_ALPHA);
 		::ShowWindow (frame, SW_SHOWNOACTIVATE);
 		::SetWindowPos (frame, HWND_BOTTOM, -6000, 0, 1600, 1000, SWP_NOACTIVATE);
@@ -1643,11 +1634,12 @@ AssistantPageClass::Test_Finish (void)
 		}
 		if (::atoi (Spec (TestSpec, "undo_reply", "0").c_str ()) != 0) {
 			int before = UndoBefore;
+			int presets_before = PresetUndoBefore;
 			On_Undo_Reply ();
 			int undo = 0;
 			int preset_undo = 0;
 			AssistantToolsClass::Undo_Counts (undo, preset_undo);
-			::sprintf (text, "%s undo reply: undo steps now %d (was %d before the turn)", (undo == before) ? "PASS" : "FAIL", undo, before);
+			::sprintf (text, "%s undo reply: undo steps now %d (was %d before the turn)", (undo == before && preset_undo == presets_before) ? "PASS" : "FAIL", undo, before);
 			Test_Log (text);
 		}
 	}
@@ -1662,6 +1654,7 @@ AssistantPageClass::Test_Finish (void)
 
 	TestSpec.clear ();
 	::Set_Modified (false);
+	PresetMgrClass::Set_Presets_Dirty (false);
 	if (::AfxGetMainWnd () != NULL) {
 		::AfxGetMainWnd ()->PostMessage (WM_CLOSE);
 	}

@@ -287,6 +287,7 @@ BEGIN
     BEGIN
         MENUITEM "&New\tCtrl+N",                ID_FILE_NEW
         MENUITEM "&Open...\tCtrl+O",            ID_FILE_OPEN
+        MENUITEM "I&mport Map (.mix)...",       IDM_IMPORT_MIX
         MENUITEM "&Save\tCtrl+S",               ID_FILE_SAVE
         MENUITEM "Save &As...",                 ID_FILE_SAVE_AS
         MENUITEM SEPARATOR
@@ -553,6 +554,7 @@ BEGIN
     BEGIN
         MENUITEM "&New\tCtrl+N",                ID_FILE_NEW
         MENUITEM "&Open...\tCtrl+O",            ID_FILE_OPEN
+        MENUITEM "I&mport Map (.mix)...",       IDM_IMPORT_MIX
         MENUITEM "&Save Current Level\tCtrl+S", ID_FILE_SAVE
         MENUITEM "Save Current Level &As...",   ID_FILE_SAVE_AS
         MENUITEM SEPARATOR
@@ -799,6 +801,8 @@ BEGIN
         MENUITEM "Open Crash &Reports Folder",  IDM_EX_OPEN_CRASH_FOLDER
         MENUITEM "View &Memory Log...",         IDM_CHECK_MEMLOG
         MENUITEM SEPARATOR
+        MENUITEM "Asset &Library...",           IDM_EX_LIBRARY
+        MENUITEM "Check for &Updates...",       IDM_EX_CHECK_UPDATES
         MENUITEM "Editor &Settings...",         IDM_EX_SETTINGS
     END
 END
@@ -966,7 +970,7 @@ END
 IDD_ABOUTBOX DIALOG DISCARDABLE  0, 0, 224, 122
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "About LevelEdit"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDR_MAINFRAME,IDC_STATIC,11,17,20,20
     LTEXT           "LevelEdit Version 1.0",IDC_STATIC,40,10,119,8,
@@ -980,14 +984,14 @@ END
 IDD_LIBRARY DIALOGEX 0, 0, 178, 170
 STYLE WS_CHILD
 EXSTYLE WS_EX_CONTROLPARENT
-FONT 8, "MS Sans Serif", 0, 0, 0x1
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     CONTROL         "Tab1",IDC_LIBRARY_TAB,"SysTabControl32",0x0,0,0,177,169
 END
 
 IDD_TERRAIN_LIBRARY DIALOG DISCARDABLE  0, 0, 185, 93
 STYLE WS_CHILD
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL         "List1",IDC_LIST_CTRL,"SysListView32",LVS_REPORT | 
                     LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_SORTASCENDING | 
@@ -997,7 +1001,7 @@ END
 
 IDD_OBJECT_LIBRARY DIALOG DISCARDABLE  0, 0, 185, 110
 STYLE WS_CHILD
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL         "List1",IDC_LIST_CTRL,"SysListView32",LVS_REPORT | 
                     LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_SORTASCENDING | 
@@ -1010,7 +1014,7 @@ END
 
 IDD_TILE_LIBRARY DIALOG DISCARDABLE  0, 0, 185, 93
 STYLE WS_CHILD
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL         "List1",IDC_LIST_CTRL,"SysListView32",LVS_REPORT | 
                     LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_SORTASCENDING | 
@@ -1020,7 +1024,7 @@ END
 
 IDD_OUTPUT DIALOG DISCARDABLE  0, 0, 185, 39
 STYLE WS_CHILD
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     EDITTEXT        IDC_OUTPUT_EDIT,0,0,185,38,ES_MULTILINE | ES_AUTOVSCROLL | 
                     ES_READONLY | WS_VSCROLL
@@ -1028,7 +1032,7 @@ END
 
 IDD_ITEM_VISIBILITY DIALOG DISCARDABLE  0, 0, 185, 39
 STYLE WS_CHILD
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL         "List1",IDC_LIST1,"SysListView32",LVS_REPORT | 
                     LVS_SORTASCENDING | WS_BORDER | WS_TABSTOP,0,0,185,38
@@ -1037,7 +1041,7 @@ END
 IDD_OBJECT_INFO DIALOG DISCARDABLE  0, 0, 277, 242
 STYLE DS_CONTROL | WS_CHILD | WS_CAPTION
 CAPTION "General"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT           "&Name:",IDC_STATIC,7,9,22,8
     EDITTEXT        IDC_NAME_EDIT,37,7,233,13,ES_AUTOHSCROLL
@@ -1056,7 +1060,7 @@ STYLE DS_MODALFRAME | DS_3DLOOK | WS_POPUP | WS_CLIPSIBLINGS | WS_CAPTION |
     WS_SYSMENU
 EXSTYLE WS_EX_TOOLWINDOW | WS_EX_CONTROLPARENT
 CAPTION "Edit object"
-FONT 8, "MS Sans Serif", 0, 0, 0x1
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     CONTROL         "Tab1",IDC_TABCTRL,"SysTabControl32",TCS_FOCUSNEVER,0,0,
                     186,101
@@ -1067,7 +1071,7 @@ END
 IDD_OBJECT_SCRIPTS DIALOG DISCARDABLE  0, 0, 277, 242
 STYLE DS_CONTROL | WS_CHILD | WS_CAPTION
 CAPTION "Scripts"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT           "S&cripts:",IDC_STATIC,7,36,26,8
     CONTROL         "List1",IDC_SCRIPTLIST,"SysListView32",LVS_REPORT | 
@@ -1083,14 +1087,14 @@ END
 
 IDD_LIGHT_AMBIENT_DIALOG DIALOG DISCARDABLE  0, 0, 309, 116
 STYLE WS_CHILD
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
 END
 
 IDD_DATATYPE_LIST DIALOG DISCARDABLE  0, 0, 186, 121
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Edit list"
-FONT 7, "Small Fonts"
+FONT 7, "Tahoma"
 BEGIN
     LTEXT           "Enter a list of possible values for the property type below.  Entries are carriage-return delimited.",
                     IDC_STATIC,7,7,172,22
@@ -1102,7 +1106,7 @@ END
 
 IDD_CAMERA_SETTINGS DIALOG DISCARDABLE  0, 0, 176, 107
 STYLE WS_CHILD
-FONT 7, "Small Fonts"
+FONT 7, "Tahoma"
 BEGIN
     GROUPBOX        "&Position",IDC_STATIC,4,3,167,35
     EDITTEXT        IDC_POSX_EDIT,17,15,39,14,ES_AUTOHSCROLL | ES_NUMBER
@@ -1127,7 +1131,7 @@ END
 
 IDD_GLOBAL_PRESETS_FORM DIALOG DISCARDABLE  0, 0, 185, 110
 STYLE WS_CHILD | WS_CLIPCHILDREN
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL         "Tree1",IDC_PRESETS_TREE,"SysTreeView32",TVS_HASBUTTONS | 
                     TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS | 
@@ -1137,7 +1141,7 @@ END
 IDD_BASE_INFO DIALOG DISCARDABLE  0, 0, 228, 166
 STYLE DS_CONTROL | WS_CHILD | WS_CAPTION
 CAPTION "General"
-FONT 7, "Small Fonts"
+FONT 7, "Tahoma"
 BEGIN
     LTEXT           "&Name:",IDC_STATIC,7,9,22,8
     EDITTEXT        IDC_NAME_EDIT,35,7,186,13,ES_AUTOHSCROLL
@@ -1153,7 +1157,7 @@ IDD_UPDATING_DATABASE DIALOGEX 0, 0, 215, 50
 STYLE DS_MODALFRAME | DS_NOIDLEMSG | WS_POPUP | WS_VISIBLE | WS_CAPTION
 EXSTYLE WS_EX_NOPARENTNOTIFY
 CAPTION "Updating Asset Database..."
-FONT 8, "MS Sans Serif", 0, 0, 0x1
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     CONTROL         "Animate1",IDC_ANMATION_CTRL,"SysAnimate32",ACS_CENTER | 
                     ACS_TRANSPARENT | ACS_AUTOPLAY | WS_TABSTOP,7,7,201,36
@@ -1162,7 +1166,7 @@ END
 IDD_WELCOME_PAGE DIALOG DISCARDABLE  0, 0, 222, 167
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Welcome"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL         "",IDC_BMP,"Static",SS_GRAYRECT | NOT WS_VISIBLE,7,7,208,
                     70
@@ -1185,7 +1189,7 @@ END
 IDD_CHECKING_OUT DIALOG DISCARDABLE  0, 0, 189, 34
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION
 CAPTION "Asset Database"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_FOLDER,IDC_STATIC,7,7,21,20
     LTEXT           "Attempting to check out file from database.",IDC_STATIC,
@@ -1195,7 +1199,7 @@ END
 IDD_CHECKING_IN DIALOG DISCARDABLE  0, 0, 189, 34
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION
 CAPTION "Asset Database"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_FOLDER,IDC_STATIC,7,7,20,20
     LTEXT           "Updating asset database.",IDC_STATIC,36,13,146,8
@@ -1204,7 +1208,7 @@ END
 IDD_CHECKIN_STYLE DIALOG DISCARDABLE  0, 0, 204, 111
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Asset Database"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT           "Do you want to update the database with your changes now, or at a later time?",
                     IDC_STATIC,42,7,155,21
@@ -1223,7 +1227,7 @@ END
 IDD_ZONE_INFO DIALOG DISCARDABLE  0, 0, 228, 166
 STYLE DS_CONTROL | WS_CHILD | WS_CAPTION
 CAPTION "General"
-FONT 7, "Small Fonts"
+FONT 7, "Tahoma"
 BEGIN
     LTEXT           "This is the property sheet for a zone.  The settings and properties for zones are not yet defined.  Check back later for updates to this dialog.",
                     IDC_STATIC,7,7,214,34
@@ -1231,7 +1235,7 @@ END
 
 IDD_ANI_TOOLBAR DIALOG DISCARDABLE  0, 0, 108, 26
 STYLE WS_CHILD | WS_CLIPCHILDREN
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     PUSHBUTTON      "",IDC_BUTTON1,7,7,15,12,BS_BITMAP | BS_CENTER | 
                     BS_VCENTER
@@ -1240,7 +1244,7 @@ END
 IDD_LINKS DIALOG DISCARDABLE  0, 0, 228, 166
 STYLE DS_CONTROL | WS_CHILD | WS_CAPTION
 CAPTION "Links"
-FONT 7, "Small Fonts"
+FONT 7, "Tahoma"
 BEGIN
     LTEXT           "&Child Links:",IDC_STATIC,7,5,39,8
     CONTROL         "List1",IDC_CHILD_LINK_LIST,"SysListView32",LVS_REPORT | 
@@ -1258,7 +1262,7 @@ END
 IDD_GENERATE_BASE DIALOG DISCARDABLE  0, 0, 186, 98
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Generate Base"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     DEFPUSHBUTTON   "OK",IDOK,36,77,50,14,WS_DISABLED
     PUSHBUTTON      "Cancel",IDCANCEL,99,77,50,14
@@ -1272,7 +1276,7 @@ END
 IDD_NODE_POSITION DIALOG DISCARDABLE  0, 0, 277, 242
 STYLE DS_CONTROL | WS_CHILD | WS_CAPTION
 CAPTION "Position"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     GROUPBOX        "&Position",IDC_STATIC,7,7,263,53
     LTEXT           "X",IDC_STATIC,32,32,8,8
@@ -1307,7 +1311,7 @@ END
 
 IDD_INSTANCES_FORM DIALOG DISCARDABLE  0, 0, 185, 110
 STYLE WS_CHILD | WS_CLIPCHILDREN
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL         "List1",IDC_INSTANCE_LIST,"SysListView32",LVS_REPORT | 
                     LVS_SHOWSELALWAYS | LVS_AUTOARRANGE | LVS_NOCOLUMNHEADER | 
@@ -1317,7 +1321,7 @@ END
 IDD_GOTO_OBJECT DIALOG DISCARDABLE  0, 0, 186, 98
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Goto Object"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_GOTO,IDC_STATIC,7,7,21,20
     LTEXT           "Select an object from the list below or enter the name of an object and click OK.  The camera will then be reset to view the object at an appropriate distance.",
@@ -1332,7 +1336,7 @@ END
 IDD_GROUPS_FORM DIALOGEX 0, 0, 185, 110
 STYLE WS_CHILD | WS_CLIPCHILDREN
 EXSTYLE WS_EX_CONTROLPARENT
-FONT 8, "MS Sans Serif", 0, 0, 0x1
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     CONTROL         "Tree1",IDC_GROUP_TREE,"SysTreeView32",TVS_HASBUTTONS | 
                     TVS_HASLINES | TVS_LINESATROOT | TVS_DISABLEDRAGDROP | 
@@ -1342,7 +1346,7 @@ END
 IDD_ADD_GROUP DIALOG DISCARDABLE  0, 0, 186, 122
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Add to Group"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_GROUP,IDC_STATIC,7,7,20,20
     LTEXT           "Select an object you want to add to a group from the list below.  You can then specify the name of an existing group to add the object to, or enter the name of a new group.",
@@ -1360,7 +1364,7 @@ END
 IDD_CREATE_GROUP DIALOG DISCARDABLE  0, 0, 186, 98
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Create Group"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_GROUP,IDC_STATIC,7,7,20,20
     LTEXT           "Type the name of a new group, or select an existing group from the list.  The selected objects will be added to this group.",
@@ -1375,7 +1379,7 @@ END
 IDD_GOTO_GROUP DIALOG DISCARDABLE  0, 0, 186, 98
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Goto Group"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_GOTO,IDC_STATIC,7,7,20,20
     LTEXT           "Select a group from the list below or enter the name of a group and click OK.  The camera will then be reset to view the group at an appropriate distance.",
@@ -1390,7 +1394,7 @@ END
 IDD_LIGHT_SETTINGS DIALOG DISCARDABLE  0, 0, 228, 166
 STYLE DS_CONTROL | WS_CHILD | WS_CAPTION
 CAPTION "Light settings"
-FONT 7, "Small Fonts"
+FONT 7, "Tahoma"
 BEGIN
     LTEXT           "&Ambient",IDC_STATIC,16,48,29,8
     CONTROL         "",IDC_AMBIENT_BUTTON,"Button",BS_OWNERDRAW | WS_TABSTOP,
@@ -1423,7 +1427,7 @@ IDD_COLOR_SEL DIALOGEX 0, 0, 192, 171
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION
 EXSTYLE WS_EX_TOOLWINDOW
 CAPTION "Color Selection"
-FONT 7, "Small Fonts", 0, 0, 0x1
+FONT 7, "Tahoma", 0, 0, 0x1
 BEGIN
     CONTROL         "",IDC_COLOR_WINDOW,"Static",SS_BLACKFRAME,7,7,29,25
     LTEXT           "Select a color using the controls below.  You can modify red, green, and blue values independently, or check the grayscale box to lock them together.",
@@ -1449,7 +1453,7 @@ END
 IDD_UPDATE_VSS_ASSET DIALOG DISCARDABLE  0, 0, 220, 204
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Update Preset Model"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_VSS,IDC_STATIC,7,7,20,20
     LTEXT           "Use the controls below to modify any file assets this preset depends on.  This preset and all its new dependencies will then be added to the asset database.",
@@ -1465,7 +1469,7 @@ END
 IDD_PERFORM_UPDATE DIALOG DISCARDABLE  0, 0, 213, 157
 STYLE DS_MODALFRAME | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Update Assets"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT           "Do you wish to update your asset tree now?  (Warning, this may take a few minutes.)",
                     IDC_STATIC,7,85,199,19
@@ -1485,7 +1489,7 @@ END
 
 IDD_ALWAYS_FORM DIALOG DISCARDABLE  0, 0, 185, 110
 STYLE WS_CHILD | WS_CLIPCHILDREN
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT           "&Global Includes:",IDC_STATIC,4,4,53,8
     CONTROL         "List1",IDC_GLOBAL_INCLUDE_LIST,"SysListView32",
@@ -1501,7 +1505,7 @@ END
 
 IDD_ALWAYS_FORM2 DIALOG DISCARDABLE  0, 0, 185, 110
 STYLE WS_CHILD | WS_CLIPCHILDREN
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL         "Tree1",IDC_INCLUDES_TREE,"SysTreeView32",TVS_HASBUTTONS | 
                     TVS_HASLINES | WS_BORDER | WS_TABSTOP,4,4,176,96
@@ -1510,7 +1514,7 @@ END
 IDD_ALWAYS DIALOG DISCARDABLE  0, 0, 319, 268
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Include Files"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_3DFILE,IDC_STATIC,7,7,21,20
     LTEXT           "Use the controls below to modify the global and level-specific include file list.",
@@ -1529,7 +1533,7 @@ END
 IDD_SOUND_SETTINGS DIALOG DISCARDABLE  0, 0, 277, 242
 STYLE DS_CONTROL | WS_CHILD | WS_CAPTION
 CAPTION "Sound Settings"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_SOUND,IDC_STATIC,7,7,20,20
     LTEXT           "Use the controls below to override the preset settings for this sound object.",
@@ -1554,7 +1558,7 @@ END
 IDD_SUNLIGHT DIALOG DISCARDABLE  0, 0, 203, 164
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Sunlight Options"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_SUNLIGHT,IDC_STATIC,7,8,21,20
     LTEXT           "Use the controls below to modify the angle of sunlight and its visual properties.",
@@ -1581,7 +1585,7 @@ END
 IDD_AUTO_GEN_VIS DIALOG DISCARDABLE  0, 0, 234, 214
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Generate Vis Information"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_VISPOINT,IDC_STATIC,7,7,21,20
     LTEXT           "Use the slider below to scale the granularity of the vis points.  Note:  Unless necessary, avoid using granularities of less than 8 meters, as these settings require huge amounts of processing time.",
@@ -1614,7 +1618,7 @@ END
 IDD_GENERATING_VIS DIALOG DISCARDABLE  0, 0, 186, 127
 STYLE DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
 CAPTION "Generating Vis"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     PUSHBUTTON      "Cancel",IDCANCEL,67,106,50,14
     CONTROL         "Progress1",IDC_PROGRESS_CTRL,"msctls_progress32",
@@ -1633,7 +1637,7 @@ END
 IDD_VISUAL_OPTS DIALOG DISCARDABLE  0, 0, 186, 119
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Visual Options"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_VISPOINT,IDC_STATIC,7,7,20,20
     LTEXT           "Use the controls below to modify the display options for the editor.",
@@ -1652,7 +1656,7 @@ END
 IDD_RENDER_DEVICE_SELECTOR DIALOG DISCARDABLE  0, 0, 194, 185
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Select A Render Device"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     DEFPUSHBUTTON   "OK",IDOK,137,7,50,15,WS_GROUP
     COMBOBOX        IDC_RENDER_DEVICE_COMBO,7,7,112,57,CBS_DROPDOWNLIST | 
@@ -1688,7 +1692,7 @@ END
 IDD_PLAY_SOUND_EFFECT DIALOG DISCARDABLE  0, 0, 221, 85
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Play Sound"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_SOUND,IDC_STATIC,7,7,21,20
     LTEXT           "Click the play button to hear the sound effect.  Click the cancel button to exit the dialog.",
@@ -1703,7 +1707,7 @@ END
 IDD_VIS_CHECK DIALOGEX 0, 0, 380, 262
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Check VIS"
-FONT 8, "MS Sans Serif", 0, 0, 0x1
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     LTEXT           "Bots stand on every walkable spot (pathfind data) and look from the game's cameras.  Anything a camera can see that the VIS table hides is listed below.",
                     IDC_STATIC,7,7,366,18
@@ -1723,7 +1727,7 @@ IDD_VIS_ERRORS DIALOGEX 0, 0, 274, 230
 STYLE DS_MODALFRAME | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_TOOLWINDOW
 CAPTION "Vis Debug Report"
-FONT 7, "Small Fonts", 0, 0, 0x1
+FONT 7, "Tahoma", 0, 0, 0x1
 BEGIN
     CONTROL         "Slider1",IDC_ZOOM_SLIDER,"msctls_trackbar32",TBS_VERT | 
                     TBS_NOTICKS | WS_TABSTOP,7,7,14,100
@@ -1760,7 +1764,7 @@ END
 IDD_TERRAIN_LOD_SETTINGS DIALOG DISCARDABLE  0, 0, 236, 177
 STYLE DS_CONTROL | WS_CHILD | WS_CAPTION
 CAPTION "LOD Settings"
-FONT 7, "Small Fonts"
+FONT 7, "Tahoma"
 BEGIN
     ICON            IDI_TERRAIN,IDC_STATIC,7,7,26,23
     LTEXT           "Use the controls below to specify the number of LODs for this terrain.  You can then double-click the entries in the list control to edit settings.",
@@ -1779,7 +1783,7 @@ END
 IDD_LOD_SETTINGS DIALOG DISCARDABLE  0, 0, 153, 86
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Switching Distance"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_TERRAIN,IDC_STATIC,7,7,21,20
     LTEXT           "Specify the distance at which this level-of-detail will be displayed.",
@@ -1797,7 +1801,7 @@ END
 IDD_NEW_LIBRARY DIALOGEX 0, 0, 208, 170
 STYLE DS_CONTROL | WS_CHILD
 EXSTYLE WS_EX_CONTROLPARENT
-FONT 8, "MS Sans Serif", 0, 0, 0x1
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     CONTROL         "Tab1",IDC_LIBRARY_TAB,"SysTabControl32",0x0,7,0,194,169
 END
@@ -1805,7 +1809,7 @@ END
 IDD_PRESETS_FORM DIALOGEX 0, 0, 223, 110
 STYLE DS_CONTROL | WS_CHILD | WS_CLIPCHILDREN
 EXSTYLE WS_EX_CONTROLPARENT
-FONT 8, "MS Sans Serif", 0, 0, 0x1
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     CONTROL         "Tree1",IDC_PRESETS_TREE,"SysTreeView32",TVS_HASBUTTONS | 
                     TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS | 
@@ -1815,7 +1819,7 @@ END
 IDD_PRESET_GENERAL_TAB DIALOG DISCARDABLE  0, 0, 277, 242
 STYLE DS_CONTROL | WS_CHILD | WS_CAPTION
 CAPTION "General"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT           "&Name:",-1,7,9,22,8
     EDITTEXT        IDC_NAME_EDIT,35,7,235,13,ES_AUTOHSCROLL
@@ -1831,7 +1835,7 @@ IDD_PRESET_SETTINGS_TAB DIALOGEX 0, 0, 277, 242
 STYLE DS_3DLOOK | DS_CONTROL | WS_CHILD | WS_CAPTION
 EXSTYLE WS_EX_CONTROLPARENT
 CAPTION "Settings"
-FONT 8, "MS Sans Serif", 0, 0, 0x1
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
 END
 
@@ -1839,7 +1843,7 @@ IDD_PHYSICS_OBJECT_EDIT DIALOGEX 0, 0, 277, 242
 STYLE DS_3DLOOK | DS_CONTROL | WS_CHILD | WS_CAPTION
 EXSTYLE WS_EX_CONTROLPARENT
 CAPTION "Physics Model"
-FONT 8, "MS Sans Serif", 0, 0, 0x1
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     LTEXT           "&Physics Type:",IDC_STATIC,39,9,45,8
     COMBOBOX        IDC_TYPE_COMBO,88,7,182,82,CBS_DROPDOWNLIST | CBS_SORT | 
@@ -1851,7 +1855,7 @@ END
 IDD_PRESET_SCRIPT DIALOG DISCARDABLE  0, 0, 235, 149
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Script Definition"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_SCRIPT,IDC_STATIC,7,7,21,20
     LTEXT           "Use the controls below to select a script type and edit its parameters.",
@@ -1883,7 +1887,7 @@ END
 IDD_TRANSITION_EDIT DIALOGEX 0, 0, 467, 333
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Transition Editor"
-FONT 8, "MS Sans Serif", 0, 0, 0x1
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     CONTROL         "&Top",IDC_TOP,"Button",BS_AUTORADIOBUTTON | BS_PUSHLIKE | 
                     WS_GROUP,50,7,49,14
@@ -1931,7 +1935,7 @@ IDD_TRANSITION_LIST DIALOGEX 0, 0, 277, 242
 STYLE DS_CONTROL | WS_CHILD | WS_CAPTION
 EXSTYLE WS_EX_CONTROLPARENT
 CAPTION "Transitions"
-FONT 8, "MS Sans Serif", 0, 0, 0x1
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     ICON            IDI_TRANSITION,IDC_STATIC,7,7,21,20
     LTEXT           "Use the controls below to add new transitions to the object or modify or delete existing transitions.",
@@ -1948,7 +1952,7 @@ END
 IDD_GENERATING_SECTORS DIALOG DISCARDABLE  0, 0, 207, 98
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Generating Pathfind"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_MARKER,IDC_FLOODFILL_MARK,25,7,20,20
     LTEXT           "Floodfilling World",IDC_STATIC,53,13,99,8
@@ -1965,7 +1969,7 @@ IDD_PHYSICS_OBJECT_EDIT_CONTAINER DIALOGEX 0, 0, 280, 266
 STYLE DS_MODALFRAME | DS_3DLOOK | WS_POPUP | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_CONTROLPARENT
 CAPTION "Dialog"
-FONT 8, "MS Sans Serif", 0, 0, 0x1
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     DEFPUSHBUTTON   "OK",IDOK,83,245,50,14
     PUSHBUTTON      "Cancel",IDCANCEL,146,245,50,14
@@ -1976,7 +1980,7 @@ END
 IDD_WAYPOINT_INFO DIALOG DISCARDABLE  0, 0, 228, 159
 STYLE DS_CONTROL | WS_CHILD | WS_CAPTION
 CAPTION "Waypath"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     GROUPBOX        "&Point:",IDC_STATIC,7,7,214,70
     ICON            IDI_WAYPOINT,IDC_STATIC,15,17,20,20
@@ -2010,7 +2014,7 @@ END
 IDD_PRESET_LIST DIALOG DISCARDABLE  0, 0, 306, 261
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Preset List"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_LIST,IDC_STATIC,7,7,21,20
     LTEXT           "Use the controls below to specify a list of presets.  Double-clicking an entry will either add or remove it from the selection list.",
@@ -2033,7 +2037,7 @@ END
 
 IDD_OVERLAP_FORM DIALOG DISCARDABLE  0, 0, 185, 110
 STYLE WS_CHILD | WS_CLIPCHILDREN
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL         "Tree1",IDC_OVERLAP_TREE,"SysTreeView32",TVS_HASBUTTONS | 
                     TVS_HASLINES | TVS_LINESATROOT | TVS_DISABLEDRAGDROP | 
@@ -2043,7 +2047,7 @@ END
 IDD_GOTO_LOCATION DIALOG DISCARDABLE  0, 0, 186, 138
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Goto Loction"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_GOTO,IDC_STATIC,7,7,21,20
     LTEXT           "Use the controls below to specify the position and orientation of the camera.",
@@ -2076,7 +2080,7 @@ END
 IDD_COVERSPOT_INFO DIALOG DISCARDABLE  0, 0, 277, 242
 STYLE DS_CONTROL | WS_CHILD | WS_CAPTION
 CAPTION "Cover Spot"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_WAYPATH,-1,7,7,21,20
     LTEXT           "Use the controls below to set the properties for the cover spot.",
@@ -2090,7 +2094,7 @@ END
 IDD_VIS_STATS DIALOG DISCARDABLE  0, 0, 319, 229
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Vis Statistics"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_VISPOINT,IDC_STATIC,7,7,21,20
     LTEXT           "The controls below display statistics regarding each vis sector in the current level.  You can double-click on an entry to visit the location in the world.",
@@ -2105,7 +2109,7 @@ END
 IDD_NODE_START_ID DIALOG DISCARDABLE  0, 0, 186, 95
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Starting ID"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_ID,IDC_STATIC,7,7,20,20
     LTEXT           "Enter an integer below that will be used as a starting ID for all objects in the level.",
@@ -2122,7 +2126,7 @@ END
 IDD_PRESET_DEPENDENCIES_TAB DIALOG DISCARDABLE  0, 0, 277, 242
 STYLE DS_CONTROL | WS_CHILD | WS_CAPTION
 CAPTION "Dependencies"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_3DFILE,IDC_STATIC,7,7,20,20
     LTEXT           "Add file dependencies to this preset using the controls below.",
@@ -2138,7 +2142,7 @@ END
 IDD_PARAMETER_INHERITANCE DIALOG DISCARDABLE  0, 0, 339, 298
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Parameter Inheritance"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_HEIRARCHY,IDC_STATIC,7,7,21,20
     LTEXT           "Use the controls below to select a list of parameters and child presets.  These children will inherit the values of the specified parameters.",
@@ -2160,7 +2164,7 @@ END
 IDD_PRESET_SELECT DIALOG DISCARDABLE  0, 0, 243, 266
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Select Preset"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_HEIRARCHY,IDC_STATIC,7,7,20,20
     LTEXT           "Use the controls below to select a preset from the tree.",
@@ -2177,7 +2181,7 @@ END
 IDD_VECTOR3 DIALOGEX 0, 0, 171, 14
 STYLE DS_CONTROL | WS_CHILD
 EXSTYLE WS_EX_CONTROLPARENT
-FONT 8, "MS Sans Serif", 0, 0, 0x1
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     LTEXT           "&X:",IDC_X_STATIC,0,3,8,8
     EDITTEXT        IDC_X_EDIT,12,0,37,14,ES_AUTOHSCROLL
@@ -2199,7 +2203,7 @@ END
 IDD_ZONE_EDIT DIALOGEX 0, 0, 452, 324
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Zone Editor"
-FONT 8, "MS Sans Serif", 0, 0, 0x1
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     CONTROL         "&Top",IDC_TOP,"Button",BS_AUTORADIOBUTTON | BS_PUSHLIKE | 
                     WS_GROUP,45,7,49,14
@@ -2240,7 +2244,7 @@ IDD_ZONE_LIST DIALOGEX 0, 0, 277, 242
 STYLE DS_CONTROL | WS_CHILD | WS_CAPTION
 EXSTYLE WS_EX_CONTROLPARENT
 CAPTION "Zones"
-FONT 8, "MS Sans Serif", 0, 0, 0x1
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     ICON            IDI_ZONE,IDC_STATIC,7,7,20,20
     LTEXT           "To edit a zone, simply double-click on the entry in the list below.",
@@ -2254,7 +2258,7 @@ END
 IDD_OPTIMIZING_VIS DIALOG DISCARDABLE  0, 0, 251, 231
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Optimizing Vis Data"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_VISPOINT,IDC_STATIC,7,7,21,20
     LTEXT           "The controls below reflect the progress of the visibility compression process.",
@@ -2304,7 +2308,7 @@ STYLE DS_SETFOREGROUND | WS_POPUP | WS_CLIPCHILDREN | WS_CAPTION |
 EXSTYLE WS_EX_CLIENTEDGE | WS_EX_CONTROLPARENT
 CAPTION "Strings Library"
 MENU IDR_STRINGS_LIBRARY_MENU
-FONT 8, "MS Sans Serif", 0, 0, 0x1
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     CONTROL         "Tab1",IDC_TAB_CTRL,"SysTabControl32",0x0,7,7,452,285
     DEFPUSHBUTTON   "OK",IDOK,173,297,50,14
@@ -2314,7 +2318,7 @@ END
 IDD_EDIT_STRING DIALOG DISCARDABLE  0, 0, 265, 172
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Edit String"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_TRANSLATE,IDC_STATIC,7,7,21,20
     LTEXT           "Use the controls below to add or modify a string in the translation database.  Note:  The code ID must begin with a character, have no spaces, and contain only characters, numbers, and underscores.",
@@ -2334,7 +2338,7 @@ END
 IDD_GENERATING_EDGE_SAMPLED_VIS DIALOG DISCARDABLE  0, 0, 242, 218
 STYLE DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
 CAPTION "Generating Edge Sampled Vis"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     PUSHBUTTON      "Cancel",IDCANCEL,95,196,50,14
     CONTROL         "Progress1",IDC_PROGRESS_CTRL,"msctls_progress32",
@@ -2360,7 +2364,7 @@ END
 IDD_GENERATING_LIGHT_VIS DIALOG DISCARDABLE  0, 0, 186, 103
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Generating Light Vis"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     PUSHBUTTON      "Cancel",IDCANCEL,67,82,50,14
     ICON            IDI_LIGHT,IDC_STATIC,7,7,20,20
@@ -2375,7 +2379,7 @@ END
 IDD_GENERATING_MANUAL_VIS DIALOG DISCARDABLE  0, 0, 209, 110
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Sampling Manual Vis Points"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     PUSHBUTTON      "Cancel",IDCANCEL,79,89,50,14
     ICON            IDI_MANUAL_VIS,IDC_STATIC,7,7,21,20
@@ -2390,7 +2394,7 @@ END
 IDD_PRESET_DIALOGUE_TAB DIALOG DISCARDABLE  0, 0, 277, 242
 STYLE DS_CONTROL | WS_CHILD | WS_CAPTION
 CAPTION "Dialogue"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_DIALOGUE,IDC_STATIC,7,7,20,20
     LTEXT           "Listed below are the remarks this AI unit can say during the set of registered events.  To edit a remark, double-click on its entry in the list.",
@@ -2404,7 +2408,7 @@ END
 IDD_EDIT_DIALOGUE DIALOG DISCARDABLE  0, 0, 283, 231
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Edit Dialogue"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_DIALOGUE,IDC_STATIC,7,7,20,20
     LTEXT           "Use the controls below to specify the list of conversations that can take place in this situation and the relative chance that each will be chosen.  To edit a conversation, simply double-click its entry in the list.",
@@ -2432,7 +2436,7 @@ END
 IDD_EDIT_REMARK DIALOG DISCARDABLE  0, 0, 317, 326
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Edit Remark"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_DIALOGUE,IDC_STATIC,7,7,21,20
     LTEXT           "Use the controls below to specify the weight of this remark, and select a string from the translation database.",
@@ -2452,7 +2456,7 @@ END
 IDD_EDIT_FILENAME_LIST DIALOG DISCARDABLE  0, 0, 280, 223
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Edit Filename List"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_3DFILES,IDC_STATIC,7,7,21,20
     LTEXT           "Use the controls below to add and remove files from the list.  Hilight entries and press the delete key to remove them from the list.",
@@ -2470,7 +2474,7 @@ END
 IDD_CONVERSATION_LIST DIALOG DISCARDABLE  0, 0, 289, 262
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Edit Conversation List"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_DIALOGUE,IDC_STATIC,7,7,20,20
     LTEXT           "Use the controls below to edit the list of conversations for the current level.  To edit a conversation, simply double-click its entry in the list control.  To delete a conversation, select its entry and press the delete key.",
@@ -2487,7 +2491,7 @@ END
 IDD_EDIT_CONVERSATION DIALOG DISCARDABLE  0, 0, 390, 345
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Edit Conversation"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_DIALOGUE,IDC_STATIC,7,7,20,20
     LTEXT           "Use the controls below to edit this conversation.  You can edit a remark by double-clicking its entry in the list.  To delete a remark, simply select its entry and press the delete key.",
@@ -2559,7 +2563,7 @@ END
 IDD_EDIT_CONVERSATION_REMARK DIALOG DISCARDABLE  0, 0, 344, 349
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Edit Remark"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_DIALOGUE,IDC_STATIC,7,7,21,20
     LTEXT           "Use the controls below to edit whom is speaking and what they are saying.",
@@ -2589,7 +2593,7 @@ END
 IDD_GENERIC_TEXT_DIALOG DIALOG DISCARDABLE  0, 0, 281, 173
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Dialog"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_FOLDER,IDC_GENERIC_ICON,7,7,20,20
     LTEXT           "Static",IDC_DESCRIPTION,43,7,231,22
@@ -2601,7 +2605,7 @@ END
 IDD_BACKGROUND_MUSIC DIALOG DISCARDABLE  0, 0, 342, 130
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Music"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT           "Location of music file:",IDC_STATIC,49,47,69,8
     EDITTEXT        IDC_MUSIC_PATHNAME,47,60,181,14,ES_AUTOHSCROLL
@@ -2611,7 +2615,7 @@ END
 IDD_BACKGROUND_WEATHER DIALOG DISCARDABLE  0, 0, 344, 231
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Weather"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     GROUPBOX        "",IDC_STATIC,6,7,125,125
     LTEXT           "Color:",IDC_STATIC,16,32,19,8,WS_DISABLED
@@ -2704,7 +2708,7 @@ END
 IDD_BACKGROUND_SKY DIALOG DISCARDABLE  0, 0, 341, 129
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Sky"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT           "Time of day (24hr clock):",IDC_STATIC,27,20,79,8
     CONTROL         "DateTimePicker1",IDC_SKY_TIME_OF_DAY,"SysDateTimePick32",
@@ -2731,7 +2735,7 @@ END
 IDD_MEMLOG DIALOG DISCARDABLE  0, 0, 299, 223
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "View Memory Log"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     DEFPUSHBUTTON   "&Close",IDCANCEL,124,202,50,14
     ICON            IDI_LIST,IDC_STATIC,7,7,20,20
@@ -2744,7 +2748,7 @@ END
 
 IDD_STRINGS_CATEGORY_VIEW DIALOG DISCARDABLE  0, 0, 270, 146
 STYLE WS_CHILD
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL         "List1",IDC_STRING_LIST,"SysListView32",LVS_REPORT | 
                     LVS_SHOWSELALWAYS | LVS_AUTOARRANGE | WS_BORDER | 
@@ -2754,7 +2758,7 @@ END
 IDD_STRING_CATEGORY DIALOG DISCARDABLE  0, 0, 226, 97
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Strings Category"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_DIALOGUE,IDC_STATIC,7,7,21,20
     LTEXT           "Enter the name of the strings table category below.",
@@ -2768,7 +2772,7 @@ END
 IDD_STRING_LIBRARY_VIEW DIALOGEX 0, 0, 247, 183
 STYLE DS_SETFOREGROUND | DS_CONTROL | WS_CHILD | WS_CLIPCHILDREN
 EXSTYLE WS_EX_CONTROLPARENT
-FONT 8, "MS Sans Serif", 0, 0, 0x1
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     CONTROL         "Tab1",IDC_TAB_CTRL,"SysTabControl32",0x0,7,7,233,145
     EDITTEXT        IDC_STRING_EDIT,7,162,233,14,ES_AUTOHSCROLL | 
@@ -2778,7 +2782,7 @@ END
 IDD_GOTO_OBJECT_BY_ID DIALOG DISCARDABLE  0, 0, 198, 90
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Goto Object"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_GOTO,IDC_STATIC,7,7,21,20
     LTEXT           "Enter the ID of the object you wish to goto.",
@@ -2792,7 +2796,7 @@ END
 IDD_EXPORT_PRESET_SETTINGS DIALOG DISCARDABLE  0, 0, 262, 305
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Export Presets"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_HEIRARCHY,IDC_STATIC,7,7,21,20
     LTEXT           "Select the category of presets you wish to export and choose a filename.  The preset settings will be exported to a tab delimited text file for editing.",
@@ -2811,7 +2815,7 @@ END
 IDD_PRESET_REMAP_DIALOG DIALOG DISCARDABLE  0, 0, 338, 252
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Missing Presets"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_PRESET_TINY,IDC_STATIC,7,7,21,20
     LTEXT           "The following objects were removed from the level because their preset could not be found.  You can remap these objects to a different preset by double-clicking its entry in the list below.  Where possible, a best guess is entered by default.",
@@ -2827,7 +2831,7 @@ END
 IDD_STRING_PICKER_DIALOG DIALOG DISCARDABLE  0, 0, 346, 285
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "String Picker"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     DEFPUSHBUTTON   "OK",IDOK,113,264,50,14
     PUSHBUTTON      "Cancel",IDCANCEL,181,264,50,14
@@ -2839,7 +2843,7 @@ END
 
 IDD_CONVERSATION_FORM DIALOG DISCARDABLE  0, 0, 185, 110
 STYLE WS_CHILD | WS_CLIPCHILDREN
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL         "Tree1",IDC_CONVERSATION_TREE,"SysTreeView32",
                     TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | 
@@ -2850,7 +2854,7 @@ END
 IDD_CONVERSATION_PICKER DIALOG DISCARDABLE  0, 0, 303, 281
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Conversation Picker"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_DIALOGUE,IDC_STATIC,7,7,21,20
     LTEXT           "Select a conversation from the list below.",IDC_STATIC,
@@ -2866,7 +2870,7 @@ END
 IDD_CONVERSATION_WEIGHT DIALOG DISCARDABLE  0, 0, 186, 102
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Dialog"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     DEFPUSHBUTTON   "OK",IDOK,35,81,50,14
     PUSHBUTTON      "Cancel",IDCANCEL,99,81,50,14
@@ -2875,14 +2879,14 @@ END
 IDD_VIS_WINDOW DIALOG DISCARDABLE  0, 0, 179, 138
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION
 CAPTION "Vis Window"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
 END
 
 IDD_LEVEL_SETTINGS DIALOG DISCARDABLE  0, 0, 309, 309
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Level Settings"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT           "Use the controls to set the level specific parameters.",
                     IDC_STATIC,36,7,266,14
@@ -2935,7 +2939,7 @@ END
 IDD_IMPORT_TRANSLATION DIALOG DISCARDABLE  0, 0, 186, 66
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Translation Import"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     DEFPUSHBUTTON   "OK",IDOK,32,45,50,14
     PUSHBUTTON      "Cancel",IDCANCEL,103,45,50,14
@@ -2948,7 +2952,7 @@ END
 IDD_EDIT_STRING_TWIDDLER DIALOG DISCARDABLE  0, 0, 265, 217
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Edit String Twiddler"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_TRANSLATE,IDC_STATIC,7,7,21,20
     LTEXT           "User the controls below to specify the list of strings in this twiddler.",
@@ -2966,7 +2970,7 @@ END
 IDD_EXPORT_MISSING_TRANSLATIONS DIALOG DISCARDABLE  0, 0, 186, 81
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Translation Report"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     DEFPUSHBUTTON   "OK",IDOK,32,60,50,14
     PUSHBUTTON      "Cancel",IDCANCEL,103,60,50,14
@@ -2979,7 +2983,7 @@ END
 IDD_EXPORT_LANGUAGE DIALOG DISCARDABLE  0, 0, 186, 77
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Translation Export"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     DEFPUSHBUTTON   "OK",IDOK,32,56,50,14
     PUSHBUTTON      "Cancel",IDCANCEL,103,56,50,14
@@ -2991,7 +2995,7 @@ END
 
 IDD_FORMVIEW DIALOG DISCARDABLE  0, 0, 185, 93
 STYLE WS_CHILD
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT           "TODO: layout formview",IDC_STATIC,55,42,74,8
 END
@@ -2999,7 +3003,7 @@ END
 IDD_COLOR_PICKER DIALOG DISCARDABLE  0, 0, 303, 127
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Color Picker"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL         "test",IDC_HUE_PICKER,"WWCOLORPICKER",WS_BORDER | 
                     WS_TABSTOP,7,7,105,91
@@ -3039,7 +3043,7 @@ END
 
 IDD_COLOR_FORM DIALOG DISCARDABLE  0, 0, 303, 109
 STYLE WS_CHILD
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL         "test",IDC_HUE_PICKER,"WWCOLORPICKER",WS_BORDER | 
                     WS_TABSTOP,7,7,105,91
@@ -3078,7 +3082,7 @@ END
 IDD_CHOOSE_MOD_PACKAGE DIALOG DISCARDABLE  0, 0, 242, 205
 STYLE DS_SYSMODAL | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Choose Mod Package"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT           "&Please select which Renegade Mod package you wish to edit.",
                     IDC_STATIC,7,7,228,12
@@ -3092,7 +3096,7 @@ END
 IDD_NEW_PACKAGE_NAME DIALOG DISCARDABLE  0, 0, 201, 108
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Package Name"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT           "Please enter a name for the new mod package below.  Names cannot contain any of the following characters:",
                     IDC_STATIC,7,7,187,21
@@ -3105,7 +3109,7 @@ END
 
 IDD_HEIGHTFIELD_FORM DIALOG DISCARDABLE  0, 0, 198, 336
 STYLE WS_CHILD | WS_CLIPCHILDREN
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     RTEXT           "Current Field:",IDC_STATIC,7,7,47,12,SS_CENTERIMAGE
     COMBOBOX        IDC_FIELD_LIST_COMBO,63,7,128,173,CBS_DROPDOWN | 
@@ -3153,7 +3157,7 @@ END
 IDD_HEIGHTFIELD_MATERIAL_SETTINGS DIALOG DISCARDABLE  0, 0, 288, 185
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Material Settings"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_EYE2,IDC_STATIC,7,7,20,20
     LTEXT           "Use the controls below to specify the texture and mapping scale to use for this material.",
@@ -3177,7 +3181,7 @@ END
 IDD_HEIGHTFIELD_CREATE DIALOG DISCARDABLE  0, 0, 288, 223
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "New Heightfield"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_TERRAIN,IDC_STATIC,7,7,21,20
     LTEXT           "Use the controls below to specify the initial settings of the heightfield.",
@@ -3210,7 +3214,7 @@ END
 IDD_GENERATING_LIGHT_SOLVE DIALOG DISCARDABLE  0, 0, 251, 150
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Generating Light Solve"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_SKY,-1,7,7,20,20
     LTEXT           "The controls below reflect the progress of the light solve.",
@@ -3234,7 +3238,7 @@ END
 IDD_LIGHT_SOLVE_OPTIONS DIALOG DISCARDABLE  0, 0, 194, 114
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Light Solve Options"
-FONT 8, "MS Sans Serif"
+FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDI_SKY,-1,7,7,20,20
     LTEXT           "Select your desired light solve options.",-1,37,7,150,
@@ -4525,7 +4529,7 @@ STRINGTABLE DISCARDABLE
 BEGIN
     IDM_GENERATE_OBSTACLE_VOLUMES 
                             "Build bounding volumes for all static obstacles in the world."
-    IDM_MODE_CAMERA         "Left button: rotate  Right button: pan/zoom  Both buttons: elevation\nDefault camera mode (F5)"
+    IDM_MODE_CAMERA         "Left button: rotate  Right button: pan/zoom  Both buttons: elevation  Middle button: level the camera (Ctrl+A)\nDefault camera mode (F5)"
     IDM_OBJECT_MANIPULATE   "Left button: select/move  Right button: rotate  Both buttons: link  Ctrl+left button: toggle select  Shift+left button: clone\nObject manipulation mode (F6)"
     IDM_MODE_ORBIT          "Left button: orbit\nSelection orbit mode (F7)"
     IDM_RESTRICT_X          "Restrict movement to x-axis.\nConstrain to x-axis (Ctrl+X)"
@@ -4840,6 +4844,56 @@ BEGIN
     PUSHBUTTON      "&Test Connection",IDC_SET_GIT_TEST,17,205,70,14
     DEFPUSHBUTTON   "OK",IDOK,116,229,50,14
     PUSHBUTTON      "Cancel",IDCANCEL,173,229,50,14
+END
+
+IDD_ASSET_LIBRARY DIALOGEX 0, 0, 300, 172
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Asset Library"
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
+BEGIN
+    CONTROL         "&Use an online asset library",IDC_LIB_ENABLED,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,7,286,10
+    LTEXT           "The library lets you and the Assistant look up missing presets, models and textures, and install them after you say yes. While this is off, the editor contacts no library.",IDC_STATIC,17,20,276,26
+    LTEXT           "Library &address (change it to use your own library):",IDC_STATIC,7,51,286,8
+    EDITTEXT        IDC_LIB_ADDRESS,7,62,230,13,ES_AUTOHSCROLL
+    PUSHBUTTON      "De&fault",IDC_LIB_DEFAULT,243,62,50,13
+    LTEXT           "",IDC_LIB_STATUS,7,84,286,26,SS_NOPREFIX
+    PUSHBUTTON      "&Connect...",IDC_LIB_CONNECT,7,116,60,14
+    PUSHBUTTON      "&Disconnect",IDC_LIB_DISCONNECT,72,116,60,14
+    LTEXT           "Connecting is only needed for a private library.",IDC_STATIC,140,119,153,8
+    PUSHBUTTON      "&Updates...",IDC_LIB_UPDATES,7,151,60,14
+    DEFPUSHBUTTON   "OK",IDOK,186,151,50,14
+    PUSHBUTTON      "Cancel",IDCANCEL,243,151,50,14
+END
+
+IDD_LIBRARY_UPDATES DIALOGEX 0, 0, 400, 292
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Asset Library Updates"
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
+BEGIN
+    LTEXT           "&Package in this mod:",IDC_STATIC,7,9,70,8
+    COMBOBOX        IDC_LUP_PACKAGE,80,7,313,120,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON      "&Look for updates",IDC_LUP_LOOK,80,25,80,14
+    PUSHBUTTON      "&Show changes",IDC_LUP_SHOW,166,25,80,14
+    LTEXT           "",IDC_LUP_TEXT,7,45,386,104,SS_NOPREFIX
+    CONTROL         "",IDC_LUP_LIST,"SysListView32",LVS_REPORT | LVS_SINGLESEL | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP,7,152,386,112
+    DEFPUSHBUTTON   "&Update",IDOK,7,271,70,14
+    PUSHBUTTON      "U&ndo last update",IDC_LUP_UNDO,83,271,80,14
+    PUSHBUTTON      "Close",IDCANCEL,323,271,70,14
+END
+
+IDD_EDITOR_UPDATE DIALOGEX 0, 0, 300, 196
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Level Editor Update"
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
+BEGIN
+    LTEXT           "",IDC_UPD_TEXT,7,7,286,44,SS_NOPREFIX
+    EDITTEXT        IDC_UPD_NOTES,7,54,286,84,ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL
+    CONTROL         "",IDC_UPD_PROGRESS,"msctls_progress32",WS_BORDER,7,142,286,9
+    CONTROL         "&Tell me when a new version is out (looks once a day)",IDC_UPD_AUTO,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,156,286,10
+    DEFPUSHBUTTON   "&Update now",IDOK,7,175,70,14
+    PUSHBUTTON      "&Skip this version",IDC_UPD_SKIP,82,175,70,14
+    PUSHBUTTON      "Open &website",IDC_UPD_WEBSITE,157,175,70,14
+    PUSHBUTTON      "Close",IDCANCEL,232,175,61,14
 END
 
 IDD_CHECK_LEVEL DIALOGEX 0, 0, 420, 250

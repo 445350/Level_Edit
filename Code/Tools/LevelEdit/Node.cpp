@@ -36,6 +36,7 @@
 
 #include "stdafx.h"
 #include "node.h"
+#include "editorcollab.h"
 #include "phys.h"
 #include "sceneeditor.h"
 #include "utils.h"
@@ -536,8 +537,13 @@ NodeClass::Save (ChunkSaveClass &csave)
 	//
 	//	Make sure we've got the latest cull-link information
 	//
-	Update_Cached_Cull_Link ();
-	Update_Cached_Vis_IDs ();
+	bool comparing = EditorCollabClass::Is_Comparing ();
+	uint32 cull_link = 0;
+	if (!comparing) {
+		Update_Cached_Cull_Link ();
+		Update_Cached_Vis_IDs ();
+		cull_link = m_CullLink;
+	}
 
 	//
 	//	Save the comments to their own chunk
@@ -555,7 +561,7 @@ NodeClass::Save (ChunkSaveClass &csave)
 		WRITE_MICRO_CHUNK (csave, VARID_ROT_RESTRICT,	m_RotationRestricted);
 		WRITE_MICRO_CHUNK (csave, VARID_TRANSFORM,		m_Transform);
 		WRITE_MICRO_CHUNK (csave, VARID_PRESETID,			m_PresetID);
-		WRITE_MICRO_CHUNK (csave, VARID_CULLLINK,			m_CullLink);
+		WRITE_MICRO_CHUNK (csave, VARID_CULLLINK,			cull_link);
 		WRITE_MICRO_CHUNK (csave, VARID_NEEDS_SAVE,		m_NeedsSave);
 		WRITE_MICRO_CHUNK (csave, VARID_IS_PROXIED,		m_IsProxied);
 		WRITE_MICRO_CHUNK (csave, VARID_CONTAINER_ID,	m_ContainerPresetID);
@@ -564,7 +570,7 @@ NodeClass::Save (ChunkSaveClass &csave)
 		//	Save the node's vis ID (if it has one)
 		//
 		PhysClass *phys_obj = Peek_Physics_Obj ();
-		if (phys_obj != NULL) {
+		if (phys_obj != NULL && !comparing) {
 			StaticPhysClass *static_phys_obj = phys_obj->As_StaticPhysClass ();
 			if (static_phys_obj != NULL) {
 				uint32 vis_id = static_phys_obj->Get_Vis_Object_ID ();

@@ -3,6 +3,7 @@
 
 
 #include "stdafx.h"
+#include "uiscale.h"
 #include "leveledit.h"
 #include "VisCheckDialog.h"
 #include "utils.h"
@@ -89,12 +90,12 @@ VisCheckDialogClass::OnInitDialog (void)
 	m_Progress.SetPos (0);
 
 	m_List.SetExtendedStyle (m_List.GetExtendedStyle () | LVS_EX_FULLROWSELECT);
-	m_List.InsertColumn (0, "Objects", LVCFMT_RIGHT, 50);
-	m_List.InsertColumn (1, "Player cells", LVCFMT_RIGHT, 65);
-	m_List.InsertColumn (2, "Cameras", LVCFMT_RIGHT, 55);
-	m_List.InsertColumn (3, "Worst camera", LVCFMT_LEFT, 105);
-	m_List.InsertColumn (4, "Spot (x, y, z)", LVCFMT_LEFT, 120);
-	m_List.InsertColumn (5, "Missing", LVCFMT_LEFT, 250);
+	m_List.InsertColumn (0, "Objects", LVCFMT_RIGHT, Ui_Scale (50));
+	m_List.InsertColumn (1, "Player cells", LVCFMT_RIGHT, Ui_Scale (65));
+	m_List.InsertColumn (2, "Cameras", LVCFMT_RIGHT, Ui_Scale (55));
+	m_List.InsertColumn (3, "Worst camera", LVCFMT_LEFT, Ui_Scale (105));
+	m_List.InsertColumn (4, "Spot (x, y, z)", LVCFMT_LEFT, Ui_Scale (120));
+	m_List.InsertColumn (5, "Missing", LVCFMT_LEFT, Ui_Scale (250));
 
 	DynamicVectorClass<PathfindSectorClass *> sectors;
 	PathfindClass::Get_Instance ()->Get_Sector_List (sectors);

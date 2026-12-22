@@ -129,6 +129,7 @@ public:
 	bool						Is_No_Op (void) const;
 	int						Get_Node_Count (void) const	{ return m_StateList.Count (); }
 	NodeClass *				Peek_Node (int index) const	{ return m_StateList[index].node_ptr; }
+	void						Forget_Node (NodeClass *node);
 
 	//
 	//	Information methods
@@ -222,6 +223,10 @@ public:
 	void					Perform_Undo (int ilevels = 1);
 	void					Perform_Redo (int ilevels = 1);
 	void					Purge_Buffers (void) { Free_Buffer_List (); }
+
+	//
+	//
+	void					Forget_Node (NodeClass *node);
 
 	//
 	//

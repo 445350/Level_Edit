@@ -62,6 +62,7 @@ public:
 	//{{AFX_VIRTUAL(CMainFrame)
 	public:
 	virtual BOOL PreCreateWindow(CREATESTRUCT& cs);
+	virtual void ActivateFrame (int cmd_show = -1);
 	virtual void OnFinalRelease();
 	protected:
 	virtual BOOL OnCreateClient(LPCREATESTRUCT lpcs, CCreateContext* pContext);
@@ -86,6 +87,7 @@ protected:
 	//{{AFX_MSG(CMainFrame)
 	afx_msg int OnCreate(LPCREATESTRUCT lpCreateStruct);
 	afx_msg void OnClose();
+	afx_msg void OnDropFiles(HDROP drop);
 	afx_msg void OnObjectManipulate();
 	afx_msg void OnUpdateObjectManipulate(CCmdUI* pCmdUI);
 	afx_msg void OnModeCamera();
@@ -326,6 +328,7 @@ protected:
 	afx_msg void OnExportFileUsageReport();
 	afx_msg void OnExportMissingTranslationReport();
 	afx_msg void OnExportLanguage();
+	afx_msg void OnImportMix();
 	afx_msg void OnInitMenuPopup(CMenu* pPopupMenu, UINT nIndex, BOOL bSysMenu);
 	afx_msg void OnAlwaysLocalExport();
 	afx_msg void OnExportInstallerLanguageVersion();

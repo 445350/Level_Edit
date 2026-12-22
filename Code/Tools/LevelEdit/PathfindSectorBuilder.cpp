@@ -64,6 +64,9 @@
 #include <unordered_map>
 #include <algorithm>
 
+extern bool Is_Hidden_Run (void);
+extern int Progress_Show_Command (void);
+
 static const size_t MAX_SPECULATED_READS = 16384;
 
 
@@ -3330,7 +3333,7 @@ fnPathfindDialogThread
 )
 {
 	GeneratingPathfindDialogClass *dialog = new GeneratingPathfindDialogClass (::AfxGetMainWnd ());
-	dialog->ShowWindow (SW_SHOW);
+	dialog->ShowWindow (::Progress_Show_Command ());
 
 	//
 	//	Return the dialog object to the caller

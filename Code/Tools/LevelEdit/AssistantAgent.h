@@ -107,6 +107,7 @@ struct AssistantAttachment
 	int				SourceWidth;
 	int				SourceHeight;
 	std::string		Text;
+	std::string		GameFile;
 };
 
 struct AssistantPart
@@ -172,6 +173,7 @@ public:
 						 AssistantHostClass &host);
 
 	void		Cancel (void);
+	const volatile long &	Cancel_Flag (void) const	{ return Cancelled; }
 
 	static bool	List_Models (const AssistantConnection &connection, const std::string &api_key,
 								 std::vector<std::string> &models, std::string &error);

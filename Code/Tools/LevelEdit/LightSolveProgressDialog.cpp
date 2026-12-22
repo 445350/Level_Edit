@@ -30,6 +30,8 @@
 #include "rendobj.h"
 #include "lightsolve.h"
 
+extern bool Is_Hidden_Run (void);
+
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -101,7 +103,7 @@ LightSolveProgressDialog::OnInitDialog()
 	
 	m_ProgressBar.SetRange (0, 100);
 	SetTimer (777, 250, NULL);
-	ShowWindow (SW_SHOW);
+	ShowWindow (::Progress_Show_Command ());
 
 	PostMessage (WM_USER+101);
 	return TRUE;

@@ -8,6 +8,9 @@
 #include <shlobj.h>
 #include "AssistantNet.h"
 
+extern bool Is_Hidden_Run (void);
+extern CString Hidden_Run_Suffix (void);
+
 #pragma comment (lib, "winhttp.lib")
 #pragma comment (lib, "ws2_32.lib")
 #pragma comment (lib, "advapi32.lib")
@@ -109,7 +112,10 @@ Settings_Folder (void)
 	if (!folder.empty () && folder[folder.size () - 1] != '\\') {
 		folder += '\\';
 	}
-	folder += "Renegade Level Editor";
+	folder += Is_Hidden_Run () ? "Renegade Level Editor Test" : "Renegade Level Editor";
+	if (Is_Hidden_Run ()) {
+		folder += (LPCTSTR)Hidden_Run_Suffix ();
+	}
 	::CreateDirectoryA (folder.c_str (), NULL);
 	return folder;
 }

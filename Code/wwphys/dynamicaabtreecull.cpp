@@ -408,6 +408,14 @@ void DynamicAABTreeCullClass::Get_Vis_Cells(DynamicVectorClass<int> & vis_ids,Dy
 		boxes.Add(IndexedNodes[i]->Box);
 	}
 }
+
+void DynamicAABTreeCullClass::Set_Vis_Cell_IDs(const DynamicVectorClass<int> & vis_ids)
+{
+	int nodecount = Partition_Node_Count();
+	for (int i=0; (i<nodecount) && (i<vis_ids.Count()); i++) {
+		IndexedNodes[i]->UserData = (uint32)vis_ids[i];
+	}
+}
 #endif
 
 

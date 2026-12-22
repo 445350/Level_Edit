@@ -31,6 +31,7 @@
 #include "mainfrm.h"
 #include "heightfieldpage.h"
 #include "assistantpage.h"
+#include "uiscale.h"
 
 
 #ifdef _DEBUG
@@ -42,11 +43,22 @@ static char THIS_FILE[] = __FILE__;
 
 /////////////////////////////////////////////////////////////////////////////
 //
+//
+/////////////////////////////////////////////////////////////////////////////
+const int BORDER_WIDTH		= 6;
+const int MIN_VIEW_WIDTH	= 320;
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
 // MainDialogBarClass dialog
 //
 /////////////////////////////////////////////////////////////////////////////
 MainDialogBarClass::MainDialogBarClass (void)
-	:	m_iCurrentTab (0)
+	:	m_iCurrentTab (0),
+		m_PanelWidth (0),
+		m_IsDragging (false),
+		m_DragOffset (0)
 {
 	//{{AFX_DATA_INIT(MainDialogBarClass)
 		// NOTE: the ClassWizard will add member initialization here
@@ -86,6 +98,13 @@ BEGIN_MESSAGE_MAP(MainDialogBarClass, CDialogBar)
 	//{{AFX_MSG_MAP(MainDialogBarClass)
 	ON_WM_SIZE()
 	ON_NOTIFY(TCN_SELCHANGE, IDC_LIBRARY_TAB, OnSelchangeLibraryTab)
+	ON_WM_ERASEBKGND()
+	ON_WM_SETCURSOR()
+	ON_WM_LBUTTONDOWN()
+	ON_WM_LBUTTONDBLCLK()
+	ON_WM_MOUSEMOVE()
+	ON_WM_LBUTTONUP()
+	ON_WM_CAPTURECHANGED()
 	//}}AFX_MSG_MAP
 END_MESSAGE_MAP()
 
@@ -121,8 +140,8 @@ MainDialogBarClass::OnSize
 		//CRect client_rect;
 		//GetClientRect (&client_rect);
 		
-		// Resize the tab control to fill the entire contents of the client area
-		m_TabCtrl.SetWindowPos (NULL, 0, 3, cx, cy - 6, SWP_NOZORDER);
+		int border = Ui_Scale (BORDER_WIDTH);
+		m_TabCtrl.SetWindowPos (NULL, border, 3, max (cx - border, 0), cy - 6, SWP_NOZORDER);
 
 		// Get the display rectangle of the tab control
 		CRect rect;
@@ -147,6 +166,247 @@ MainDialogBarClass::OnSize
 		}
 	}
 	
+	return ;
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+void
+MainDialogBarClass::Restore_Panel_Width (void)
+{
+	m_sizeDefault.cx += Ui_Scale (BORDER_WIDTH);
+
+	m_PanelWidth = max (Ui_Scale (theApp.GetProfileInt ("Window", "SidePanelWidth", 0)), (int)m_sizeDefault.cx);
+	return ;
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+int
+MainDialogBarClass::Limit_Panel_Width (int width) const
+{
+	CRect rect (0, 0, 0, 0);
+	if (GetParent () != NULL) {
+		GetParent ()->GetClientRect (&rect);
+	}
+	width = min (width, rect.Width () - Ui_Scale (MIN_VIEW_WIDTH));
+	return max (width, (int)m_sizeDefault.cx);
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+int
+MainDialogBarClass::Get_Panel_Width (void) const
+{
+	return Limit_Panel_Width (m_PanelWidth);
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+void
+MainDialogBarClass::Set_Panel_Width (int width)
+{
+	width = Limit_Panel_Width (width);
+	if (width == Get_Panel_Width ()) {
+		return ;
+	}
+
+	m_PanelWidth = width;
+	theApp.WriteProfileInt ("Window", "SidePanelWidth", ::MulDiv (width, 96, Ui_Dpi ()));
+	GetParentFrame ()->RecalcLayout ();
+	return ;
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+CSize
+MainDialogBarClass::CalcFixedLayout (BOOL bStretch, BOOL bHorz)
+{
+	CSize size = CDialogBar::CalcFixedLayout (bStretch, bHorz);
+	if (!bHorz) {
+		size.cx = Get_Panel_Width ();
+	}
+	return size;
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+BOOL
+MainDialogBarClass::OnEraseBkgnd (CDC* pDC)
+{
+	BOOL retval = CDialogBar::OnEraseBkgnd (pDC);
+
+	CRect rect;
+	GetClientRect (&rect);
+	pDC->Draw3dRect (Ui_Scale (BORDER_WIDTH) / 2 - 1, 3, 2, rect.Height () - 6,
+						  ::GetSysColor (COLOR_3DSHADOW), ::GetSysColor (COLOR_3DHILIGHT));
+	return retval;
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+BOOL
+MainDialogBarClass::OnSetCursor (CWnd* pWnd, UINT nHitTest, UINT message)
+{
+	CPoint point;
+	::GetCursorPos (&point);
+	ScreenToClient (&point);
+	if (pWnd == this && nHitTest == HTCLIENT && point.x < Ui_Scale (BORDER_WIDTH)) {
+		::SetCursor (::LoadCursor (NULL, IDC_SIZEWE));
+		return TRUE;
+	}
+	return CDialogBar::OnSetCursor (pWnd, nHitTest, message);
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+int
+MainDialogBarClass::Dragged_Width (CPoint point) const
+{
+	CRect rect;
+	GetClientRect (&rect);
+	return Limit_Panel_Width (rect.Width () - (point.x - m_DragOffset));
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+void
+MainDialogBarClass::Show_Drag_Line (int width)
+{
+	if (::Is_Hidden_Run ()) {
+		return ;
+	}
+
+	if (m_DragLine.m_hWnd == NULL) {
+		LPCTSTR class_name = ::AfxRegisterWndClass (0, ::LoadCursor (NULL, IDC_SIZEWE), ::GetSysColorBrush (COLOR_HIGHLIGHT));
+		m_DragLine.CreateEx (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class_name, "", WS_POPUP | WS_DISABLED,
+									0, 0, 0, 0, GetParentFrame ()->m_hWnd, NULL);
+	}
+
+	CRect rect;
+	GetWindowRect (&rect);
+	m_DragLine.SetWindowPos (&CWnd::wndTop, rect.right - width, rect.top, Ui_Scale (3), rect.Height (),
+									 SWP_NOACTIVATE | SWP_SHOWWINDOW);
+	m_DragLine.UpdateWindow ();
+	return ;
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+void
+MainDialogBarClass::OnLButtonDown (UINT nFlags, CPoint point)
+{
+	if (point.x >= Ui_Scale (BORDER_WIDTH)) {
+		CDialogBar::OnLButtonDown (nFlags, point);
+		return ;
+	}
+
+	m_IsDragging = true;
+	m_DragOffset = point.x;
+	SetCapture ();
+	Show_Drag_Line (Get_Panel_Width ());
+	return ;
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+void
+MainDialogBarClass::OnLButtonDblClk (UINT nFlags, CPoint point)
+{
+	if (point.x >= Ui_Scale (BORDER_WIDTH)) {
+		CDialogBar::OnLButtonDblClk (nFlags, point);
+		return ;
+	}
+
+	Set_Panel_Width (Get_Default_Panel_Width ());
+	return ;
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+void
+MainDialogBarClass::OnMouseMove (UINT nFlags, CPoint point)
+{
+	if (m_IsDragging) {
+		Show_Drag_Line (Dragged_Width (point));
+		return ;
+	}
+	CDialogBar::OnMouseMove (nFlags, point);
+	return ;
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+void
+MainDialogBarClass::OnLButtonUp (UINT nFlags, CPoint point)
+{
+	if (!m_IsDragging) {
+		CDialogBar::OnLButtonUp (nFlags, point);
+		return ;
+	}
+
+	int width = Dragged_Width (point);
+	bool moved = (point.x != m_DragOffset);
+	::ReleaseCapture ();
+	if (moved) {
+		Set_Panel_Width (width);
+	}
+	return ;
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+void
+MainDialogBarClass::OnCaptureChanged (CWnd* pWnd)
+{
+	m_IsDragging = false;
+	if (m_DragLine.m_hWnd != NULL) {
+		m_DragLine.ShowWindow (SW_HIDE);
+	}
+	CDialogBar::OnCaptureChanged (pWnd);
 	return ;
 }
 
@@ -189,6 +449,25 @@ MainDialogBarClass::OnSelchangeLibraryTab
 
 	
 	(*pResult) = 0;
+	return ;
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+void
+MainDialogBarClass::Attach_To_Assistant (const std::vector<std::wstring> &paths)
+{
+	if (m_pTabs[TAB_ASSISTANT] == NULL) {
+		return ;
+	}
+
+	LRESULT result = 0;
+	m_TabCtrl.SetCurSel (TAB_ASSISTANT);
+	OnSelchangeLibraryTab (NULL, &result);
+	((AssistantPageClass *)m_pTabs[TAB_ASSISTANT])->Add_Files (paths);
 	return ;
 }
 

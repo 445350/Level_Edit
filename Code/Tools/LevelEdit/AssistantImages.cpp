@@ -3,6 +3,7 @@
 
 #include "stdafx.h"
 #include "AssistantImages.h"
+#include "editorpresetcommands.h"
 #include <objbase.h>
 #include <wincodec.h>
 #include <stdio.h>
@@ -457,6 +458,72 @@ Read_Text (const std::string &file, std::string &text, std::string &error)
 }
 
 
+static std::string
+File_Size_Text (size_t bytes)
+{
+	char text[64];
+	::sprintf (text, "%u bytes", (unsigned)bytes);
+	return text;
+}
+
+
+static std::string
+Wave_Text (const std::string &file)
+{
+	if (file.size () < 12 || file.compare (0, 4, "RIFF") != 0 || file.compare (8, 4, "WAVE") != 0) {
+		return std::string ();
+	}
+	std::string text;
+	DWORD bytes_per_second = 0;
+	for (size_t offset = 12; offset + 8 <= file.size (); ) {
+		DWORD size = 0;
+		::memcpy (&size, file.data () + offset + 4, 4);
+		if (file.compare (offset, 4, "fmt ") == 0 && size >= 16 && offset + 24 <= file.size ()) {
+			WORD format[8];
+			::memcpy (format, file.data () + offset + 8, 16);
+			DWORD rate = 0;
+			::memcpy (&rate, file.data () + offset + 12, 4);
+			::memcpy (&bytes_per_second, file.data () + offset + 16, 4);
+			char line[160];
+			::sprintf (line, "\n%s, %u Hz, %u bit, %s", (format[1] == 1) ? "mono" : ((format[1] == 2) ? "stereo" : "several channels"),
+				(unsigned)rate, (unsigned)format[7], (format[0] == 1) ? "PCM" : ((format[0] == 2 || format[0] == 17) ? "ADPCM" : "compressed"));
+			text = line;
+		} else if (file.compare (offset, 4, "data") == 0 && bytes_per_second > 0) {
+			char line[64];
+			::sprintf (line, ", %.1f seconds", (double)size / bytes_per_second);
+			return text + line;
+		}
+		if (size > file.size () - offset - 8) {
+			break;
+		}
+		offset += 8 + size + (size & 1);
+	}
+	return text;
+}
+
+
+static bool
+Load_Game_File (bool model, const std::string &file, AssistantAttachment &attachment, std::string &error)
+{
+	if (file.empty ()) {
+		error = "it is empty";
+		return false;
+	}
+	attachment.GameFile = model ? "model" : "sound";
+	attachment.Text = File_Size_Text (file.size ());
+	if (model) {
+		std::string summary;
+		if (!Preset_W3d_Summary (Utf8_To_Ansi (attachment.Path), Utf8_To_Ansi (attachment.Name), summary, error)) {
+			return false;
+		}
+		attachment.Text += "\n" + Ansi_To_Utf8 (summary);
+	} else {
+		attachment.Text += Wave_Text (file);
+	}
+	return true;
+}
+
+
 bool
 Assistant_Load_Attachment (const std::wstring &path, AssistantAttachment &attachment, HBITMAP &thumbnail, std::string &error)
 {
@@ -480,6 +547,11 @@ Assistant_Load_Attachment (const std::wstring &path, AssistantAttachment &attach
 	if (file.size () > MAX_FILE_BYTES) {
 		error = "it is larger than 100 MB";
 		return false;
+	}
+
+	bool model = Has_Extension (path, L".w3d");
+	if (model || Has_Extension (path, L".wav") || Has_Extension (path, L".mp3")) {
+		return Load_Game_File (model, file, attachment, error);
 	}
 
 	if (!file.empty ()) {
@@ -528,6 +600,11 @@ Assistant_Load_Attachment (const std::wstring &path, AssistantAttachment &attach
 			attachment.SourceHeight = (int)source_height;
 			bool jpeg = file.size () > 2 && (BYTE)file[0] == 0xFF && (BYTE)file[1] == 0xD8;
 			return Finish_Picture (factory.Get (), pixels, jpeg, attachment, &thumbnail, error);
+		}
+		if (file.compare (0, 4, "DDS ") == 0) {
+			attachment.GameFile = "texture";
+			attachment.Text = File_Size_Text (file.size ()) + ". Windows cannot show this kind of DDS picture, so it is not attached as one.";
+			return true;
 		}
 	}
 

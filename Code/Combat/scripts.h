@@ -105,6 +105,13 @@ private:
 	static LPFN_CREATE_SCRIPT ScriptCreateFunct;
 	static LPFN_DESTROY_SCRIPT ScriptDestroyFunct;
 
+#ifdef PARAM_EDITING_ON
+public:
+	static int Get_Active_Count(void)				{ return ActiveScriptList.Count(); }
+	static ScriptClass * Get_Active(int index)	{ return ActiveScriptList[index]; }
+private:
+#endif
+
 	static SimpleDynVecClass<ScriptClass *> ActiveScriptList;
 	static SimpleDynVecClass<ScriptClass *> PendingDestroyList;
 

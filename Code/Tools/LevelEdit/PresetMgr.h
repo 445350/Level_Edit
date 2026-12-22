@@ -150,8 +150,9 @@ public:
 	//
 	//	Dirty preset methods
 	//
+	static unsigned int		Get_List_Version (void)							{ return ListVersion; }
 	static bool					Are_Presets_Dirty (void)						{ return _PresetsDirty; }
-	static void					Set_Presets_Dirty (void)						{ _PresetsDirty = true; }
+	static void					Set_Presets_Dirty (bool dirty = true)		{ _PresetsDirty = dirty; }
 	static void					Add_Dirty_Preset (int preset_id);
 	static void					Check_In_Presets (void);
 	static void					Discard_Preset_Changes (void);

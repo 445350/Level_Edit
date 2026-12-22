@@ -288,6 +288,9 @@ const VisPointNodeClass &
 VisPointNodeClass::operator= (const VisPointNodeClass &src)
 {
 	m_VisTileLocation = src.m_VisTileLocation;
+	m_NearClipPlane = src.m_NearClipPlane;
+	m_HFov = src.m_HFov;
+	m_VFov = src.m_VFov;
 	NodeClass::operator= (src);
 	return *this;
 }

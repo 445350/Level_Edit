@@ -179,11 +179,17 @@ class SceneEditorClass : public PhysicsSceneClass
 		void									Reset_Dynamic_Object_Visibility_Status (void);
 		void									Reset_Vis_For_Node (NodeClass *node);
 
-		void									Generate_Uniform_Sampled_Vis (float granularity, float sample_height, bool ignore_bias, bool selection_only, bool farm_mode = false,int farm_cpu_index = 1,int farm_cpu_total = 1);
-		void									Generate_Edge_Sampled_Vis (float granularity, bool ignore_bias,bool farm_mode = false,int farm_cpu_index = 1,int farm_cpu_total = 1);
+		bool									Generate_Uniform_Sampled_Vis (float granularity, float sample_height, bool ignore_bias, bool selection_only, bool farm_mode = false,int farm_cpu_index = 1,int farm_cpu_total = 1);
+		bool									Generate_Edge_Sampled_Vis (float granularity, bool ignore_bias,bool farm_mode = false,int farm_cpu_index = 1,int farm_cpu_total = 1);
 		bool									Generate_All_Visible_Vis (int &object_count, int &sector_count, int &table_count);
-		void									Generate_Light_Vis(bool farm_mode = false, int farm_cpu_index = 1, int farm_cpu_total = 1);
-		void									Generate_Manual_Vis(bool farm_mode = false, int farm_cpu_index = 1, int farm_cpu_total = 1);
+		bool									Generate_Light_Vis(bool farm_mode = false, int farm_cpu_index = 1, int farm_cpu_total = 1);
+		bool									Generate_Manual_Vis(bool farm_mode = false, int farm_cpu_index = 1, int farm_cpu_total = 1);
+
+		//
+		//
+		bool									Keep_Vis_For_Cancel (void);
+		bool									Restore_Kept_Vis (void);
+		void									Forget_Kept_Vis (void);
 
 		bool									Are_Manual_Vis_Points_Visible (void);
 		void									Show_Manual_Vis_Points (bool show_points);

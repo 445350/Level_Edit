@@ -28,6 +28,8 @@
 #include "utils.h"
 #include "rddesc.h"
 
+extern bool Is_Hidden_Run (void);
+
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -211,7 +213,7 @@ CDeviceSelectionDialog::DoModal (void)
 	m_DriverName = theApp.GetProfileString ("Config", "DeviceName");
 	if (m_bLookupCachedInfo &&
 		 (m_DriverName.GetLength () > 0) &&
-		 !(::GetKeyState (VK_SHIFT) & 0xF000)) {
+		 (Is_Hidden_Run () || !(::GetKeyState (VK_SHIFT) & 0xF000))) {
 
 		if (Is_Silent_Mode ()) {
 			m_DriverName = "Software2(0)";

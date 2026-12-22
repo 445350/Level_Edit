@@ -143,6 +143,26 @@ MouseMgrClass::Set_Mouse_Mode (MOUSE_MODE new_mode)
 
 ///////////////////////////////////////////////////////////////
 //
+//
+//
+///////////////////////////////////////////////////////////////
+void
+MouseMgrClass::Handle_MButton_Down (UINT flags, CPoint point)
+{
+	if (m_MouseMode == MODE_CAMERA_DEFAULT ||
+		 m_MouseMode == MODE_CAMERA_FLY ||
+		 m_MouseMode == MODE_CAMERA_ORBIT)
+	{
+		bool dragging = ((flags & (MK_LBUTTON | MK_RBUTTON)) != 0);
+		::Get_Camera_Mgr ()->Level_Camera (dragging);
+	}
+
+	return ;
+}
+
+
+///////////////////////////////////////////////////////////////
+//
 //	Handle_LButton_Down
 //
 ///////////////////////////////////////////////////////////////

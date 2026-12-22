@@ -169,6 +169,7 @@ protected:
 
 	bool					m_UsePreset;
 	uint32				m_VisSectorID;
+	int					m_GroupID;
 };
 
 
@@ -279,6 +280,7 @@ LightNodeClass::Set_Attenuation_Radius (float radius)
 inline void
 LightNodeClass::Set_Group_ID (int group_id)
 {
+	m_GroupID = group_id;
 	if (m_LightPhysObj != NULL) {
 		m_LightPhysObj->Set_Group_ID (group_id);
 	}
@@ -293,7 +295,7 @@ LightNodeClass::Set_Group_ID (int group_id)
 inline int
 LightNodeClass::Get_Group_ID (void) const
 {
-	int group_id = 0;
+	int group_id = m_GroupID;
 	if (m_LightPhysObj != NULL) {
 		group_id = m_LightPhysObj->Get_Group_ID ();
 	}

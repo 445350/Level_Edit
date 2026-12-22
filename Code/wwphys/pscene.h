@@ -823,6 +823,18 @@ public:
 	};
 	void							Update_Vis_Batch(VisBatchJobStruct * jobs,int count);
 
+	void							Prepare_Threaded_Static_Casts(void);
+
+#ifdef PARAM_EDITING_ON
+	bool							Save_Vis_State(const char * filename);
+	bool							Restore_Vis_State(const char * filename);
+	void							Drop_Vis_State(void);
+	unsigned int				Hash_Vis_State(int * table_count,int * true_bits);
+
+	static void					Set_Vis_Batch_Stop_Check(bool (*check)(int thread_index));
+	static bool					Was_Vis_Batch_Stopped(void);
+#endif
+
 	struct VisCheckJobStruct
 	{
 		VisCheckJobStruct(void) : VisSectorId(-1), Rejected(false) {}

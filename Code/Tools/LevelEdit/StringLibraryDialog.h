@@ -60,6 +60,9 @@ public:
 	virtual void DoDataExchange(CDataExchange* pDX);    // DDX/DDV support
 	//}}AFX_VIRTUAL
 
+public:
+	void Answer_Unseen (bool ok)		{ if (ok) { OnOK (); } else { OnCancel (); } }
+
 // Implementation
 protected:
 

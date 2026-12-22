@@ -360,9 +360,20 @@ SpawnerNodeClass::Get_Spawned_Model (void)
 	if (m_SpawnerObj != NULL) {
 		
 		//
-		//	Spawn an object
 		//
-		PhysicalGameObj *game_obj = m_SpawnerObj->Create_Spawned_Object ();
+		const DynamicVectorClass<int> &spawn_list = ((SpawnerDefClass *)m_Preset->Get_Definition ())->Get_Spawn_Definition_ID_List ();
+		DynamicVectorClass<int> usable;
+		for (int index = 0; index < spawn_list.Count (); index ++) {
+			CString missing;
+			DefinitionClass *definition = DefinitionMgrClass::Find_Definition (spawn_list[index], false);
+			if (definition != NULL && ::Find_Missing_Model (definition, missing) == false) {
+				usable.Add (spawn_list[index]);
+			}
+		}
+		PhysicalGameObj *game_obj = NULL;
+		if (usable.Count () > 0) {
+			game_obj = m_SpawnerObj->Create_Spawned_Object (usable[::rand () % usable.Count ()]);
+		}
 		if (game_obj != NULL) {
 			
 			//
@@ -678,7 +689,10 @@ SpawnerNodeClass::Add_Spawn_Point (const Matrix3D &tm)
 	//	Create the line from the spawner to the spawn point
 	//
 	EditorLineClass *line = new EditorLineClass;	
-	const AABoxClass &box1 = m_PhysObj->Peek_Model ()->Get_Bounding_Box ();
+	AABoxClass box1 (Vector3 (0, 0, 0), Vector3 (0, 0, 0));
+	if (m_PhysObj != NULL && m_PhysObj->Peek_Model () != NULL) {
+		box1 = m_PhysObj->Peek_Model ()->Get_Bounding_Box ();
+	}
 	const AABoxClass &box2 = spawn_point->Peek_Physics_Obj ()->Peek_Model ()->Get_Bounding_Box ();
 	Vector3 offset1 (0, 0, box1.Extent.Z);
 	Vector3 offset2 (0, 0, box2.Extent.Z);

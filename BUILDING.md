@@ -31,6 +31,8 @@ and linker map beside it.
 - `prepare-runtime.ps1` copies `mss32.dll` into `build/runtime` and makes
   `mss32.lib` from the DLL's own export ordinals.
 - `build.ps1 -Configuration Debug` makes a Debug build instead.
+- Your own build does not update itself, so an official update can't replace your
+  changes. (`-OfficialRelease` is for the published build.)
 
 If CMake picks a Visual Studio install without MFC, point it at the right one:
 
@@ -63,3 +65,10 @@ registry, or from `-data <folder>` if you point it somewhere else. Do not put a
 Useful switches: `-data <folder>`, `-package <name>`, `-threads N`,
 `-run <script.txt>`, `-serve <name>` (for the MCP server), `-no-recovery`,
 `-dpi-unaware`.
+
+## Mission scripts
+
+The release zip also has `script-kit` (Westwood's mission script source, made by
+`tools/leveledit-script-kit/make_kit.py`) and `scripts.dll` built from it by
+`build-scripts.ps1`. The editor builds a mod's
+own scripts as `Scripts\scripts2.dll`, the name TT's `scripts.dll` loads.

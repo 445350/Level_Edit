@@ -646,6 +646,18 @@ DefinitionMgrClass::Unregister_Definition (DefinitionClass *definition)
 	if (definition != NULL && definition->m_DefinitionMgrLink != -1) {
 
 		//
+		//
+		if (DefinitionHash != NULL && definition->Get_Name () != NULL) {
+			StringClass lower_case_name (definition->Get_Name (), true);
+			_strlwr (lower_case_name.Peek_Buffer ());
+			DynamicVectorClass<DefinitionClass*> *defs = DefinitionHash->Get (lower_case_name);
+			if (defs != NULL) {
+				DefinitionHash->Remove (lower_case_name);
+				delete defs;
+			}
+		}
+
+		//
 		//	Re-index the definitions that come after this definition in the list
 		//
 		for (int index = definition->m_DefinitionMgrLink; index < _DefinitionCount - 1; index ++) {

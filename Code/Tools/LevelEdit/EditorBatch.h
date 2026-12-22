@@ -21,6 +21,7 @@ public:
 	static void			Progress (const char *stage, float fraction);
 
 	static bool			Cancel_Requested (void);
+	static bool			Cancel_Signalled (void);
 	static void			Request_Cancel (void);
 	static void			Clear_Cancel (void);
 

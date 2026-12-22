@@ -15,7 +15,11 @@ bool	EditorMesh_Run_Command (const std::vector<std::string> &tokens, std::string
 
 bool	EditorMesh_Run_Line (const char *line, std::string &result, std::string &error);
 
+void	EditorMesh_Begin_Batch (void);
+bool	EditorMesh_End_Batch (bool apply, std::string &error);
+
 bool			EditorMesh_Is_Open (void);
+std::string	EditorMesh_File (void);
 std::string	EditorMesh_Model_Name (void);
 bool			EditorMesh_Can_Undo (void);
 bool			EditorMesh_Can_Redo (void);

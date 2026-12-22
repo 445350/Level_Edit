@@ -400,6 +400,10 @@ public:
 	static IDirect3DDevice8* _Get_D3D_Device8() { return D3DDevice; }
 	static IDirect3D8* _Get_D3D8() { return D3DInterface; }
 
+	typedef IDirect3DDevice8 *(*DeviceFallbackType) (IDirect3D8 *d3d, UINT adapter, D3DDEVTYPE type, HWND window,
+		DWORD behavior, const D3DPRESENT_PARAMETERS &present);
+	static void Set_Device_Fallback(DeviceFallbackType fallback) { DeviceFallback = fallback; }
+
 	static const DX8Caps*	Get_Current_Caps() { WWASSERT(CurrentCaps); return CurrentCaps; }
 
 	static bool Registry_Save_Render_Device( const char * sub_key );
@@ -492,6 +496,7 @@ protected:
 
 	static bool								IsInitted;
 	static bool								IsDeviceLost;
+	static DeviceFallbackType			DeviceFallback;
 	static void *							Hwnd;
 	static unsigned						_MainThreadID;
 

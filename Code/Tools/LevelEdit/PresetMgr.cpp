@@ -36,6 +36,7 @@
 
 
 #include "stdafx.h"
+#include "editorcollab.h"
 #include "presetmgr.h"
 #include "persist.h"
 #include "persistfactory.h"
@@ -1295,6 +1296,7 @@ PresetMgrClass::Add_Dirty_Preset (int preset_id)
 	}
 
 	_PresetsDirty = true;
+	EditorCollabClass::Preset_Changed (preset_id);
 
 #ifndef PUBLIC_EDITOR_VER
 
@@ -1372,9 +1374,9 @@ PresetMgrClass::Create_Preset
 		//	Assign the definition a new ID
 		//
 		if (is_temp) {		
-			definition->Set_ID (::Get_Next_Temp_ID ());
+			definition->Set_ID (EditorCollabClass::Take_Preset_ID (::Get_Next_Temp_ID ()));
 		} else {
-			definition->Set_ID (DefinitionMgrClass::Get_New_ID (class_id));
+			definition->Set_ID (EditorCollabClass::Take_Preset_ID (DefinitionMgrClass::Get_New_ID (class_id)));
 		}
 		
 		//

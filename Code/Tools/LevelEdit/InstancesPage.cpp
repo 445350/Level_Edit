@@ -36,6 +36,7 @@
 
 
 #include "stdafx.h"
+#include "uiscale.h"
 #include "editorcommands.h"
 #include "leveledit.h"
 #include "instancespage.h"
@@ -241,6 +242,10 @@ InstancesPageClass::OnSize
 											cx-((list_rect.left - parentrect.left) << 1),
 											list_height,
 											SWP_NOZORDER | SWP_NOMOVE);	
+
+		CRect names_rect;
+		m_ListCtrl.GetClientRect (&names_rect);
+		m_ListCtrl.SetColumnWidth (COLUMN_NAME, names_rect.Width () - 5);
 	}
 
 	return ;	
@@ -600,7 +605,7 @@ InstancesPageClass::OnInitDialog (void)
 
 	m_Toolbar.CreateEx (this, TBSTYLE_FLAT, WS_CHILD | WS_VISIBLE | CBRS_ALIGN_TOP, CRect(0, 0, 0, 0), 101);
 	m_Toolbar.SetOwner (this);
-	m_Toolbar.LoadToolBar (IDR_INSTANCES_TOOLBAR);
+	Ui_Load_Toolbar (m_Toolbar, IDR_INSTANCES_TOOLBAR, 26, 28);
 	m_Toolbar.SetBarStyle (m_Toolbar.GetBarStyle () | CBRS_TOOLTIPS | CBRS_FLYBY);
 
 	//
@@ -608,7 +613,7 @@ InstancesPageClass::OnInitDialog (void)
 	//
 	CRect parentrect;
 	GetWindowRect (&parentrect);
-	m_Toolbar.SetWindowPos (NULL, 0, 0, parentrect.Width () - TOOLBAR_H_BORDER, TOOLBAR_HEIGHT, SWP_NOZORDER | SWP_NOMOVE);	
+	m_Toolbar.SetWindowPos (NULL, 0, 0, parentrect.Width () - TOOLBAR_H_BORDER, Ui_Scale (TOOLBAR_HEIGHT), SWP_NOZORDER | SWP_NOMOVE);	
 	m_Toolbar.Enable_Button (IDC_DELETE, false);
 	m_Toolbar.Enable_Button (IDC_SELECT, false);
 	m_Toolbar.Enable_Button (IDC_EDIT, false);
@@ -622,7 +627,7 @@ InstancesPageClass::OnInitDialog (void)
 	// Create a state imagelist for the list control to use for checkboxes
 	//
 	CImageList *imagelist = new CImageList;
-	imagelist->Create (MAKEINTRESOURCE (IDB_CHECKBOX_STATES1), 13, 0, RGB (255, 0, 255));
+	Ui_Create_Image_List (*imagelist, IDB_CHECKBOX_STATES1, 13, RGB (255, 0, 255));
 	m_ListCtrl.SetImageList (imagelist, LVSIL_STATE);
 	
 	//

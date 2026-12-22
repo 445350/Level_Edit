@@ -49,6 +49,9 @@
 #include "heightfieldeditor.h"
 #include "editorextensions.h"
 #include "editorfeatures.h"
+#include "editorstandindevice.h"
+
+extern bool Is_Hidden_Run (void);
 
 
 /////////////////////////////////////////////////////////////////////////
@@ -79,6 +82,7 @@ BEGIN_MESSAGE_MAP(CLevelEditView, CView)
 	ON_WM_LBUTTONUP()
 	ON_WM_RBUTTONDOWN()
 	ON_WM_RBUTTONUP()
+	ON_WM_MBUTTONDOWN()
 	ON_WM_MOUSEMOVE()
 	ON_WM_DESTROY()
 	ON_WM_LBUTTONDBLCLK()
@@ -245,6 +249,10 @@ CLevelEditView::Initialize_Render_Device (void)
 
 	//
 	//
+	//
+	if (::Is_Background_Run () || (Is_Hidden_Run () && ::strstr (theApp.m_lpCmdLine, "-serve") != NULL)) {
+		EditorStandInDeviceClass::Allow ();
+	}
 	static bool _ever_initialized = false;
 	for (int attempt = 0; ; attempt ++) {
 		m_bRenderDeviceInitialized = (WW3D::Set_Render_Device (m_iDeviceIndex,
@@ -380,6 +388,10 @@ CLevelEditView::OnSize
 {
 	// Allow the base class to process this message
 	CView::OnSize (nType, cx, cy);
+
+	if (cx <= 0 || cy <= 0) {
+		return ;
+	}
 
 	int bpp = m_iBitsPerPixel;
 	if (m_iWindowed == 0) {
@@ -784,6 +796,25 @@ CLevelEditView::OnRButtonUp
 
 	// Allow the base class to process this message	
 	CView::OnRButtonUp (nFlags, point);
+	return ;
+}
+
+
+////////////////////////////////////////////////////////////////////////////
+//
+//
+void
+CLevelEditView::OnMButtonDown
+(
+	UINT nFlags,
+	CPoint point
+)
+{
+	// Pass this onto the mouse manager
+	m_pMouseMgr->Handle_MButton_Down (nFlags, point);
+
+	// Allow the base class to process this message
+	CView::OnMButtonDown (nFlags, point);
 	return ;
 }
 

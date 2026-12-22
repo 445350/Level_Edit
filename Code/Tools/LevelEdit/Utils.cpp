@@ -1193,6 +1193,7 @@ Create_Worker_Thread
 UINT
 fnUIThread (LPVOID pParam)
 {
+	::Keep_Background_Run_Quiet ();
 	THREAD_PARAMS *pthread_params = (THREAD_PARAMS *)pParam;
 	if (pthread_params != NULL) {
 
@@ -2086,6 +2087,14 @@ Get_Next_Temp_ID (void)
 	if (temp_id < TEMP_DEF_ID_START) {
 		temp_id = TEMP_DEF_ID_START;
 	}
+
+	//
+	//
+	static int _LastID = 0;
+	if (temp_id <= _LastID) {
+		temp_id = _LastID + 1;
+	}
+	_LastID = temp_id;
 
 	//
 	//	Store the next temp ID value in the registry

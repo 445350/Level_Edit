@@ -20,6 +20,7 @@
 //
 
 #include "stdafx.h"
+#include "uiscale.h"
 #include "leveledit.h"
 #include "picker.h"
 #include "utils.h"
@@ -54,7 +55,7 @@ PickerClass::PickerClass (void)
 	//
 	//	By default load the folder icon
 	//
-	m_Icon = (HICON)::LoadImage (::AfxGetResourceHandle (), MAKEINTRESOURCE (IDI_FOLDER_TINY), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
+	m_Icon = (HICON)::LoadImage (::AfxGetResourceHandle (), MAKEINTRESOURCE (IDI_FOLDER_TINY), IMAGE_ICON, Ui_Scale (16), Ui_Scale (16), LR_DEFAULTCOLOR);
 	return ;
 }
 
@@ -332,8 +333,8 @@ PickerClass::OnDrawItem
 	//
 	//	Calculate the icon's position
 	//
-	int xpos = (rect.Width () / 2) - 8;
-	int ypos = (rect.Height () / 2) - 8;
+	int xpos = (rect.Width () / 2) - (Ui_Scale (16) / 2);
+	int ypos = (rect.Height () / 2) - (Ui_Scale (16) / 2);
 
 	if (pDrawItemStruct->itemState & ODS_SELECTED) {
 		xpos ++;
@@ -347,8 +348,8 @@ PickerClass::OnDrawItem
 					  xpos,
 					  ypos,
 					  m_Icon,
-					  16,
-					  16,
+					  Ui_Scale (16),
+					  Ui_Scale (16),
 					  0,
 					  NULL,
 					  DI_NORMAL);

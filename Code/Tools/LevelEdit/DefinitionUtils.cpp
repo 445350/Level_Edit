@@ -36,6 +36,8 @@
 
 
 #include "StdAfx.h"
+#include "editorcollab.h"
+#include "editorkeptsettings.h"
 #include "definition.h"
 #include "definitionmgr.h"
 #include "definitionfactorymgr.h"
@@ -83,9 +85,9 @@ Create_Physics_Definition (LPCTSTR base_class_name, bool is_temp)
 			} else {
 				
 				if (is_temp) {
-					definition->Set_ID (::Get_Next_Temp_ID ());
+					definition->Set_ID (EditorCollabClass::Take_Preset_ID (::Get_Next_Temp_ID ()));
 				} else {
-					definition->Set_ID (DefinitionMgrClass::Get_New_ID (definition->Get_Class_ID ()));
+					definition->Set_ID (EditorCollabClass::Take_Preset_ID (DefinitionMgrClass::Get_New_ID (definition->Get_Class_ID ())));
 				}
 			}
 		}
@@ -121,9 +123,9 @@ Create_Definition (int class_id, bool is_temp)
 		//	Give the definition a new id
 		//
 		if (is_temp) {
-			definition->Set_ID (::Get_Next_Temp_ID ());
+			definition->Set_ID (EditorCollabClass::Take_Preset_ID (::Get_Next_Temp_ID ()));
 		} else {
-			definition->Set_ID (DefinitionMgrClass::Get_New_ID (definition->Get_Class_ID ()));
+			definition->Set_ID (EditorCollabClass::Take_Preset_ID (DefinitionMgrClass::Get_New_ID (definition->Get_Class_ID ())));
 		}
 	}
 
@@ -204,6 +206,8 @@ Copy_Definition (DefinitionClass *src_def, DefinitionClass *dest_def, bool is_te
 			dest_def->Unlock_Parameter (index);
 			src_def->Unlock_Parameter (index);
 		}
+
+		EditorKeptSettings_Copy (src_def, dest_def);
 
 		//
 		//	Should we copy the dialogue list as well?
@@ -316,7 +320,7 @@ Fix_Embedded_Definition_IDs (DefinitionClass *parent)
 					//	Give this definition a new ID if necessary
 					//
 					if (definition->Get_ID () >= TEMP_DEF_ID_START) {
-						definition->Set_ID (DefinitionMgrClass::Get_New_ID (definition->Get_Class_ID ()));
+						definition->Set_ID (EditorCollabClass::Take_Preset_ID (DefinitionMgrClass::Get_New_ID (definition->Get_Class_ID ())));
 						((ModelDefParameterClass *)param)->Set_Value (definition->Get_ID ());
 					}
 
@@ -336,7 +340,7 @@ Fix_Embedded_Definition_IDs (DefinitionClass *parent)
 					//	Give this definition a new ID if necessary
 					//
 					if (definition->Get_ID () >= TEMP_DEF_ID_START) {
-						definition->Set_ID (DefinitionMgrClass::Get_New_ID (definition->Get_Class_ID ()));
+						definition->Set_ID (EditorCollabClass::Take_Preset_ID (DefinitionMgrClass::Get_New_ID (definition->Get_Class_ID ())));
 						((PhysDefParameterClass *)param)->Set_Value (definition->Get_ID ());
 					}
 				}

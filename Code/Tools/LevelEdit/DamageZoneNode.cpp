@@ -483,3 +483,20 @@ DamageZoneNodeClass::Hide (bool hide)
 	NodeClass::Hide (hide);
 	return ;
 }
+
+
+/////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////
+void
+DamageZoneNodeClass::Set_Size (const Vector3 &size)
+{
+	m_CachedSize = size;
+	Box3DClass *box = (m_PhysObj != NULL) ? m_PhysObj->Get_Box () : NULL;
+	if (box != NULL) {
+		box->Set_Dimensions (size);
+	}
+	Update_Game_Obj ();
+	return ;
+}

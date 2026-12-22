@@ -28,6 +28,9 @@ DWORD		EditorSafetyClass::LastChangeTick	= 0;
 bool		EditorSafetyClass::Initialized		= false;
 
 static const char *	SAFETY_SECTION			= "Safety";
+extern bool Is_Hidden_Run (void);
+extern CString Hidden_Run_Suffix (void);
+
 static const char *	USER_FOLDER_NAME		= "Renegade Level Editor";
 
 enum { OUTPUT_RING_LINES = 64, OUTPUT_RING_WIDTH = 256 };
@@ -196,6 +199,9 @@ EditorSafetyClass::Get_User_Folder (LPCTSTR sub_folder)
 		folder += "\\";
 	}
 	folder += USER_FOLDER_NAME;
+	if (Is_Hidden_Run ()) {
+		folder += " Test" + Hidden_Run_Suffix ();
+	}
 	::CreateDirectory (folder, NULL);
 
 	if (sub_folder != NULL && sub_folder[0] != 0) {

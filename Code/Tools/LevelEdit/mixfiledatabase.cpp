@@ -176,13 +176,13 @@ MixFileDatabaseClass::Open_Database
 		always2_dat_path.Empty ();
 	}
 	if (!always2_dat_path.IsEmpty ()) {
-		MainFileFactory.Add_FileFactory (new MixFileFactoryClass (always2_dat_path, &RenegadeDataFileFactory), "always2.dat");
+		Add_Archive (always2_dat_path, "always2.dat");
 		CString message;
 		message.Format ("Reading %s.\r\n", (LPCTSTR)always2_dat_path);
 		::Output_Message (message);
 	}
-	MainFileFactory.Add_FileFactory (new MixFileFactoryClass (always_dbs_path, &RenegadeDataFileFactory), "always.dat");
-	MainFileFactory.Add_FileFactory (new MixFileFactoryClass (always_dat_path, &RenegadeDataFileFactory), "always.dbs");
+	Add_Archive (always_dbs_path, "always.dat");
+	Add_Archive (always_dat_path, "always.dbs");
 
 	//
 	//	Build a search path for mix files in the data directory
@@ -203,7 +203,7 @@ MixFileDatabaseClass::Open_Database
 		//	Add this mix file to our mix file factory list
 		//
 		CString full_path = ::Make_Path (MixFilePath, find_info.cFileName);		
-		MainFileFactory.Add_FileFactory (new MixFileFactoryClass (full_path, &RenegadeDataFileFactory), find_info.cFileName);
+		Add_Archive (full_path, find_info.cFileName);
 	}
 
 	//
@@ -214,6 +214,77 @@ MixFileDatabaseClass::Open_Database
 	}
 
 	return true;
+}
+
+
+//////////////////////////////////////////////////////////////////////
+//
+//
+//////////////////////////////////////////////////////////////////////
+void
+MixFileDatabaseClass::Add_Archive (LPCTSTR path, LPCTSTR name)
+{
+	FileFactoryClass *archive = new MixFileFactoryClass (path, &RenegadeDataFileFactory);
+	MainFileFactory.Add_FileFactory (archive, name);
+	Archives.push_back (archive);
+	ArchiveNames.push_back (StringClass ((LPCTSTR)::Get_Filename_From_Path (path)));
+	return ;
+}
+
+
+FileFactoryClass *
+MixFileDatabaseClass::Find_Archive (LPCSTR filename, int *index)
+{
+	for (size_t entry = 0; entry < Archives.size (); entry ++) {
+		FileClass *file = Archives[entry]->Get_File (filename);
+		if (file != NULL) {
+			Archives[entry]->Return_File (file);
+			if (index != NULL) {
+				(*index) = (int)entry;
+			}
+			return Archives[entry];
+		}
+	}
+	return NULL;
+}
+
+
+bool
+MixFileDatabaseClass::Find_In_Archives (LPCSTR filename, StringClass &archive, StringClass &found_name)
+{
+	int index = 0;
+	found_name = filename;
+	bool found = (Find_Archive (found_name, &index) != NULL);
+	if (!found && Is_Texture (found_name)) {
+		Swap_Texture_Extension (found_name);
+		found = (Find_Archive (found_name, &index) != NULL);
+	}
+	archive = found ? ArchiveNames[index] : StringClass ("");
+	return found;
+}
+
+
+bool
+MixFileDatabaseClass::Read_From_Archives (LPCSTR filename, std::vector<unsigned char> &data)
+{
+	StringClass archive;
+	StringClass name;
+	if (!Find_In_Archives (filename, archive, name)) {
+		return false;
+	}
+	FileFactoryClass *factory = Find_Archive (name);
+	FileClass *file = factory->Get_File (name);
+	bool ok = false;
+	if (file != NULL) {
+		if (file->Open ()) {
+			int size = file->Size ();
+			data.resize ((size > 0) ? size : 0);
+			ok = (size > 0) && (file->Read (&data[0], size) == size);
+			file->Close ();
+		}
+		factory->Return_File (file);
+	}
+	return ok;
 }
 
 

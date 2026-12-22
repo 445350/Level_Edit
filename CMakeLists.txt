@@ -14,6 +14,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # VC6 represented wchar_t as unsigned short; keep that ABI and overload set.
 add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/Zc:wchar_t->)
 
+# Only the official release may update itself: an update would replace a changed copy.
+option(LEVELEDIT_OFFICIAL_RELEASE "Build the official release, which can update itself" OFF)
+
 set(DX8_SDK "${CMAKE_SOURCE_DIR}/build/dependencies/directx81/extra-directx8.1")
 set(MILES_LIB "${CMAKE_SOURCE_DIR}/build/runtime/mss32.lib")
 foreach(required IN ITEMS "${DX8_SDK}/lib/d3dx8.lib" "${MILES_LIB}")
@@ -95,6 +98,10 @@ add_executable(LevelEdit WIN32
     Code/Tools/LevelEdit/AssistantTools.cpp
     Code/Tools/LevelEdit/AssistantClaudeCode.cpp
     Code/Tools/LevelEdit/AssistantPage.cpp
+    Code/Tools/LevelEdit/EditorCollab.cpp
+    Code/Tools/LevelEdit/EditorCollabData.cpp
+    Code/Tools/LevelEdit/EditorCollabNet.cpp
+    Code/Tools/LevelEdit/EditorCollabWindow.cpp
     Code/Tools/ProcMap/ProcMap.cpp
     Code/ww3d2/meshmdlio.cpp
     Code/ww3d2/vertmaterial.cpp
@@ -121,6 +128,9 @@ target_link_libraries(LevelEdit PRIVATE combat ww3d2 wwbitpack imagehlp dbghelp
     "${MILES_LIB}" "${DX8_SDK}/lib/d3dx8.lib"
     user32 gdi32 comdlg32 advapi32 ole32 oleaut32 uuid shell32 comctl32
     legacy_stdio_definitions winhttp crypt32 delayimp)
+if(LEVELEDIT_OFFICIAL_RELEASE)
+    target_compile_definitions(LevelEdit PRIVATE EDITOR_RELEASE_BUILD=1)
+endif()
 set_source_files_properties(Code/Tools/ProcMap/ProcMap.cpp Code/ww3d2/meshmdlio.cpp
     Code/ww3d2/vertmaterial.cpp
     PROPERTIES SKIP_PRECOMPILE_HEADERS ON)

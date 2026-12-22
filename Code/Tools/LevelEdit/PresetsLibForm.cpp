@@ -20,6 +20,8 @@
 //
 
 #include "stdafx.h"
+#include "editorcollab.h"
+#include "uiscale.h"
 #include "editorsafety.h"
 #include "editorcommands.h"
 #include "editormemoryfile.h"
@@ -302,7 +304,7 @@ PresetsFormClass::OnInitDialog (void)
 	GetClientRect (&rect);
 	m_Toolbar.CreateEx (this, TBSTYLE_FLAT, WS_CHILD | WS_VISIBLE | CBRS_ALIGN_TOP, CRect(0, 0, 0, 0), 101);
 	m_Toolbar.SetOwner (this);
-	m_Toolbar.LoadToolBar (IDR_PRESET_TOOLBAR1);
+	Ui_Load_Toolbar (m_Toolbar, IDR_PRESET_TOOLBAR1, 26, 28);
 	m_Toolbar.SetBarStyle (m_Toolbar.GetBarStyle () | CBRS_TOOLTIPS | CBRS_FLYBY);
 	m_Toolbar.GetToolBarCtrl ().SetExtendedStyle (TBSTYLE_EX_DRAWDDARROWS);
 	
@@ -317,7 +319,7 @@ PresetsFormClass::OnInitDialog (void)
 	//
 	CRect parentrect;
 	GetWindowRect (&parentrect);
-	m_Toolbar.SetWindowPos (NULL, 0, 0, parentrect.Width () - TOOLBAR_H_BORDER, TOOLBAR_HEIGHT, SWP_NOZORDER | SWP_NOMOVE);	
+	m_Toolbar.SetWindowPos (NULL, 0, 0, parentrect.Width () - TOOLBAR_H_BORDER, Ui_Scale (TOOLBAR_HEIGHT), SWP_NOZORDER | SWP_NOMOVE);	
 	m_Toolbar.Enable_Button (IDC_ADD,		Enable_Button (IDC_ADD));
 	m_Toolbar.Enable_Button (IDC_DELETE,	Enable_Button (IDC_DELETE));
 
@@ -405,6 +407,85 @@ PresetsFormClass::Reload_Presets (void)
 	Sort_Nodes (TVI_ROOT);
 	m_TreeCtrl.SetRedraw (TRUE);
 	return ;
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+void
+PresetsFormClass::Refresh_Presets (void)
+{
+	if (!::IsWindow (m_TreeCtrl.m_hWnd)) {
+		return ;
+	}
+
+	std::set<std::string> open;
+	Find_Open_Items (TVI_ROOT, open);
+	HTREEITEM selected_item = m_TreeCtrl.GetSelectedItem ();
+	std::string selected = (selected_item != NULL) ? Get_Item_Key (selected_item) : std::string ();
+
+	Reload_Presets ();
+	m_TreeCtrl.SetRedraw (FALSE);
+	selected_item = Reopen_Items (TVI_ROOT, open, selected);
+	m_TreeCtrl.SetRedraw (TRUE);
+	if (selected_item != NULL) {
+		m_TreeCtrl.SelectItem (selected_item);
+	}
+	return ;
+}
+
+
+std::string
+PresetsFormClass::Get_Item_Key (HTREEITEM item)
+{
+	char number[32];
+	PresetClass *preset = Get_Item_Preset (item);
+	if (preset != NULL) {
+		::sprintf (number, "preset %u", preset->Get_ID ());
+		return number;
+	}
+	DefinitionFactoryClass *factory = Get_Item_Factory (item);
+	if (factory != NULL) {
+		::sprintf (number, "class %u", factory->Get_Class_ID ());
+		return number;
+	}
+	return std::string ((LPCTSTR)m_TreeCtrl.GetItemText (item));
+}
+
+
+void
+PresetsFormClass::Find_Open_Items (HTREEITEM parent_item, std::set<std::string> &open)
+{
+	for (HTREEITEM item = m_TreeCtrl.GetChildItem (parent_item); item != NULL; item = m_TreeCtrl.GetNextSiblingItem (item)) {
+		if ((m_TreeCtrl.GetItemState (item, TVIS_EXPANDED) & TVIS_EXPANDED) != 0) {
+			open.insert (Get_Item_Key (item));
+			Find_Open_Items (item, open);
+		}
+	}
+	return ;
+}
+
+
+HTREEITEM
+PresetsFormClass::Reopen_Items (HTREEITEM parent_item, const std::set<std::string> &open, const std::string &selected)
+{
+	HTREEITEM found = NULL;
+	for (HTREEITEM item = m_TreeCtrl.GetChildItem (parent_item); item != NULL; item = m_TreeCtrl.GetNextSiblingItem (item)) {
+		std::string key = Get_Item_Key (item);
+		if (key == selected) {
+			found = item;
+		}
+		if (open.count (key) != 0) {
+			Fill_Pending_Folder (item);
+			m_TreeCtrl.Expand (item, TVE_EXPAND);
+			HTREEITEM inside = Reopen_Items (item, open, selected);
+			found = (inside != NULL) ? inside : found;
+		}
+	}
+	return found;
 }
 
 
@@ -2030,9 +2111,9 @@ PresetsFormClass::Create_Preset (DefinitionFactoryClass *factory, bool is_temp)
 	//	Assign the definition a new ID
 	//
 	if (is_temp) {		
-		definition->Set_ID (::Get_Next_Temp_ID ());
+		definition->Set_ID (EditorCollabClass::Take_Preset_ID (::Get_Next_Temp_ID ()));
 	} else {
-		definition->Set_ID (DefinitionMgrClass::Get_New_ID (definition->Get_Class_ID ()));
+		definition->Set_ID (EditorCollabClass::Take_Preset_ID (DefinitionMgrClass::Get_New_ID (definition->Get_Class_ID ())));
 	}
 	
 	//
@@ -2839,7 +2920,7 @@ PresetsFormClass::OnConvert (void)
 					//	Change the preset's ID from temp-range to normal-range
 					//
 					preset->Set_IsTemporary (false);
-					preset->Set_ID (DefinitionMgrClass::Get_New_ID (preset->Get_Class_ID ()));
+					preset->Set_ID (EditorCollabClass::Take_Preset_ID (DefinitionMgrClass::Get_New_ID (preset->Get_Class_ID ())));
 
 					//
 					//	Now change the IDs of any embedded definition objects
@@ -3629,6 +3710,10 @@ PresetsFormClass::OnDestroy (void)
 {
 	::RemoveProp (m_TreeCtrl, "TRANS_ACCS");
 	::RemoveProp (m_hWnd, "TRANS_ACCS");
+
+	m_TreeCtrl.SetRedraw (FALSE);
+	m_TreeCtrl.SelectItem (NULL);
+	m_TreeCtrl.ShowWindow (SW_HIDE);
 
 	CDialog::OnDestroy ();
 	return ;

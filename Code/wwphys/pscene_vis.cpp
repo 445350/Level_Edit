@@ -73,6 +73,12 @@
 #include "staticphys.h"
 #include "hlod.h"
 #include "boxrobj.h"
+#include "lightphys.h"
+#include "rawfile.h"
+#include "chunkio.h"
+#include "vistable.h"
+#include <unordered_set>
+#include <atomic>
 #include <algorithm>
 #include <mutex>
 #include <unordered_map>
@@ -706,6 +712,298 @@ static bool Prepare_Vis_Model(RenderObjClass * model)
 	return needs_lock;
 }
 
+void PhysicsSceneClass::Prepare_Threaded_Static_Casts(void)
+{
+	Prepare_Vis_Render_Threads();
+}
+
+#ifdef PARAM_EDITING_ON
+
+struct SavedVisStateStruct
+{
+	SavedVisStateStruct(void) : Valid(false), ResetNeeded(false), LastValidVisId(-1) { }
+
+	bool								Valid;
+	bool								ResetNeeded;
+	int								LastValidVisId;
+	std::vector<PhysClass *>	Objects;
+	std::vector<int>				ObjectNodes;
+	std::vector<int>				ObjectVisIDs;
+	std::vector<int>				ObjectSectorIDs;
+	std::vector<PhysClass *>	Lights;
+	std::vector<int>				LightNodes;
+	std::vector<int>				LightSectorIDs;
+	DynamicVectorClass<int>		DynamicCellIDs;
+};
+
+static SavedVisStateStruct _SavedVisState;
+
+static bool (*_VisBatchStopCheck)(int thread_index) = NULL;
+static std::atomic<bool> _VisBatchStopped(false);
+
+void PhysicsSceneClass::Set_Vis_Batch_Stop_Check(bool (*check)(int thread_index))
+{
+	_VisBatchStopCheck = check;
+}
+
+bool PhysicsSceneClass::Was_Vis_Batch_Stopped(void)
+{
+	return _VisBatchStopped.load();
+}
+
+static bool Vis_Batch_Should_Stop(int thread_index)
+{
+	if (_VisBatchStopped.load(std::memory_order_relaxed)) {
+		return true;
+	}
+	if ((_VisBatchStopCheck != NULL) && _VisBatchStopCheck(thread_index)) {
+		_VisBatchStopped = true;
+		return true;
+	}
+	return false;
+}
+
+enum
+{
+	SAVEDVIS_CHUNK_STATIC_OBJECT_TREE = 0x56495301,
+	SAVEDVIS_CHUNK_STATIC_LIGHT_TREE,
+	SAVEDVIS_CHUNK_VIS_TABLES,
+};
+
+static bool Collect_Tree_Links(RefPhysListClass & list,AABTreeCullSystemClass * tree,std::vector<PhysClass *> & objects,std::vector<int> & nodes)
+{
+	std::unordered_set<AABTreeNodeClass *> visited;
+	int listed = 0;
+	RefPhysListIterator it(&list);
+	for (it.First(); !it.Is_Done(); it.Next()) {
+		PhysClass * obj = it.Peek_Obj();
+		listed++;
+		if (obj->Get_Culling_System() != tree) {
+			return false;
+		}
+		AABTreeNodeClass * node = ((AABTreeLinkClass *)obj->Get_Cull_Link())->Node;
+		if (visited.insert(node).second) {
+			for (CullableClass * cur = node->Object; cur != NULL; cur = ((AABTreeLinkClass *)cur->Get_Cull_Link())->NextObject) {
+				objects.push_back((PhysClass *)cur);
+				nodes.push_back((int)node->Index);
+			}
+		}
+	}
+	return ((int)objects.size() == listed) && (tree->Object_Count() == listed);
+}
+
+void PhysicsSceneClass::Drop_Vis_State(void)
+{
+	for (size_t i=0; i<_SavedVisState.Objects.size(); i++) {
+		_SavedVisState.Objects[i]->Release_Ref();
+	}
+	for (size_t i=0; i<_SavedVisState.Lights.size(); i++) {
+		_SavedVisState.Lights[i]->Release_Ref();
+	}
+	_SavedVisState = SavedVisStateStruct();
+}
+
+bool PhysicsSceneClass::Save_Vis_State(const char * filename)
+{
+	Drop_Vis_State();
+	_SavedVisState.ResetNeeded = VisResetNeeded;
+	_SavedVisState.LastValidVisId = LastValidVisId;
+	if (VisResetNeeded) {
+		_SavedVisState.Valid = true;
+		return true;
+	}
+
+	if (	!Collect_Tree_Links(StaticObjList,StaticCullingSystem,_SavedVisState.Objects,_SavedVisState.ObjectNodes) ||
+			!Collect_Tree_Links(StaticLightList,StaticLightingSystem,_SavedVisState.Lights,_SavedVisState.LightNodes))
+	{
+		_SavedVisState.Objects.clear();
+		_SavedVisState.Lights.clear();
+		Drop_Vis_State();
+		return false;
+	}
+	for (size_t i=0; i<_SavedVisState.Objects.size(); i++) {
+		PhysClass * obj = _SavedVisState.Objects[i];
+		obj->Add_Ref();
+		StaticPhysClass * sobj = obj->As_StaticPhysClass();
+		_SavedVisState.ObjectVisIDs.push_back(obj->Get_Vis_Object_ID());
+		_SavedVisState.ObjectSectorIDs.push_back((sobj != NULL) ? sobj->Get_Vis_Sector_ID() : -1);
+	}
+	for (size_t i=0; i<_SavedVisState.Lights.size(); i++) {
+		PhysClass * obj = _SavedVisState.Lights[i];
+		obj->Add_Ref();
+		LightPhysClass * light = obj->As_LightPhysClass();
+		_SavedVisState.LightSectorIDs.push_back((light != NULL) ? light->Get_Vis_Sector_ID() : -1);
+	}
+	DynamicVectorClass<AABoxClass> boxes;
+	DynamicObjVisSystem->Get_Vis_Cells(_SavedVisState.DynamicCellIDs,boxes);
+
+	RawFileClass file(filename);
+	if (!file.Open(RawFileClass::WRITE)) {
+		Drop_Vis_State();
+		return false;
+	}
+	{
+		ChunkSaveClass csave(&file);
+		csave.Begin_Chunk(SAVEDVIS_CHUNK_STATIC_OBJECT_TREE);
+		StaticCullingSystem->Save_Static_Data(csave);
+		csave.End_Chunk();
+		csave.Begin_Chunk(SAVEDVIS_CHUNK_STATIC_LIGHT_TREE);
+		StaticLightingSystem->Save_Static_Data(csave);
+		csave.End_Chunk();
+		csave.Begin_Chunk(SAVEDVIS_CHUNK_VIS_TABLES);
+		VisTableManager.Save(csave);
+		csave.End_Chunk();
+	}
+	file.Close();
+	_SavedVisState.Valid = true;
+	return true;
+}
+
+bool PhysicsSceneClass::Restore_Vis_State(const char * filename)
+{
+	if (!_SavedVisState.Valid) {
+		return false;
+	}
+	VisRenderThreadsPrepared = false;
+	if (_SavedVisState.ResetNeeded) {
+		Reset_Vis(true);
+		Reset_Vis(false);
+		Drop_Vis_State();
+		return true;
+	}
+
+	bool same = (StaticCullingSystem->Object_Count() == (int)_SavedVisState.Objects.size()) &&
+					(StaticLightingSystem->Object_Count() == (int)_SavedVisState.Lights.size());
+	for (size_t i=0; same && (i<_SavedVisState.Objects.size()); i++) {
+		same = (_SavedVisState.Objects[i]->Get_Culling_System() == StaticCullingSystem);
+	}
+	for (size_t i=0; same && (i<_SavedVisState.Lights.size()); i++) {
+		same = (_SavedVisState.Lights[i]->Get_Culling_System() == StaticLightingSystem);
+	}
+	RawFileClass file(filename);
+	if (!same || !file.Open(RawFileClass::READ)) {
+		Reset_Vis(true);
+		Drop_Vis_State();
+		return false;
+	}
+
+	for (size_t i=0; i<_SavedVisState.Objects.size(); i++) {
+		StaticCullingSystem->Remove_Object(_SavedVisState.Objects[i]);
+	}
+	for (size_t i=0; i<_SavedVisState.Lights.size(); i++) {
+		StaticLightingSystem->Remove_Object(_SavedVisState.Lights[i]->As_LightPhysClass());
+	}
+	VisTableManager.Reset();
+	{
+		ChunkLoadClass cload(&file);
+		while (cload.Open_Chunk()) {
+			switch (cload.Cur_Chunk_ID()) {
+				case SAVEDVIS_CHUNK_STATIC_OBJECT_TREE:
+					StaticCullingSystem->Load_Static_Data(cload);
+					break;
+				case SAVEDVIS_CHUNK_STATIC_LIGHT_TREE:
+					StaticLightingSystem->Load_Static_Data(cload);
+					break;
+				case SAVEDVIS_CHUNK_VIS_TABLES:
+					VisTableManager.Load(cload);
+					break;
+			}
+			cload.Close_Chunk();
+		}
+	}
+	file.Close();
+	for (int i=(int)_SavedVisState.Objects.size()-1; i>=0; i--) {
+		PhysClass * obj = _SavedVisState.Objects[i];
+		StaticCullingSystem->Add_Object(obj,_SavedVisState.ObjectNodes[i]);
+		obj->Set_Vis_Object_ID(_SavedVisState.ObjectVisIDs[i]);
+		StaticPhysClass * sobj = obj->As_StaticPhysClass();
+		if (sobj != NULL) {
+			sobj->Set_Vis_Sector_ID(_SavedVisState.ObjectSectorIDs[i]);
+		}
+	}
+	for (int i=(int)_SavedVisState.Lights.size()-1; i>=0; i--) {
+		LightPhysClass * light = _SavedVisState.Lights[i]->As_LightPhysClass();
+		StaticLightingSystem->TypedAABTreeCullSystemClass<LightPhysClass>::Add_Object(light,_SavedVisState.LightNodes[i]);
+		light->Set_Vis_Sector_ID(_SavedVisState.LightSectorIDs[i]);
+	}
+	DynamicObjVisSystem->Set_Vis_Cell_IDs(_SavedVisState.DynamicCellIDs);
+	LastValidVisId = _SavedVisState.LastValidVisId;
+	VisResetNeeded = false;
+
+	RefPhysListIterator it(&ObjList);
+	while (!it.Is_Done()) {
+		DynamicPhysClass * pobj = it.Peek_Obj()->As_DynamicPhysClass();
+		if (pobj != NULL) {
+			pobj->Update_Visibility_Status();
+		}
+		it.Next();
+	}
+	Drop_Vis_State();
+	return true;
+}
+
+static void Hash_Vis_Value(unsigned int & hash,int value)
+{
+	const unsigned char * bytes = (const unsigned char *)&value;
+	for (int i=0; i<(int)sizeof(value); i++) {
+		hash = (hash ^ bytes[i]) * 16777619u;
+	}
+}
+
+unsigned int PhysicsSceneClass::Hash_Vis_State(int * table_count,int * true_bits)
+{
+	unsigned int hash = 2166136261u;
+	int tables = 0;
+	int bits = 0;
+	int count = VisTableManager.Get_Vis_Table_Count();
+	Hash_Vis_Value(hash,count);
+	for (int sector=0; sector<count; sector++) {
+		VisTableClass * table = VisTableManager.Get_Vis_Table(sector);
+		Hash_Vis_Value(hash,(table != NULL) ? table->Get_Bit_Count() : -1);
+		if (table != NULL) {
+			tables++;
+			for (int bit=0; bit<table->Get_Bit_Count(); bit++) {
+				int on = table->Get_Bit(bit) ? 1 : 0;
+				bits += on;
+				hash = (hash ^ (unsigned)on) * 16777619u;
+			}
+			table->Release_Ref();
+		}
+	}
+	RefPhysListIterator it(&StaticObjList);
+	for (it.First(); !it.Is_Done(); it.Next()) {
+		PhysClass * obj = it.Peek_Obj();
+		AABTreeLinkClass * link = (AABTreeLinkClass *)obj->Get_Cull_Link();
+		Hash_Vis_Value(hash,(link != NULL && link->Node != NULL) ? (int)link->Node->Index : -1);
+		Hash_Vis_Value(hash,obj->Get_Vis_Object_ID());
+		StaticPhysClass * sobj = obj->As_StaticPhysClass();
+		Hash_Vis_Value(hash,(sobj != NULL) ? sobj->Get_Vis_Sector_ID() : -1);
+	}
+	RefPhysListIterator lit(&StaticLightList);
+	for (lit.First(); !lit.Is_Done(); lit.Next()) {
+		PhysClass * obj = lit.Peek_Obj();
+		AABTreeLinkClass * link = (AABTreeLinkClass *)obj->Get_Cull_Link();
+		Hash_Vis_Value(hash,(link != NULL && link->Node != NULL) ? (int)link->Node->Index : -1);
+		LightPhysClass * light = obj->As_LightPhysClass();
+		Hash_Vis_Value(hash,(light != NULL) ? light->Get_Vis_Sector_ID() : -1);
+	}
+	DynamicVectorClass<int> cells;
+	DynamicVectorClass<AABoxClass> boxes;
+	DynamicObjVisSystem->Get_Vis_Cells(cells,boxes);
+	for (int i=0; i<cells.Count(); i++) {
+		Hash_Vis_Value(hash,cells[i]);
+	}
+	if (table_count != NULL) {
+		*table_count = tables;
+	}
+	if (true_bits != NULL) {
+		*true_bits = bits;
+	}
+	return hash;
+}
+
+#endif
+
 void PhysicsSceneClass::Prepare_Vis_Render_Threads(void)
 {
 	if (VisRenderThreadsPrepared) {
@@ -841,6 +1139,9 @@ void PhysicsSceneClass::Update_Vis_Batch(VisBatchJobStruct * jobs,int count)
 	if (count <= 0) {
 		return;
 	}
+#ifdef PARAM_EDITING_ON
+	_VisBatchStopped = false;
+#endif
 	if ((WWParallel::Get_Thread_Count() <= 1) || WWParallel::In_Parallel()) {
 		for (int i=0; i<count; i++) {
 			jobs[i].Result = Update_Vis(jobs[i].SamplePoint,jobs[i].Transform,jobs[i].DirectionBits,jobs[i].Camera,jobs[i].UserVisId);
@@ -914,6 +1215,11 @@ void PhysicsSceneClass::Update_Vis_Batch(VisBatchJobStruct * jobs,int count)
 		DynamicAABTreeCullClass::Set_Thread_Render_Box(_BatchBoxes[thread_index]);
 		const std::vector<int> & group = groups[g];
 		for (size_t n=0; n<group.size(); n++) {
+#ifdef PARAM_EDITING_ON
+			if (Vis_Batch_Should_Stop(thread_index)) {
+				break;
+			}
+#endif
 			VisBatchJobStruct & job = jobs[group[n]];
 			CameraClass & camera = (job.Camera != NULL) ? *job.Camera : *cameras[thread_index];
 			int vis_id = vis_ids[group[n]];

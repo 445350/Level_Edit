@@ -625,6 +625,18 @@ EditorFileFactoryClass::Get_File (char const *filename)
 	//
 	if (::Is_Path (filename)) {		
 		path = ::Get_File_Mgr ()->Make_Full_Path (filename);
+
+		//
+		//
+		if (::Is_Path_Relative (filename) && ::GetFileAttributes (path) == INVALID_FILE_ATTRIBUTES) {
+			for (int index = 0; index < SearchPathList.Count (); index ++) {
+				CString full_path = Make_Path (SearchPathList[index], filename);
+				if (::GetFileAttributes (full_path) != INVALID_FILE_ATTRIBUTES) {
+					path = full_path;
+					break;
+				}
+			}
+		}
 	} else {
 
 		//

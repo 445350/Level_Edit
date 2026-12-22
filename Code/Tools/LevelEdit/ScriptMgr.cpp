@@ -107,7 +107,15 @@ ScriptMgrClass::Initialize (void)
 		// Build a path to the DLL
 		//
 		//CString dll_name = ::Make_Path (scripts_path, Get_Filename_From_Path (find_info.cFileName));
-		CString dll_name = ::Make_Path (scripts_path, filename);
+		CString dll_name = ::Make_Path (scripts_path, "SCRIPTS2.DLL");
+		if (::GetFileAttributes (dll_name) == 0xFFFFFFFF) {
+			dll_name = ::Make_Path (scripts_path, filename);
+		}
+		if (::GetFileAttributes (dll_name) == 0xFFFFFFFF) {
+			TCHAR exe_path[MAX_PATH] = { 0 };
+			::GetModuleFileName (NULL, exe_path, MAX_PATH);
+			dll_name = ::Make_Path (::Strip_Filename_From_Path (exe_path), filename);
+		}
 		if (::GetFileAttributes (dll_name) != 0xFFFFFFFF) {
 			HMODULE module_handle = ::LoadLibrary (dll_name);
 			if (module_handle != NULL) {

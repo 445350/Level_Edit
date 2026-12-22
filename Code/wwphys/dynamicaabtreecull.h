@@ -137,6 +137,7 @@ public:
 	*/
 	void					Assign_Vis_IDs(void);
 	void					Get_Vis_Cells(DynamicVectorClass<int> & vis_ids,DynamicVectorClass<AABoxClass> & boxes);
+	void					Set_Vis_Cell_IDs(const DynamicVectorClass<int> & vis_ids);
 	void					Evaluate_Non_Occluder_Visibility(VisRenderContextClass & context);
 	void					Prune_Redundant_Leaf_Nodes(VisOptimizationContextClass & context);
 	void					Merge_Vis_Object_IDs(uint32 id0,uint32 id1);

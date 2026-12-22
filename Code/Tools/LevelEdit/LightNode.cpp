@@ -74,6 +74,7 @@ enum
 enum
 {
 	VARID_VIS_SECTOR_ID			= 1,
+	VARID_GROUP_ID,
 };
 
 
@@ -88,6 +89,7 @@ LightNodeClass::LightNodeClass (PresetClass *preset)
 		m_UsePreset (true),
 		m_Sphere (NULL),
 		m_VisSectorID (0xFFFFFFFF),
+		m_GroupID (0),
 		NodeClass (preset)
 {
 	return ;
@@ -105,6 +107,7 @@ LightNodeClass::LightNodeClass (const LightNodeClass &src)
 		m_UsePreset (true),
 		m_Sphere (NULL),
 		m_VisSectorID (0xFFFFFFFF),
+		m_GroupID (0),
 		NodeClass (NULL)
 {
 	*this = src;
@@ -163,6 +166,7 @@ LightNodeClass::Initialize (void)
 	// its new render object and collision data.
 	//
 	m_LightPhysObj->Set_Model (light_obj);
+	m_LightPhysObj->Set_Group_ID (m_GroupID);
 	m_DisplayObj->Set_Model_By_Name ("POINTLIGHT");
 	m_DisplayObj->Peek_Model ()->Set_User_Data ((PVOID)&m_HitTestInfo, FALSE);
 	::Set_Model_Collision_Type (m_DisplayObj->Peek_Model (), COLLISION_TYPE_6);
@@ -203,6 +207,7 @@ LightNodeClass::operator= (const LightNodeClass &src)
 {
 	NodeClass::operator= (src);
 	m_InstanceSettings = src.m_InstanceSettings;
+	m_GroupID = src.m_GroupID;
 	return *this;
 }
 
@@ -410,6 +415,10 @@ LightNodeClass::Save_Variables (ChunkSaveClass &csave)
 	bool retval = true;
 
 	WRITE_MICRO_CHUNK (csave, VARID_VIS_SECTOR_ID, m_VisSectorID)
+	int group_id = Get_Group_ID ();
+	if (group_id != 0) {
+		WRITE_MICRO_CHUNK (csave, VARID_GROUP_ID, group_id)
+	}
 	return retval;
 }
 
@@ -430,6 +439,7 @@ LightNodeClass::Load_Variables (ChunkLoadClass &cload)
 	while (cload.Open_Micro_Chunk ()) {
 		switch (cload.Cur_Micro_Chunk_ID ()) {
 			READ_MICRO_CHUNK (cload, VARID_VIS_SECTOR_ID, m_VisSectorID)
+			READ_MICRO_CHUNK (cload, VARID_GROUP_ID, m_GroupID)
 		}
 
 		cload.Close_Micro_Chunk ();

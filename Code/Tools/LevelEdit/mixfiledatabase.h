@@ -42,6 +42,7 @@
 #define __MIXFILEDATABASE_H
 
 
+#include <vector>
 #include "assetdatabase.h"
 #include "wwstring.h"
 #include "ffactory.h"
@@ -122,6 +123,11 @@ public:
 	const char *	Get_Mix_File_Path (void) const	{ return MixFilePath; }
 
 	//
+	//
+	bool				Find_In_Archives (LPCSTR filename, StringClass &archive, StringClass &found_name);
+	bool				Read_From_Archives (LPCSTR filename, std::vector<unsigned char> &data);
+
+	//
 	//	Static methods
 	//
 	static MixFileDatabaseClass *	Get_Instance (void)	{ return _TheInstance; }
@@ -148,7 +154,12 @@ protected:
 	StringClass		ModAssetPath;
 	StringClass		MixFilePath;
 
+	void				Add_Archive (LPCTSTR path, LPCTSTR name);
+	FileFactoryClass *Find_Archive (LPCSTR filename, int *index = NULL);
+
 	FileFactoryListClass		MainFileFactory;
+	std::vector<FileFactoryClass *>	Archives;
+	std::vector<StringClass>	ArchiveNames;
 	SimpleFileFactoryClass	RenegadeDataFileFactory;
 
 	static MixFileDatabaseClass *	_TheInstance;

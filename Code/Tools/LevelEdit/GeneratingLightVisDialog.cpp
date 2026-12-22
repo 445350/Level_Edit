@@ -28,6 +28,7 @@
 #include "rendobj.h"
 #include "phys.h"
 #include "wwparallel.h"
+#include "editorbatch.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -112,7 +113,7 @@ GeneratingLightVisDialogClass::OnInitDialog()
 	m_ProgressCtrl.SetRange (0, 100);	
 	m_ProgressCtrl.SetPos (0);
 
-	ShowWindow (SW_SHOW);
+	ShowWindow (::Progress_Show_Command ());
 	PostMessage (WM_USER+101);
 	
 	return TRUE;
@@ -172,12 +173,18 @@ GeneratingLightVisDialogClass::WindowProc(UINT message, WPARAM wParam, LPARAM lP
 				scene_editor->Generate_Vis_For_Lights(i, last);
 				Update_Status(last - 1);
 				General_Pump_Messages();
+				if (EditorJobsClass::Cancel_Requested ()) {
+					m_IsCancelled = true;
+				}
 			}
 		} else {
 			for (int i=m_FirstLight; (i<m_LastLight) && (m_IsCancelled == false); i++) {
 				scene_editor->Generate_Vis_For_Light(i);
 				Update_Status(i);
 				General_Pump_Messages();	
+				if (EditorJobsClass::Cancel_Requested ()) {
+					m_IsCancelled = true;
+				}
 			}
 		}
 
@@ -188,7 +195,7 @@ GeneratingLightVisDialogClass::WindowProc(UINT message, WPARAM wParam, LPARAM lP
 			scene_editor->Display_Vis_Points (true);
 		}
 		::Get_Main_View ()->Allow_Repaint (true);
-		EndDialog (TRUE);
+		EndDialog (m_IsCancelled ? IDCANCEL : IDOK);
 
 	}
 

@@ -114,6 +114,7 @@ public:
 	void					Copy_Scripts (const ObjectNodeClass &src);
 	SCRIPT_LIST &		Get_Scripts (void)				{ return m_Scripts; }	
 	PhysicalGameObj *	Peek_Game_Obj (void) const;
+	ScriptableGameObj *	Peek_Scriptable_Obj (void) const	{ return m_GameObj; }
 
 protected:
 

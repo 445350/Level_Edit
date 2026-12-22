@@ -35,6 +35,7 @@
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include "stdafx.h"
+#include "uiscale.h"
 #include "presetpicker.h"
 #include "selectpresetdialog.h"
 #include "preset.h"
@@ -51,7 +52,7 @@ PresetPickerClass::PresetPickerClass (void)
 		m_ClassID (0),
 		m_IconIndex (0)
 {	
-	m_Icon = (HICON)::LoadImage (::AfxGetResourceHandle (), MAKEINTRESOURCE (IDI_PRESET_TINY), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
+	m_Icon = (HICON)::LoadImage (::AfxGetResourceHandle (), MAKEINTRESOURCE (IDI_PRESET_TINY), IMAGE_ICON, Ui_Scale (16), Ui_Scale (16), LR_DEFAULTCOLOR);
 	return ;
 }
 

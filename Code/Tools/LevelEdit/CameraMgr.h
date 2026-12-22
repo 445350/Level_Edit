@@ -142,7 +142,7 @@ class CameraMgr
 		void								Look_Center (void) {}
 		void								Increase_Speed (void);
 		void								Decrease_Speed (void);
-		void								Level_Camera (void);
+		void								Level_Camera (bool now = false);
 		void								Goto_Node (NodeClass *node);
 		void								Goto_Group (GroupMgrClass *pgroup);
 		void								Fly_To_Transform (const Matrix3D &transform);
@@ -166,7 +166,7 @@ class CameraMgr
 		//	Protected methods
 		///////////////////////////////////////////////////
 		void								Init_Camera (void);
-		void								Auto_Level (void);
+		void								Auto_Level (bool ignore_buttons = false);
 		void								Update_Fly_To (void);
 
 		static void						Update_Camera_MOVE_ZOOM		(CameraClass &camera, float deltax, float deltay);

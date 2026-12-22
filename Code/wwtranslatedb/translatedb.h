@@ -152,6 +152,10 @@ public:
 	static bool						Add_Object (TDBObjClass *new_obj);
 	static bool						Remove_Object (int index);
 	static void						Remove_All (void);
+
+	//
+	//
+	static void						Set_New_ID_Lane (uint32 lane, uint32 lanes)	{ NewIDLane = lane; NewIDLanes = lanes; }
 	
 	//
 	//	Enumeration
@@ -212,6 +216,7 @@ protected:
 	//	ID managment
 	//
 	static uint32				Find_Unique_ID (void);
+	static bool					Is_In_Lane (uint32 id)						{ return NewIDLanes == 0 || id % NewIDLanes == NewIDLane; }
 
 
 	//////////////////////////////////////////////////////////////
@@ -237,6 +242,8 @@ private:
 	static uint32					CategoryExportFilter;
 	static FILTER_OPT				FilterType;
 	static uint32					FilterCategoryID;
+	static uint32					NewIDLane;
+	static uint32					NewIDLanes;
 };
 
 

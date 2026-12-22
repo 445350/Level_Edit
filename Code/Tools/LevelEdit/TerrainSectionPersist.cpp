@@ -465,7 +465,10 @@ TerrainSectionPersistListClass::Assign_Section_IDs (TerrainNodeClass *node, cons
 
 			//
 			//
-			for (int node_index = 0; node_index < m_VirginSections.Count () && !matched[index]; node_index ++) {
+			//
+			int best_index = -1;
+			float best_delta = 1.0F;
+			for (int node_index = 0; node_index < m_VirginSections.Count (); node_index ++) {
 				NodeClass *sub_node = m_VirginSections[node_index];
 
 				StringClass model_name = sub_node->Get_Model_Name ();
@@ -484,16 +487,21 @@ TerrainSectionPersistListClass::Assign_Section_IDs (TerrainNodeClass *node, cons
 						pos = (*restore_tm) * pos;
 					}
 					float delta = (pos - persist_obj->Get_Position ()).Length2 ();
-					if (delta < 1.0F) {
-
-						//
-						//	Success! Assign the ID(s)
-						//
-						persist_obj->Apply (sub_node, restore_tm);
-						m_VirginSections.Delete (node_index);
-						matched[index] = true;
+					if (delta < best_delta) {
+						best_delta = delta;
+						best_index = node_index;
 					}
 				}
+			}
+
+			if (best_index >= 0 && !matched[index]) {
+
+				//
+				//	Success! Assign the ID(s)
+				//
+				persist_obj->Apply (m_VirginSections[best_index], restore_tm);
+				m_VirginSections.Delete (best_index);
+				matched[index] = true;
 			}
 		}
 	}

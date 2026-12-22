@@ -308,3 +308,18 @@ HeightfieldMgrClass::Create_Heightfield
 	return heightfield;
 }
 
+
+///////////////////////////////////////////////////////////////////////
+//
+//
+///////////////////////////////////////////////////////////////////////
+void
+HeightfieldMgrClass::Remove_Heightfield (EditableHeightfieldClass *heightfield)
+{
+	HeightfieldList.Delete (heightfield);
+	if (HeightfieldEditorClass::Get_Current_Heightfield () == heightfield) {
+		HeightfieldEditorClass::Set_Current_Heightfield ((HeightfieldList.Count () > 0) ? HeightfieldList[0] : NULL);
+	}
+	delete heightfield;
+	return ;
+}

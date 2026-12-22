@@ -75,6 +75,8 @@ uint32								TranslateDBClass::m_LanguageID				= TranslateDBClass::LANGID_ENGLI
 bool									TranslateDBClass::IsSingleLanguageExport	= false;
 TranslateDBClass::FILTER_OPT	TranslateDBClass::FilterType					= FILTER_DISABLED;
 uint32								TranslateDBClass::FilterCategoryID			= 0xFFFFFFFF;
+uint32								TranslateDBClass::NewIDLane					= 0;
+uint32								TranslateDBClass::NewIDLanes					= 0;
 
 
 ///////////////////////////////////////////////////////////////////////
@@ -735,12 +737,15 @@ uint32
 TranslateDBClass::Find_Unique_ID (void)
 {
 	uint32 new_id = ID_MIN + m_ObjectList.Count ();
+	while (!Is_In_Lane (new_id)) {
+		new_id ++;
+	}
 
 	//
 	//	Return the 'id' of the first empty slot in the list
 	//
 	for (int index = 0; index < m_ObjectList.Count (); index ++) {
-		if (m_ObjectList[index] == NULL) {
+		if (m_ObjectList[index] == NULL && Is_In_Lane (ID_MIN + index)) {
 			new_id = (ID_MIN + index);
 			break;
 		}
@@ -793,6 +798,9 @@ TranslateDBClass::Add_Category (TDBCategoryClass *new_category, bool assign_id)
 			for (int index = 0; index < m_CategoryList.Count (); index ++) {
 				uint32 curr_id = m_CategoryList[index]->Get_ID ();
 				new_id = max (curr_id + 1, new_id);
+			}
+			while (!Is_In_Lane (new_id)) {
+				new_id ++;
 			}
 			new_category->Set_ID (new_id);
 		}
@@ -930,7 +938,7 @@ TranslateDBClass::Remove_Object (int index)
 			// Remove the object from the hash table
 			StringClass lower_case_name(object->Get_ID_Desc(),true);
 			_strlwr(lower_case_name.Peek_Buffer());
-			m_ObjectHash.Remove(lower_case_name);
+			m_ObjectHash.Remove(lower_case_name, object);
 			delete object;
 		}
 

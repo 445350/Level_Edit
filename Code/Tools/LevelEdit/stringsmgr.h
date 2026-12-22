@@ -66,6 +66,10 @@ class StringsMgrClass
 		static void		Save_Translation_Database (void);
 		static void		Save_Translation_Database (const char *full_path);
 		static void		Load_Translation_Database (void);
+
+		static void		Load_Translation_Database (const char *full_path);
+
+		static void		Reload_Translation_Database (void);
 		static void		Create_Database_If_Necessary (void);
 
 		//
@@ -93,6 +97,7 @@ class StringsMgrClass
 		//	Editor support
 		//
 		static void		Edit_Database (HWND parent_wnd);
+		static bool		Edit_Database_Unseen (bool ok);
 
 	protected:
 

@@ -67,7 +67,7 @@ AssistantSettingsClass::AssistantSettingsClass (void)
 	:	CurrentIndex (0),
 		ConfirmWrites (true),
 		ShareContext (true),
-		MaxSteps (25)
+		MaxSteps (100)
 {
 	Default_Connections (Connections);
 	return ;
@@ -132,7 +132,10 @@ AssistantSettingsClass::Load (void)
 	}
 	ConfirmWrites	= ::atoi (Read_Ini (file, "assistant", "confirm_writes", "1").c_str ()) != 0;
 	ShareContext	= ::atoi (Read_Ini (file, "assistant", "share_context", "1").c_str ()) != 0;
-	MaxSteps			= ::atoi (Read_Ini (file, "assistant", "max_steps", "25").c_str ());
+	MaxSteps			= ::atoi (Read_Ini (file, "assistant", "max_steps", "100").c_str ());
+	if (MaxSteps == 25 && ::atoi (Read_Ini (file, "assistant", "max_steps_chosen", "0").c_str ()) == 0) {
+		MaxSteps = 100;
+	}
 	if (MaxSteps < 1) {
 		MaxSteps = 1;
 	} else if (MaxSteps > 200) {
@@ -162,6 +165,7 @@ AssistantSettingsClass::Save (void) const
 	Write_Ini (file, "assistant", "confirm_writes", ConfirmWrites ? "1" : "0");
 	Write_Ini (file, "assistant", "share_context", ShareContext ? "1" : "0");
 	Write_Ini (file, "assistant", "max_steps", Int_Text (MaxSteps));
+	Write_Ini (file, "assistant", "max_steps_chosen", "1");
 	return ;
 }
 
@@ -454,6 +458,9 @@ Attachment_Text (const std::vector<AssistantAttachment> &attachments, const Assi
 				text += line;
 			}
 			text += file + "]\n";
+		} else if (!attachment.GameFile.empty ()) {
+			text += "[Attached " + attachment.GameFile + ": " + attachment.Name + file + "]\n" + attachment.Text +
+				"\n[End of the summary. preset_file_import can copy this file into the mod from that path.]\n";
 		} else if (attachment.IsPdf) {
 			text += "[Attached PDF: " + attachment.Name + file;
 			if (attachment.Pages > 0) {
@@ -1218,7 +1225,9 @@ AssistantAgentClass::Run_Turn
 	Provider->Add_User (user_text, parts);
 
 	for (int step = 0; step < max_steps; step ++) {
-		host.Status ("Waiting for " + connection.Model + "...");
+		char progress[64];
+		::sprintf (progress, " (round %d of %d)", step + 1, max_steps);
+		host.Status ("Waiting for " + connection.Model + "..." + progress);
 		ReplyStruct reply;
 		if (!Provider->Send (Http, base_url, connection, api_key, reply, error)) {
 			host.Show (Cancelled ? 'n' : 'e', Cancelled ? std::string ("Stopped.") : error);
@@ -1249,7 +1258,7 @@ AssistantAgentClass::Run_Turn
 				result.IsError = true;
 				result.Text = "the user stopped the assistant before this ran";
 			} else {
-				host.Status ("Running " + call.Name + "...");
+				host.Status ("Running " + call.Name + "..." + progress);
 				host.Run_Tool (call, result);
 				std::string line = call.Name + " " + Short_Text (call.ArgumentsText, 160);
 				line += result.IsError ? "  ->  failed: " + Short_Text (result.Text, 300) : "  ->  ok";

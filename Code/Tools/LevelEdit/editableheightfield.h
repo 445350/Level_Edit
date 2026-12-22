@@ -67,6 +67,7 @@ class StaticPhysClass;
 class EditableHeightfieldClass
 {
 	friend class EditorTerrainAccessClass;
+	friend class CollabGroundClass;
 
 public:
 

@@ -104,7 +104,7 @@ TranslationExportDialogClass::OnOK (void)
 		//
 		//	Make sure the translate database is loaded into memory
 		//
-		StringsMgrClass::Load_Translation_Database ();
+		StringsMgrClass::Reload_Translation_Database ();
 		
 		//
 		//	Switch the database to the requested language...

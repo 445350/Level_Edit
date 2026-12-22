@@ -6,6 +6,7 @@
 #include "AssistantAgent.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <algorithm>
 
 using namespace AssistantNet;
 
@@ -108,7 +109,20 @@ struct McpServerStruct
 	AssistantHostClass *		Host;
 	bool							Vision;
 	volatile long				Calls;
+	volatile long				Round;
+	int							MaxRounds;
+	DWORD							Started;
 };
+
+static std::string
+Progress_Text (const McpServerStruct &server, const std::string &what)
+{
+	DWORD seconds = (::GetTickCount () - server.Started) / 1000;
+	char text[96];
+	::sprintf (text, " (round %ld of %d, %lu min %02lu s)", (server.Round > 0) ? (long)server.Round : 1L, server.MaxRounds,
+		seconds / 60, seconds % 60);
+	return what + text;
+}
 
 static bool
 Pipe_Write_Line (HANDLE pipe, const std::string &line)
@@ -186,12 +200,12 @@ Mcp_Answer (McpServerStruct *server, const AJson &request)
 		call.Id = id;
 
 		AssistantToolResult tool_result;
-		server->Host->Status ("Running " + call.Name + "...");
+		server->Host->Status (Progress_Text (*server, "Running " + call.Name + "..."));
 		server->Host->Run_Tool (call, tool_result);
 		std::string line = call.Name + " " + Short_Line (call.ArgumentsText, 160);
 		line += tool_result.IsError ? "  ->  failed: " + Short_Line (tool_result.Text, 300) : "  ->  ok";
 		server->Host->Show ('t', line);
-		server->Host->Status ("Claude Code is working...");
+		server->Host->Status (Progress_Text (*server, "Claude is thinking..."));
 
 		AJson content = AJson::Make_Array ();
 		AJson text = AJson::Make_Object ();
@@ -455,6 +469,9 @@ AssistantAgentClass::Run_Claude_Code
 	mcp.Host = &host;
 	mcp.Vision = connection.Vision;
 	mcp.Calls = 0;
+	mcp.Round = 0;
+	mcp.MaxRounds = max_steps;
+	mcp.Started = ::GetTickCount ();
 	if (mcp.Pipe == INVALID_HANDLE_VALUE) {
 		host.Show ('e', "Could not create the pipe for Claude Code.");
 		return false;
@@ -535,7 +552,7 @@ AssistantAgentClass::Run_Claude_Code
 			Stdin_Proc (&input);
 		}
 
-		host.Status ("Claude Code is working...");
+		host.Status (Progress_Text (mcp, "Claude is thinking..."));
 		std::string pending;
 		std::string tail;
 		std::vector<std::string> tool_messages;
@@ -597,6 +614,7 @@ AssistantAgentClass::Run_Claude_Code
 							}
 							if (!known) {
 								tool_messages.push_back (id);
+								::InterlockedExchange (&mcp.Round, (long)tool_messages.size ());
 								if ((int)tool_messages.size () > max_steps && !paused) {
 									paused = true;
 									::TerminateJobObject (job, 1);
@@ -657,6 +675,138 @@ AssistantAgentClass::Run_Claude_Code
 }
 
 
+struct QuickRunStruct
+{
+	std::wstring	Command;
+	std::string		Input;
+	DWORD				Timeout;
+	std::string		Output;
+	bool				Finished;
+};
+
+static DWORD WINAPI
+Quick_Run_Proc (LPVOID param)
+{
+	QuickRunStruct *run = (QuickRunStruct *)param;
+	run->Finished = false;
+
+	wchar_t folder[MAX_PATH] = { 0 };
+	wchar_t in_name[MAX_PATH] = { 0 };
+	wchar_t out_name[MAX_PATH] = { 0 };
+	::GetTempPathW (MAX_PATH, folder);
+	if (::GetTempFileNameW (folder, L"rai", 0, in_name) == 0) {
+		return 0;
+	}
+	if (::GetTempFileNameW (folder, L"rao", 0, out_name) == 0) {
+		::DeleteFileW (in_name);
+		return 0;
+	}
+	SECURITY_ATTRIBUTES inherit = { sizeof (SECURITY_ATTRIBUTES), NULL, TRUE };
+	const DWORD access = GENERIC_READ | GENERIC_WRITE;
+	const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+	HANDLE in = ::CreateFileW (in_name, access, share, &inherit, OPEN_EXISTING, 0, NULL);
+	HANDLE out = ::CreateFileW (out_name, access, share, &inherit, OPEN_EXISTING, 0, NULL);
+	HANDLE null_out = ::CreateFileW (L"NUL", GENERIC_WRITE, share, &inherit, OPEN_EXISTING, 0, NULL);
+	if (in != INVALID_HANDLE_VALUE && out != INVALID_HANDLE_VALUE) {
+		DWORD put = 0;
+		::WriteFile (in, run->Input.data (), (DWORD)run->Input.size (), &put, NULL);
+		::SetFilePointer (in, 0, NULL, FILE_BEGIN);
+
+		STARTUPINFOW startup;
+		::memset (&startup, 0, sizeof (startup));
+		startup.cb = sizeof (startup);
+		startup.dwFlags = STARTF_USESTDHANDLES;
+		startup.hStdInput = in;
+		startup.hStdOutput = out;
+		startup.hStdError = null_out;
+		PROCESS_INFORMATION process;
+		::memset (&process, 0, sizeof (process));
+		std::wstring environment = Child_Environment ();
+		std::wstring work = Utf8_To_Wide (Ansi_To_Utf8 (AssistantAgentClass::Claude_Work_Folder ()));
+		std::vector<wchar_t> command (run->Command.begin (), run->Command.end ());
+		command.push_back (0);
+		if (::CreateProcessW (NULL, &command[0], NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+				(LPVOID)environment.c_str (), work.c_str (), &startup, &process)) {
+			if (::WaitForSingleObject (process.hProcess, run->Timeout) == WAIT_OBJECT_0) {
+				run->Finished = true;
+			} else {
+				::TerminateProcess (process.hProcess, 1);
+				::WaitForSingleObject (process.hProcess, 2000);
+			}
+			::CloseHandle (process.hThread);
+			::CloseHandle (process.hProcess);
+			::SetFilePointer (out, 0, NULL, FILE_BEGIN);
+			char buffer[16384];
+			DWORD got = 0;
+			while (::ReadFile (out, buffer, sizeof (buffer), &got, NULL) && got > 0) {
+				run->Output.append (buffer, got);
+			}
+		}
+	}
+	if (in != INVALID_HANDLE_VALUE) {
+		::CloseHandle (in);
+	}
+	if (out != INVALID_HANDLE_VALUE) {
+		::CloseHandle (out);
+	}
+	if (null_out != INVALID_HANDLE_VALUE) {
+		::CloseHandle (null_out);
+	}
+	::DeleteFileW (in_name);
+	::DeleteFileW (out_name);
+	return 0;
+}
+
+static bool
+Split_Model (const std::string &model, std::string &family, int &major_number, int &minor_number)
+{
+	char name[64] = { 0 };
+	char rest = 0;
+	major_number = minor_number = 0;
+	int read = ::sscanf (model.c_str (), "claude-%63[a-z]-%d-%d%c", name, &major_number, &minor_number, &rest);
+	family = name;
+	return (read == 2 || read == 3) && major_number > 0 && major_number < 100 && minor_number >= 0 && minor_number < 100;
+}
+
+static std::string
+Model_Name (const std::string &family, int major_number, int minor_number)
+{
+	char text[128];
+	::sprintf (text, "claude-%s-%d-%d", family.c_str (), major_number, minor_number);
+	return text;
+}
+
+static void
+Try_Models (const std::wstring &claude, const std::vector<std::string> &names, std::vector<bool> &works)
+{
+	std::vector<QuickRunStruct> runs (names.size ());
+	std::vector<HANDLE> threads (names.size (), (HANDLE)NULL);
+	works.assign (names.size (), false);
+	for (size_t index = 0; index < names.size (); index ++) {
+		runs[index].Command = Quote_Argument (claude) + L" -p --output-format json --tools \"\" --strict-mcp-config --setting-sources project "
+			L"--no-session-persistence --effort low --system-prompt \"Reply with OK.\" --model " + Utf8_To_Wide (names[index]);
+		runs[index].Input = "Reply with OK";
+		runs[index].Timeout = 20000;
+		runs[index].Finished = false;
+		threads[index] = ::CreateThread (NULL, 0, Quick_Run_Proc, &runs[index], 0, NULL);
+	}
+	for (size_t index = 0; index < names.size (); index ++) {
+		if (threads[index] == NULL) {
+			continue;
+		}
+		::WaitForSingleObject (threads[index], INFINITE);
+		::CloseHandle (threads[index]);
+		AJson answer;
+		std::string ignore;
+		size_t start = runs[index].Output.find ('{');
+		if (runs[index].Finished && start != std::string::npos && AJson::Parse (runs[index].Output.substr (start), answer, ignore)) {
+			const AJson *used = answer.Get ("modelUsage");
+			works[index] = !answer.Get_Bool ("is_error", true) && used != NULL && used->Has (names[index].c_str ());
+		}
+	}
+	return ;
+}
+
 bool
 AssistantAgentClass::Claude_Code_Check (const AssistantConnection &connection, std::vector<std::string> &models,
 													 std::string &error)
@@ -667,11 +817,81 @@ AssistantAgentClass::Claude_Code_Check (const AssistantConnection &connection, s
 		return false;
 	}
 	models.clear ();
-	models.push_back ("claude-opus-5-5");
-	models.push_back ("claude-sonnet-5-5");
-	models.push_back ("claude-haiku-5-5");
-	models.push_back ("claude-fable-5-2");
-	models.push_back ("opus");
-	models.push_back ("sonnet");
+
+	QuickRunStruct run;
+	run.Command = Quote_Argument (claude) + L" -p --input-format stream-json --output-format stream-json --verbose --tools \"\" "
+		L"--strict-mcp-config --setting-sources project --no-session-persistence";
+	run.Input = "{\"type\":\"control_request\",\"request_id\":\"models\",\"request\":{\"subtype\":\"initialize\"}}\n";
+	run.Timeout = 30000;
+	Quick_Run_Proc (&run);
+	std::string output = run.Output + "\n";
+	size_t begin = 0;
+	size_t end;
+	while ((end = output.find ('\n', begin)) != std::string::npos) {
+		AJson event;
+		std::string ignore;
+		if (AJson::Parse (output.substr (begin, end - begin), event, ignore) && event.Get_String ("type") == "control_response") {
+			const AJson *outer = event.Get ("response");
+			const AJson *inner = (outer != NULL) ? outer->Get ("response") : NULL;
+			const AJson *list = (inner != NULL) ? inner->Get ("models") : NULL;
+			for (size_t index = 0; list != NULL && index < list->Items.size (); index ++) {
+				std::string id = list->Items[index].Get_String ("resolvedModel", list->Items[index].Get_String ("value").c_str ());
+				if (!id.empty () && id != "default" && std::find (models.begin (), models.end (), id) == models.end ()) {
+					models.push_back (id);
+				}
+			}
+		}
+		begin = end + 1;
+	}
+	if (models.empty ()) {
+		error = run.Finished ? "Claude Code did not give a model list. Run \"claude\" in a terminal and check that it is signed in." :
+			"Claude Code did not answer in time";
+		return false;
+	}
+
+	std::vector<std::string> families;
+	std::vector<int> major_numbers;
+	std::vector<int> minor_numbers;
+	for (size_t index = 0; index < models.size (); index ++) {
+		std::string family;
+		int major_number = 0;
+		int minor_number = 0;
+		if (!Split_Model (models[index], family, major_number, minor_number)) {
+			continue;
+		}
+		size_t at = std::find (families.begin (), families.end (), family) - families.begin ();
+		if (at == families.size ()) {
+			families.push_back (family);
+			major_numbers.push_back (major_number);
+			minor_numbers.push_back (minor_number);
+		} else if (major_number > major_numbers[at] || (major_number == major_numbers[at] && minor_number > minor_numbers[at])) {
+			major_numbers[at] = major_number;
+			minor_numbers[at] = minor_number;
+		}
+	}
+	std::vector<bool> active (families.size (), true);
+	for (int step = 1; step <= 3; step ++) {
+		std::vector<std::string> names;
+		std::vector<size_t> owners;
+		for (size_t index = 0; index < families.size () && index < 6; index ++) {
+			if (active[index]) {
+				names.push_back (Model_Name (families[index], major_numbers[index], minor_numbers[index] + step));
+				owners.push_back (index);
+			}
+		}
+		if (names.empty ()) {
+			break;
+		}
+		std::vector<bool> works;
+		Try_Models (claude, names, works);
+		std::vector<std::string> found;
+		for (size_t index = 0; index < names.size (); index ++) {
+			active[owners[index]] = works[index];
+			if (works[index]) {
+				found.push_back (names[index]);
+			}
+		}
+		models.insert (models.begin (), found.begin (), found.end ());
+	}
 	return true;
 }

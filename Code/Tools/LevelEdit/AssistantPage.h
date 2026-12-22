@@ -22,6 +22,9 @@ public:
 	void				Show (char kind, const std::string &utf8);
 	void				Status (const std::string &utf8);
 	void				Run_Tool (const AssistantToolCall &call, AssistantToolResult &result);
+	void				Run_On_Editor (const AssistantToolCall &call, AssistantToolResult &result);
+
+	void				Add_Files (const std::vector<std::wstring> &paths);
 
 protected:
 	virtual BOOL	OnInitDialog (void);
@@ -49,7 +52,6 @@ private:
 	void				On_Settings (void);
 
 	void				On_Attach (void);
-	void				Add_Files (const std::vector<std::wstring> &paths);
 	void				Add_Drop (HDROP drop);
 	bool				Paste_Attachments (void);
 	bool				Add_Attachment (const AssistantAttachment &attachment, HBITMAP thumbnail);

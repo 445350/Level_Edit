@@ -115,6 +115,8 @@
 #include "heightfieldmgr.h"
 #include "pathmgr.h"
 #include "LoadTimer.h"
+#include "rawfile.h"
+#include "chunkio.h"
 
 
 //////////////////////////////////////////////////////////////////////
@@ -2840,7 +2842,18 @@ SceneEditorClass::Replace_Selection (void)
 //	Generate_Uniform_Sampled_Vis
 //
 ////////////////////////////////////////////////////////////////
-void
+extern int Hidden_Run_Progress_Dialogs;
+
+//
+//
+class HiddenRunProgressDialogClass
+{
+public:
+	HiddenRunProgressDialogClass (void)		{ Hidden_Run_Progress_Dialogs ++; }
+	~HiddenRunProgressDialogClass (void)	{ Hidden_Run_Progress_Dialogs --; }
+};
+
+bool
 SceneEditorClass::Generate_Uniform_Sampled_Vis
 (
 	float	granularity,
@@ -2859,8 +2872,8 @@ SceneEditorClass::Generate_Uniform_Sampled_Vis
 	if (farm_mode) {
 		dialog.Set_Farm_Mode (farm_cpu_index,farm_cpu_total);
 	}
-	dialog.DoModal ();
-	return ;
+	HiddenRunProgressDialogClass allow_progress;
+	return (dialog.DoModal () == IDOK);
 }
 
 
@@ -2869,7 +2882,7 @@ SceneEditorClass::Generate_Uniform_Sampled_Vis
 //	Generate_Edge_Sampled_Vis
 //
 ////////////////////////////////////////////////////////////////
-void
+bool
 SceneEditorClass::Generate_Edge_Sampled_Vis
 (
 	float	granularity,
@@ -2934,9 +2947,10 @@ SceneEditorClass::Generate_Edge_Sampled_Vis
 	//
 	VisMgrClass::Render_Manual_Vis_Points ();
 
+	bool finished = !progress_obj.Is_Cancel_Requested ();
 	dialog->Set_Progress_Obj (NULL);
 	dialog->Set_Finished (true);
-	return ;
+	return finished;
 }
 
 
@@ -2945,7 +2959,7 @@ SceneEditorClass::Generate_Edge_Sampled_Vis
 //	Generate_Light_Vis
 //
 ////////////////////////////////////////////////////////////////
-void
+bool
 SceneEditorClass::Generate_Light_Vis
 (
 	bool	farm_mode,
@@ -2957,8 +2971,8 @@ SceneEditorClass::Generate_Light_Vis
 	if (farm_mode) {
 		dialog.Set_Farm_Mode (farm_cpu_index,farm_cpu_total);
 	}
-	dialog.DoModal ();
-	return ;
+	HiddenRunProgressDialogClass allow_progress;
+	return (dialog.DoModal () == IDOK);
 }
 
 
@@ -2967,7 +2981,7 @@ SceneEditorClass::Generate_Light_Vis
 //	Generate_Manual_Vis
 //
 ////////////////////////////////////////////////////////////////
-void
+bool
 SceneEditorClass::Generate_Manual_Vis
 (
 	bool	farm_mode,
@@ -2980,13 +2994,115 @@ SceneEditorClass::Generate_Manual_Vis
 		dialog.Set_Farm_Mode (farm_cpu_index, farm_cpu_total);
 	}
 
-	dialog.DoModal ();
+	bool finished = false;
+	{
+		HiddenRunProgressDialogClass allow_progress;
+		finished = (dialog.DoModal () == IDOK);
+	}
 
 	//
 	//
-	if (!farm_mode || farm_cpu_index == 0) {
+	if (finished && (!farm_mode || farm_cpu_index == 0)) {
 		::Vis_Check_Render_Fix_Points ();
 	}
+	return finished;
+}
+
+
+////////////////////////////////////////////////////////////////
+//
+//
+//
+////////////////////////////////////////////////////////////////
+static DynamicVectorClass<DecorationPhysClass *>	_KeptVisPoints;
+static int														_KeptTotalVisPoints = 0;
+static bool														_VisKept = false;
+
+static CString
+Kept_Vis_File (const char *kind)
+{
+	char folder[MAX_PATH] = { 0 };
+	::GetTempPath (MAX_PATH, folder);
+	CString path;
+	path.Format ("%sleveledit-%lu-kept-%s.tmp", folder, ::GetCurrentProcessId (), kind);
+	return path;
+}
+
+bool
+SceneEditorClass::Keep_Vis_For_Cancel (void)
+{
+	Forget_Kept_Vis ();
+	if (!PhysicsSceneClass::Save_Vis_State (Kept_Vis_File ("vis"))) {
+		::DeleteFile (Kept_Vis_File ("vis"));
+		return false;
+	}
+
+	RawFileClass log_file (Kept_Vis_File ("log"));
+	if (!log_file.Open (RawFileClass::WRITE)) {
+		PhysicsSceneClass::Drop_Vis_State ();
+		::DeleteFile (Kept_Vis_File ("vis"));
+		return false;
+	}
+	{
+		ChunkSaveClass csave (&log_file);
+		m_VisLog.Save (csave);
+	}
+	log_file.Close ();
+
+	for (int index = 0; index < m_VisPoints.Count (); index ++) {
+		m_VisPoints[index]->Add_Ref ();
+		_KeptVisPoints.Add (m_VisPoints[index]);
+	}
+	_KeptTotalVisPoints = m_TotalVisPoints;
+	_VisKept = true;
+	return true;
+}
+
+bool
+SceneEditorClass::Restore_Kept_Vis (void)
+{
+	if (!_VisKept) {
+		return false;
+	}
+
+	bool restored = PhysicsSceneClass::Restore_Vis_State (Kept_Vis_File ("vis"));
+
+	//
+	//
+	Remove_All_Vis_Points ();
+	for (int index = 0; index < _KeptVisPoints.Count (); index ++) {
+		m_VisPoints.Add (_KeptVisPoints[index]);
+		if (m_bVisPointsDisplayed) {
+			Add_Dynamic_Object (_KeptVisPoints[index]);
+		}
+	}
+	_KeptVisPoints.Delete_All ();
+	m_TotalVisPoints = _KeptTotalVisPoints;
+
+	m_VisLog.Reset_Log ();
+	RawFileClass log_file (Kept_Vis_File ("log"));
+	if (log_file.Open (RawFileClass::READ)) {
+		ChunkLoadClass cload (&log_file);
+		m_VisLog.Load (cload);
+		log_file.Close ();
+	}
+
+	Reset_Dynamic_Object_Visibility_Status ();
+	Forget_Kept_Vis ();
+	return restored;
+}
+
+void
+SceneEditorClass::Forget_Kept_Vis (void)
+{
+	for (int index = 0; index < _KeptVisPoints.Count (); index ++) {
+		_KeptVisPoints[index]->Release_Ref ();
+	}
+	_KeptVisPoints.Delete_All ();
+	PhysicsSceneClass::Drop_Vis_State ();
+	::DeleteFile (Kept_Vis_File ("vis"));
+	::DeleteFile (Kept_Vis_File ("log"));
+	_VisKept = false;
 	return ;
 }
 

@@ -6,6 +6,9 @@
 #include "editorservetools.h"
 #include "editorterraincommands.h"
 #include "editormeshcommands.h"
+#include "editormiximport.h"
+#include "EditorLibrary.h"
+#include "editormissioncommands.h"
 #include "editorbatch.h"
 #include "editorcommands.h"
 #include "editorsafety.h"
@@ -51,6 +54,8 @@
 #include "heightdb.h"
 #include "lightsolve.h"
 #include "lightsolvecontext.h"
+#include "renegadeterrainpatch.h"
+#include "mesh.h"
 #include "light.h"
 #include "vissectorstats.h"
 #include "vistable.h"
@@ -90,6 +95,52 @@
 #include <math.h>
 #include <vector>
 #include <string>
+
+static double _LastLightSolveMs = 0;
+
+static void Hash_Light_Solve_Bytes (const void *data, int size, unsigned int &hash)
+{
+	const unsigned char *bytes = (const unsigned char *)data;
+	for (int index = 0; index < size; index ++) {
+		hash = (hash ^ bytes[index]) * 16777619u;
+	}
+	return ;
+}
+
+static void Hash_Light_Solve (RenderObjClass *model, unsigned int &hash, int &meshes, int &vertices)
+{
+	if (model == NULL) {
+		return ;
+	}
+	for (int index = 0; index < model->Get_Num_Sub_Objects (); index ++) {
+		RenderObjClass *sub_obj = model->Get_Sub_Object (index);
+		if (sub_obj != NULL) {
+			Hash_Light_Solve (sub_obj, hash, meshes, vertices);
+			sub_obj->Release_Ref ();
+		}
+	}
+	if (model->Class_ID () == RenderObjClass::CLASSID_MESH) {
+		MeshClass *mesh = (MeshClass *)model;
+		unsigned int *colors = mesh->Get_User_Lighting_Array (false);
+		int count = mesh->Peek_Model ()->Get_Vertex_Count ();
+		int has = (colors != NULL) ? 1 : 0;
+		Hash_Light_Solve_Bytes (&has, sizeof (has), hash);
+		if (colors != NULL) {
+			Hash_Light_Solve_Bytes (colors, count * sizeof (unsigned int), hash);
+			meshes ++;
+			vertices += count;
+		}
+	} else if (model->Class_ID () == RenderObjClass::CLASSID_RENEGADE_TERRAIN) {
+		RenegadeTerrainPatchClass *patch = (RenegadeTerrainPatchClass *)model;
+		int count = patch->Get_Vertex_Count ();
+		for (int index = 0; index < count; index ++) {
+			Hash_Light_Solve_Bytes (&patch->Get_Vertex_Color (index), sizeof (Vector3), hash);
+		}
+		meshes ++;
+		vertices += count;
+	}
+	return ;
+}
 
 extern NodeMgrClass _TheNodeMgr;
 
@@ -307,67 +358,6 @@ Heading_Of (const Matrix3D &tm)
 
 
 
-void
-Scripts_Json (JsonWriterClass &json, ObjectNodeClass *object)
-{
-	SCRIPT_LIST &scripts = object->Get_Scripts ();
-	json.Begin_Object ();
-	json.Unsigned ("id", object->Get_ID ());
-	json.Begin_Array ("scripts");
-	for (int index = 0; index < scripts.Count (); index ++) {
-		EditScriptClass *script = scripts[index];
-		if (script == NULL) {
-			continue;
-		}
-		json.Begin_Object ();
-		json.Integer ("index", index);
-		json.String ("name", script->Get_Name ());
-		json.String ("params", script->Get_Composite_String ());
-		json.Begin_Array ("parameters");
-		for (int param = 0; param < script->Get_Param_Count (); param ++) {
-			json.Begin_Object ();
-			json.String ("name", script->Get_Param_Name (param));
-			json.String ("value", script->Get_Param_Value (param));
-			json.End_Object ();
-		}
-		json.End_Array ();
-		json.End_Object ();
-	}
-	json.End_Array ();
-	json.End_Object ();
-	return ;
-}
-
-
-ObjectNodeClass *
-Find_Script_Holder (const std::string &token, std::string &error)
-{
-	NodeClass *node = Find_Node (token);
-	ObjectNodeClass *object = (node != NULL) ? node->As_ObjectNodeClass () : NULL;
-	if (object == NULL) {
-		error = "no object (that can hold scripts) with ID or name " + token;
-	}
-	return object;
-}
-
-
-int
-Find_Script_Index (ObjectNodeClass *object, const std::string &token)
-{
-	SCRIPT_LIST &scripts = object->Get_Scripts ();
-	int index = -1;
-	if (Parse_Int (token, index)) {
-		return (index >= 0 && index < scripts.Count ()) ? index : -1;
-	}
-	for (index = 0; index < scripts.Count (); index ++) {
-		if (scripts[index] != NULL && ::lstrcmpi (scripts[index]->Get_Name (), token.c_str ()) == 0) {
-			return index;
-		}
-	}
-	return -1;
-}
-
-
 
 BuildingNodeClass *
 As_Building (NodeClass *node)
@@ -408,33 +398,6 @@ PresetClass *
 Find_Preset (const std::string &token)
 {
 	return EditorCommandsClass::Find_Preset (token.c_str ());
-}
-
-
-bool
-Save_Preset_Database (PresetClass *preset)
-{
-	PresetsFormClass *form = ::Get_Presets_Form ();
-	if (form == NULL) {
-		return false;
-	}
-	if (preset->Get_IsTemporary ()) {
-		return form->Save_Temp_Presets ();
-	}
-	return form->Save_Global_Presets (preset->Get_Class_ID ());
-}
-
-
-void
-Collect_Child_Presets (PresetClass *preset, DynamicVectorClass<PresetClass *> &list)
-{
-	list.Add (preset);
-	for (PresetClass *child = PresetMgrClass::Get_First (); child != NULL; child = PresetMgrClass::Get_Next (child)) {
-		if (child->Get_Parent () == preset && list.ID (child) < 0) {
-			Collect_Child_Presets (child, list);
-		}
-	}
-	return ;
 }
 
 
@@ -1857,7 +1820,7 @@ Run_More_Commands (const std::vector<std::string> &tokens, std::string &result, 
 		bool installer = (argc >= 3 && Is (tokens[3], "installer"));
 		std::string path = tokens[1];
 
-		StringsMgrClass::Load_Translation_Database ();
+		StringsMgrClass::Reload_Translation_Database ();
 		TranslateDBClass::Set_Current_Language (lang_id);
 		TranslateDBClass::Enable_Single_Language_Export (true);
 		if (installer) {
@@ -1997,6 +1960,14 @@ Run_More_Commands (const std::vector<std::string> &tokens, std::string &result, 
 		return true;
 	}
 
+	bool library_ok = EditorLibrary_Run_Command (tokens, result, error, handled);
+	if (handled) {
+		return library_ok;
+	}
+	bool import_ok = EditorMixImport_Run_Command (tokens, result, error, handled);
+	if (handled) {
+		return import_ok;
+	}
 	bool terrain_ok = EditorTerrain_Run_Command (tokens, result, error, handled);
 	if (handled) {
 		return terrain_ok;
@@ -2014,55 +1985,15 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 		handled = false;
 		return false;
 	}
+	bool ok = EditorMission_Run_Command (tokens, result, error, handled);
+	if (handled) {
+		return ok;
+	}
+	handled = true;
 	std::string command = Lower (tokens[0]);
 	size_t argc = tokens.size () - 1;
 	SceneEditorClass *scene = ::Get_Scene_Editor ();
 
-
-	if (command == "scripts") {
-		if (!Need_Level (error) || argc < 1) {
-			error = error.empty () ? "usage: scripts <id>" : error;
-			return false;
-		}
-		ObjectNodeClass *object = Find_Script_Holder (tokens[1], error);
-		if (object == NULL) {
-			return false;
-		}
-		JsonWriterClass json;
-		Scripts_Json (json, object);
-		result = json.Get_Text ();
-		return true;
-	}
-
-	if (command == "remove-script" || command == "set-script") {
-		bool remove = (command == "remove-script");
-		if (!Need_Level (error) || argc < (remove ? 2u : 3u)) {
-			error = error.empty () ? (remove ? "usage: remove-script <id> <script index or name>" :
-														  "usage: set-script <id> <script index or name> <param,param,...>") : error;
-			return false;
-		}
-		ObjectNodeClass *object = Find_Script_Holder (tokens[1], error);
-		if (object == NULL) {
-			return false;
-		}
-		int index = Find_Script_Index (object, tokens[2]);
-		if (index < 0) {
-			error = "the object has no script " + tokens[2] + " (see scripts)";
-			return false;
-		}
-		SCRIPT_LIST &scripts = object->Get_Scripts ();
-		if (remove) {
-			delete scripts[index];
-			scripts.Delete (index);
-		} else {
-			scripts[index]->Set_Composite_Values (Join (tokens, 3).c_str ());
-		}
-		::Set_Modified (true);
-		JsonWriterClass json;
-		Scripts_Json (json, object);
-		result = json.Get_Text ();
-		return true;
-	}
 
 	if (command == "duplicate") {
 		Vector3 offset (0, 0, 0);
@@ -2205,6 +2136,9 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 			error = "zone sizes must be above 0";
 			return false;
 		}
+		NODE_LIST undo_nodes;
+		undo_nodes.Add (node);
+		scene->Get_Undo_Mgr ().Begin_Operation (OPERATION_RESIZE, undo_nodes);
 		((ZoneNodeClass *)node)->Set_Size (size);
 		::Set_Modified (true);
 		Box3DClass *box = ((ZoneNodeClass *)node)->Get_Box ();
@@ -2460,121 +2394,6 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 		return Wrote_File (path, error);
 	}
 
-
-	if (command == "preset-add") {
-		if (argc < 2) {
-			error = "usage: preset-add <parent preset> <new name> [temp]";
-			return false;
-		}
-		PresetClass *parent = Find_Preset (tokens[1]);
-		if (parent == NULL) {
-			error = "no preset with name or ID " + tokens[1];
-			return false;
-		}
-		bool temp = (argc >= 3 && Is (tokens[3], "temp"));
-		if (PresetMgrClass::Find_Preset (tokens[2].c_str ()) != NULL) {
-			error = "there is already a preset called " + tokens[2];
-			return false;
-		}
-		PresetsFormClass *form = ::Get_Presets_Form ();
-		if (form == NULL) {
-			error = "the presets window is not available";
-			return false;
-		}
-		uint32 class_id = parent->Get_Class_ID ();
-		bool undo_check_out = false;
-		if (!temp && !PresetMgrClass::Check_Out_Database (class_id, &undo_check_out)) {
-			error = "could not check out the preset database for this class";
-			return false;
-		}
-		PresetClass *preset = PresetMgrClass::Create_Preset (class_id, tokens[2].c_str (), temp);
-		if (preset == NULL) {
-			if (undo_check_out) {
-				PresetMgrClass::Undo_Database_Check_Out (class_id);
-			}
-			error = "the preset could not be created";
-			return false;
-		}
-		preset->Set_Parent (parent);
-		preset->Copy_Properties (*parent);
-		preset->Set_Name (tokens[2].c_str ());
-		PresetMgrClass::Add_Preset (preset);
-		DefinitionMgrClass::Register_Definition (preset->Get_Definition ());
-		parent->Add_Child_Preset (preset->Get_ID ());
-		form->Add_Preset (preset);
-		if (!temp) {
-			PresetMgrClass::Add_Dirty_Preset (preset->Get_ID ());
-		}
-		Save_Preset_Database (preset);
-		char text[256];
-		::sprintf (text, "{\"id\": %u, \"name\": \"%s\", \"parent\": \"%s\", \"temporary\": %s}", preset->Get_ID (),
-					  JsonWriterClass::Escape (preset->Get_Name ()).c_str (), JsonWriterClass::Escape (parent->Get_Name ()).c_str (), temp ? "true" : "false");
-		result = text;
-		return true;
-	}
-
-	if (command == "preset-delete") {
-		if (argc < 1) {
-			error = "usage: preset-delete <preset>  (deletes its child presets and placed objects too)";
-			return false;
-		}
-		PresetClass *preset = Find_Preset (tokens[1]);
-		if (preset == NULL) {
-			error = "no preset with name or ID " + tokens[1];
-			return false;
-		}
-		PresetsFormClass *form = ::Get_Presets_Form ();
-		if (form == NULL) {
-			error = "the presets window is not available";
-			return false;
-		}
-		bool temp = preset->Get_IsTemporary ();
-		uint32 class_id = preset->Get_Class_ID ();
-		bool undo_check_out = false;
-		if (!temp && !PresetMgrClass::Check_Out_Database (class_id, &undo_check_out)) {
-			error = "could not check out the preset database for this class";
-			return false;
-		}
-		DynamicVectorClass<PresetClass *> list;
-		Collect_Child_Presets (preset, list);
-		JsonWriterClass json;
-		json.Begin_Object ();
-		json.Begin_Array ("deleted");
-		for (int index = list.Count () - 1; index >= 0; index --) {
-			PresetClass *each = list[index];
-			json.String (NULL, each->Get_Name ());
-			if (scene != NULL) {
-				scene->Delete_Nodes (each);
-			}
-			PresetClass *parent = each->Get_Parent ();
-			if (parent != NULL) {
-				parent->Remove_Child_Preset (each->Get_ID ());
-			}
-			PresetMgrClass::Remove_Preset (each);
-		}
-		json.End_Array ();
-		json.End_Object ();
-
-		form->Reload_Presets ();
-		for (int index = 0; index < list.Count (); index ++) {
-			PresetClass *each = list[index];
-			DefinitionClass *definition = each->Get_Definition ();
-			each->Set_Definition (NULL);
-			if (definition != NULL) {
-				DefinitionMgrClass::Unregister_Definition (definition);
-				delete definition;
-			}
-			delete each;
-		}
-		if (temp) {
-			form->Save_Temp_Presets ();
-		} else {
-			form->Save_Global_Presets (class_id);
-			PresetMgrClass::Set_Presets_Dirty ();
-		}
-		result = json.Get_Text ();
-		return true;
-	}
 
 	if (command == "presets-export" || command == "presets-import") {
 		bool export_file = (command == "presets-export");
@@ -2926,6 +2745,23 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 		return true;
 	}
 
+	if (command == "light-solve-hash") {
+		if (!Need_Level (error)) {
+			return false;
+		}
+		unsigned int hash = 2166136261u;
+		int meshes = 0;
+		int vertices = 0;
+		RefPhysListIterator iterator = PhysicsSceneClass::Get_Instance ()->Get_Static_Object_Iterator ();
+		for (iterator.First (); !iterator.Is_Done (); iterator.Next ()) {
+			Hash_Light_Solve (iterator.Peek_Obj ()->Peek_Model (), hash, meshes, vertices);
+		}
+		char text[160];
+		::sprintf (text, "hash=%08X meshes=%d vertices=%d last_solve_ms=%.0f", hash, meshes, vertices, _LastLightSolveMs);
+		result = text;
+		return true;
+	}
+
 	if (command == "light-solve") {
 		if (!Need_Level (error)) {
 			return false;
@@ -2944,7 +2780,9 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 			}
 		}
 		EditorJobsClass::Progress ("light solve", -1);
+		DWORD solve_start = ::GetTickCount ();
 		LightSolveClass::Generate_Static_Light_Solve (context);
+		_LastLightSolveMs = (double)(::GetTickCount () - solve_start);
 		scene->Update_Lighting ();
 		::Set_Modified (true);
 		result = "true";
@@ -3007,6 +2845,19 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 		return true;
 	}
 
+
+	if (command == "vis-hash") {
+		if (!Need_Level (error)) {
+			return false;
+		}
+		int tables = 0;
+		int bits = 0;
+		unsigned int hash = scene->Hash_Vis_State (&tables, &bits);
+		char text[160];
+		::sprintf (text, "{\"hash\":\"%08X\",\"tables\":%d,\"true_bits\":%d,\"vis_points\":%d}", hash, tables, bits, ::Get_Scene_Editor ()->Get_Total_Vis_Points ());
+		result = text;
+		return true;
+	}
 
 	if (command == "vis-discard") {
 		if (!Need_Level (error)) {
@@ -3363,7 +3214,7 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 	}
 
 	if (command == "string-set" || command == "string-add" || command == "string-delete" || command == "string-category") {
-		if (argc < 1 || (command != "string-delete" && argc < 2)) {
+		if (argc < 1 || (command != "string-delete" && command != "string-category" && argc < 2)) {
 			error = (command == "string-add") ? "usage: string-add <name> <category or -> <english text>" :
 					  (command == "string-set") ? "usage: string-set <name or id> <english text>" :
 					  (command == "string-category") ? "usage: string-category <new category name>" : "usage: string-delete <name or id>";

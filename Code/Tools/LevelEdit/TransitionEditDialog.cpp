@@ -20,6 +20,7 @@
 //
 
 #include "stdafx.h"
+#include "uiscale.h"
 #include "leveledit.h"
 #include "leveleditview.h"
 #include "transitioneditdialog.h"
@@ -173,7 +174,7 @@ TransitionEditDialogClass::OnInitDialog (void)
 	//
 	m_Toolbar.CreateEx (this, TBSTYLE_FLAT, WS_BORDER | WS_CHILD | WS_VISIBLE | CBRS_ALIGN_TOP, CRect(0, 0, 10, 10), 101);
 	m_Toolbar.SetOwner (this);
-	m_Toolbar.LoadToolBar (IDR_ANI_TOOLBAR);
+	Ui_Load_Toolbar (m_Toolbar, IDR_ANI_TOOLBAR, 16, 15);
 	m_Toolbar.SetBarStyle (m_Toolbar.GetBarStyle () | CBRS_TOOLTIPS | CBRS_FLYBY);
 
 	// Position the toolbar

@@ -79,7 +79,11 @@ void ScriptManager::Init(void)
 	EngineCommands = Get_Script_Commands();
 
 #ifdef	PARAM_EDITING_ON	// Editor build
-	Load_Scripts("SCRIPTS.DLL");
+	if (::GetFileAttributes(".\\SCRIPTS2.DLL") != INVALID_FILE_ATTRIBUTES) {
+		Load_Scripts(".\\SCRIPTS2.DLL");
+	} else {
+		Load_Scripts("SCRIPTS.DLL");
+	}
 #else
 	#ifdef	WWDEBUG		// DEBUG and PROFILE
 		if ( DebugManager::Load_Debug_Scripts() ) {
@@ -118,6 +122,11 @@ void ScriptManager::Shutdown(void)
 		FreeLibrary(hDLL);
 		hDLL = NULL;
 	}
+
+#ifdef PARAM_EDITING_ON
+	ScriptCreateFunct = NULL;
+	ScriptDestroyFunct = NULL;
+#endif
 }
 
 
@@ -198,6 +207,15 @@ void ScriptManager::Load_Scripts(const char* dll_filename)
 			scripts_dll->Close();
 			mod_pkg->Return_File(scripts_dll);
 		}
+	}
+#endif
+
+#ifdef PARAM_EDITING_ON
+	char mod_dll[MAX_PATH] = { 0 };
+	GetFullPathName(dll_filename, MAX_PATH, mod_dll, NULL);
+	if(GetFileAttributes(mod_dll) != INVALID_FILE_ATTRIBUTES)
+	{
+		dll_filename = mod_dll;
 	}
 #endif
 

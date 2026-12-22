@@ -38,6 +38,7 @@
 #include "stdafx.h"
 #include "utils.h"
 #include "nodemgr.h"
+#include "editorcollab.h"
 #include "node.h"
 #include "editorchunkids.h"
 #include "preset.h"
@@ -346,6 +347,8 @@ NodeMgrClass::Unlink_Node (NodeClass *node)
 void
 NodeMgrClass::Free_Nodes (void)
 {
+	EditorCollabClass::On_Level_Closing ();
+
 	NodeClass *curr_node = NULL;
 	NodeClass *next_node = NULL;
 	InstancesPageClass *instances_form = ::Get_Instances_Form ();
@@ -1415,6 +1418,9 @@ uint32
 NodeMgrClass::Get_Node_ID (NODE_TYPE type)
 {
 	uint32 new_id = 0;
+	if (EditorCollabClass::Take_Node_ID (type, new_id)) {
+		return new_id;
+	}
 
 	switch (type)
 	{

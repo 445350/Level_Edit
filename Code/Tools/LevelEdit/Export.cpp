@@ -70,9 +70,15 @@
 #include "presetslibform.h"
 #include "pathfind.h"
 #include "gameobjmanager.h"
+#include "gameobjobserver.h"
+#include "networkobjectmgr.h"
+#include "scripts.h"
 #include "stringsmgr.h"
 #include "assetpackagemgr.h"
 #include "presetmgr.h"
+#include "networkobjectmgr.h"
+#include "gameobjobserver.h"
+#include "scripts.h"
 
 
 /////////////////////////////////////////////////////////
@@ -648,9 +654,17 @@ ExporterClass::Export_Include_Files (const STRING_LIST &file_list)
 		const CString &full_path = file_list[index];
 
 		//
+		//
+		CString name = ::Get_Filename_From_Path (full_path);
+		CString folder = ::Get_Subdir_From_Full_Path (full_path);
+		if (folder.GetLength () > 1 && folder[folder.GetLength () - 1] == '+') {
+			name = folder + "\\" + name;
+		}
+
+		//
 		// Add this file to the mix file
 		//
-		MixFileCreator.Add_File (full_path, ::Get_Filename_From_Path (full_path));
+		MixFileCreator.Add_File (full_path, name);
 
 		//
 		//	Add this file to the level-asset list if its a W3D file
@@ -783,6 +797,12 @@ ExporterClass::Clean_Directory (LPCTSTR local_dir)
 void
 ExporterClass::Pre_Level_Export (DynamicVectorClass<NodeClass *> &node_list)
 {
+	//
+	//
+	NetworkObjectMgrClass::Delete_Pending ();
+	GameObjObserverManager::Delete_Pending ();
+	ScriptManager::Destroy_Pending ();
+
 	//
 	//	Force static anim phys to be displayed
 	//

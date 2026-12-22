@@ -190,6 +190,10 @@ StringsCategoryViewDialogClass::OnInitDialog (void)
 	}
 
 	//
+	//
+	m_ListCtrl.SetRedraw (FALSE);
+
+	//
 	//	Get the list of strings from the database and insert them into the list control
 	//
 	for (	TDBObjClass *object = TranslateDBClass::Get_First_Object (CategoryID);
@@ -206,6 +210,7 @@ StringsCategoryViewDialogClass::OnInitDialog (void)
 	//	Sort the list
 	//
 	m_ListCtrl.SortItems (StringEntrySortCompareFn, MAKELONG (CurrentColSort, AscendingSort));
+	m_ListCtrl.SetRedraw (TRUE);
 	Resize_Controls ();
 
 	//

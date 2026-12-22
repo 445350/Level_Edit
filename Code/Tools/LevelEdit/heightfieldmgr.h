@@ -82,11 +82,13 @@ public:
 	//
 	static EditableHeightfieldClass *	Create_Heightfield (const char *heightmap_filename, float width, float height, float density, float scale);
 	static EditableHeightfieldClass *	Create_Heightfield (float width, float height, float density);
+	static void				Remove_Heightfield (EditableHeightfieldClass *heightfield);
 
 	//
 	//	Information
 	//
 	static int				Get_Heightfield_Count (void)	{ return HeightfieldList.Count (); }
+	static EditableHeightfieldClass *	Get_Heightfield (int index)	{ return HeightfieldList[index]; }
 
 	//
 	//	ID Support

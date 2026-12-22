@@ -100,6 +100,7 @@ HeightfieldEditorClass::Shutdown (void)
 	}
 
 	MaterialList.Delete_All ();
+	CurrentHeightfield = NULL;
 	return ;
 }
 

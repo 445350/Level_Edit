@@ -64,6 +64,9 @@ public:
 extern CLevelEditApp theApp;
 
 bool		Is_ProcMap_Batch_Mode (void);
+bool		Is_Background_Run (void);
+int		Progress_Show_Command (void);
+void		Keep_Background_Run_Quiet (void);
 bool		Is_Unattended_Run (void);
 LPCTSTR	Get_ProcMap_Batch_Export_Path (void);
 void		Write_ProcMap_Batch_Trace (LPCTSTR message);

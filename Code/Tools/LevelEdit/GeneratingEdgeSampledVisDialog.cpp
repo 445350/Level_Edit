@@ -352,7 +352,7 @@ fnGeneratingVisDialogThread
 )
 {
 	GeneratingEdgeSampledVisDialogClass *dialog = new GeneratingEdgeSampledVisDialogClass ();
-	dialog->ShowWindow (SW_SHOW);
+	dialog->ShowWindow (::Progress_Show_Command ());
 
 	//
 	//	Return the dialog object to the caller

@@ -538,6 +538,7 @@ public:
 	void					Handle_LButton_Up (UINT flags, CPoint point)			{ m_pModeObjects[m_MouseMode]->Handle_LButton_Up (flags, point); IsLButtonDown = false; }
 	void					Handle_RButton_Down (UINT flags, CPoint point)		{ m_pModeObjects[m_MouseMode]->Handle_RButton_Down (flags, point); IsRButtonDown = true; }
 	void					Handle_RButton_Up (UINT flags, CPoint point)			{ m_pModeObjects[m_MouseMode]->Handle_RButton_Up (flags, point); IsRButtonDown = false; }
+	void					Handle_MButton_Down (UINT flags, CPoint point);
 	void					Handle_Mouse_Move (UINT flags, CPoint point)			{ m_pModeObjects[m_MouseMode]->Handle_Mouse_Move (flags, point); }
 
 	//

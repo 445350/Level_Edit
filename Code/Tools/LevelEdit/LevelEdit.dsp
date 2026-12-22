@@ -294,7 +294,19 @@ SOURCE=.\EditorServe.cpp
 # End Source File
 # Begin Source File
 
+SOURCE=.\EditorPresetCommands.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorPresetFiles.cpp
+# End Source File
+# Begin Source File
+
 SOURCE=.\EditorServeTools.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorStandInDevice.cpp
 # End Source File
 # Begin Source File
 
@@ -303,6 +315,46 @@ SOURCE=.\EditorTerrainCommands.cpp
 # Begin Source File
 
 SOURCE=.\EditorMeshCommands.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorMixImport.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorUpdate.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\UpdateCore.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\AssetLibrary.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorLibrary.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorLibraryUpdate.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\LibraryUpdate.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorKeptSettings.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorMissionCommands.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorGameTest.cpp
 # End Source File
 # Begin Source File
 
@@ -319,6 +371,10 @@ SOURCE=.\AssistantDocuments.cpp
 # Begin Source File
 
 SOURCE=.\AssistantMeshTools.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\AssistantMissionTools.cpp
 # End Source File
 # Begin Source File
 

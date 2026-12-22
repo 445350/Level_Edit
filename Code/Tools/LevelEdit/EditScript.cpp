@@ -333,6 +333,12 @@ EditScriptClass::Load (ChunkLoadClass &cload)
 				cload.Read (values.Get_Buffer (len), len);
 
 				//
+				//
+				if (ScriptMgrClass::Find_Script (m_Name) == NULL) {
+					Set_Param_Desc (Unknown_Param_Description (values));
+				}
+
+				//
 				//	Store the parameter values in our internal data structures
 				//
 				Set_Composite_Values (values);
@@ -399,4 +405,25 @@ EditScriptClass::Lookup_Param_Description (void)
 
 	Update_Data ();
 	return ;
+}
+
+
+//
+//
+CString
+EditScriptClass::Unknown_Param_Description (LPCTSTR values)
+{
+	CString description;
+	if (values != NULL && values[0] != 0) {
+		int count = 1;
+		for (LPCTSTR letter = values; letter[0] != 0; letter ++) {
+			count += (letter[0] == ',') ? 1 : 0;
+		}
+		for (int index = 1; index <= count; index ++) {
+			CString param;
+			param.Format ("%sParam%d:string", (index > 1) ? "," : "", index);
+			description += param;
+		}
+	}
+	return description;
 }

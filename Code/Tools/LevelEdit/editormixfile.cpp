@@ -85,7 +85,10 @@ EditorMixFileCreator::Add_File (const char *full_path, const char *name)
 		//	Don't store the new file unless its newer then the one already
 		// in the hash
 		//
-		if (::Quick_Compare_Files (stored_path->Get_Path (), substitutefullpath) > 0) {
+		if (	::Quick_Compare_Files (stored_path->Get_Path (), substitutefullpath) > 0 ||
+				(::GetFileAttributes (stored_path->Get_Path ()) == INVALID_FILE_ATTRIBUTES &&
+				 ::GetFileAttributes (substitutefullpath) != INVALID_FILE_ATTRIBUTES))
+		{
 			
 			//
 			//	Remap this entry to the new path

@@ -4,10 +4,12 @@
 
 #include "stdafx.h"
 #include "editorbatch.h"
+#include "editormissioncommands.h"
 #include "editorcommands.h"
 #include "editorfootprint.h"
 #include "editorextensions.h"
 #include "editorserve.h"
+#include "editorcollab.h"
 #include "editorfeatures.h"
 #include "editorsafety.h"
 #include "editorsaveload.h"
@@ -178,6 +180,16 @@ EditorJobsClass::Cancel_Requested (void)
 		}
 	}
 	return CancelRequested;
+}
+
+
+bool
+EditorJobsClass::Cancel_Signalled (void)
+{
+	if (CancelRequested) {
+		return true;
+	}
+	return (!CancelPath.empty () && ::GetFileAttributes (CancelPath.c_str ()) != INVALID_FILE_ATTRIBUTES);
 }
 
 
@@ -482,7 +494,14 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 					"pathfind, vis, check, render, export-strings, import-strings, checkin, autosave, echo, "
 					"status, presets, preset, set-preset, preset-undo, preset-redo, save-presets, vis-check, bounds, missing-models, "
 					"group-create, group-select, group-delete, groups, raw-sectors, show-sectors, vis-camera, auto-view-distance, "
-					"auto-level, camera-mode, git-test, git-pull, git-push, add-script, include, quit\"";
+					"auto-level, camera-mode, git-test, git-pull, git-push, include, "
+					"add-script, set-script, remove-script, scripts, script-list, script-build, script-load, zone-size, path-test, level-settings, "
+					"spawn-points, spawn-point-add, spawn-point-move, spawn-point-remove, strings, string-add, string-set, string-delete, "
+					"string-category, string-voice, conversations, conversation, conversation-add, conversation-set, conversation-delete, "
+					"mission-files, mission-file-read, mission-file-search, mission-file-write, export-package, "
+					"game-test-setup, game-test, game-test-report, game-test-stop, "
+					"library-status, library-find-presets, library-find-files, library-find-textures, library-check-files, library-resolve, "
+					"library-package, library-install, library-updates, library-update-plan, library-update-apply, library-update-undo, library-my-uploads, library-connect, library-disconnect, quit\"";
 		return true;
 	}
 
@@ -599,47 +618,7 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 			return false;
 		}
 		NodeClass *node = Batch_Find_Node (tokens[1].c_str ());
-		ObjectNodeClass *object = (node != NULL) ? node->As_ObjectNodeClass () : NULL;
-		if (object == NULL) {
-			error = "no object (that can hold scripts) with ID or name " + tokens[1];
-			return false;
-		}
-		EditScriptClass *script = new EditScriptClass;
-		script->Set_Name (tokens[2].c_str ());
-		std::string params;
-		for (size_t index = 3; index < tokens.size (); index ++) {
-			params += (index > 3) ? " " + tokens[index] : tokens[index];
-		}
-		if (ScriptMgrClass::Find_Script (tokens[2].c_str ()) != NULL) {
-			script->Lookup_Param_Description ();
-		} else {
-			int count = params.empty () ? 0 : 1;
-			for (size_t index = 0; index < params.size (); index ++) {
-				count += (params[index] == ',') ? 1 : 0;
-			}
-			std::string description;
-			for (int index = 0; index < count; index ++) {
-				char entry[32];
-				::sprintf (entry, "%sParam%d:string", (index > 0) ? "," : "", index + 1);
-				description += entry;
-			}
-			script->Set_Param_Desc (description.c_str ());
-		}
-		script->Set_Composite_Values (params.c_str ());
-		object->Get_Scripts ().Add (script);
-
-		if(object->Peek_Game_Obj () != NULL)
-		{
-			ScriptClass *game_script = script->Create_Script ();
-			if(game_script != NULL)
-			{
-				object->Peek_Game_Obj ()->Add_Observer (game_script);
-			}
-		}
-
-		::Set_Modified (true);
-		result = Node_Json (node);
-		return true;
+		return EditorMission_Add_Script (node, tokens, result, error);
 	}
 
 	if (command == "export-json") {
@@ -891,6 +870,16 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 		return true;
 	}
 
+	if (command == "properties-window") {
+		NodeClass *node = (argc >= 1 && Need_Level (error)) ? Batch_Find_Node (tokens[1].c_str ()) : NULL;
+		if (node == NULL || ::GetEnvironmentVariableA ("LEVELEDIT_TEST_DIALOGS", NULL, 0) == 0) {
+			error = error.empty () ? "only for a test of the dialogs: properties-window <id>" : error;
+			return false;
+		}
+		result = EditorCommandsClass::Edit_Node_Properties (node) ? "true" : "false";
+		return true;
+	}
+
 	if (command == "delete") {
 		NODE_LIST nodes;
 		if (!Need_Level (error) || !Collect_Nodes (tokens, 1, nodes, error)) {
@@ -983,18 +972,19 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 			return false;
 		}
 
-		::Get_Scene_Editor ()->Reset_Vis (true);
-		::Get_Scene_Editor ()->Generate_Uniform_Sampled_Vis (granularity, 10.0F, false, false);
-		if (!EditorJobsClass::Cancel_Requested ()) {
-			::Get_Scene_Editor ()->Generate_Manual_Vis ();
-		}
-		if (!EditorJobsClass::Cancel_Requested ()) {
-			::Get_Scene_Editor ()->Generate_Light_Vis ();
-		}
-		if (EditorJobsClass::Cancel_Requested ()) {
-			error = "cancelled";
+		SceneEditorClass *scene_editor = ::Get_Scene_Editor ();
+		bool kept = scene_editor->Keep_Vis_For_Cancel ();
+		scene_editor->Reset_Vis (true);
+		bool finished = scene_editor->Generate_Uniform_Sampled_Vis (granularity, 10.0F, false, false);
+		finished = finished && !EditorJobsClass::Cancel_Requested () && scene_editor->Generate_Manual_Vis ();
+		finished = finished && !EditorJobsClass::Cancel_Requested () && scene_editor->Generate_Light_Vis ();
+		if (!finished || EditorJobsClass::Cancel_Requested ()) {
+			bool restored = kept && scene_editor->Restore_Kept_Vis ();
+			error = EditorJobsClass::Cancel_Requested () ? "cancelled" : "VIS generation stopped before it finished";
+			error += restored ? "; the level's previous VIS was kept" : "; the previous VIS could not be put back, so the level has none";
 			return false;
 		}
+		scene_editor->Forget_Kept_Vis ();
 		char text[64];
 		::sprintf (text, "{\"vis_points\":%d}", ::Get_Scene_Editor ()->Get_Total_Vis_Points ());
 		result = text;
@@ -1114,6 +1104,11 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 
 	bool handled = false;
 	bool extra_ok = EditorServeClass::Run_Extra_Command (tokens, result, error, handled);
+	if (handled) {
+		return extra_ok;
+	}
+
+	extra_ok = EditorCollabClass::Run_Command (tokens, result, error, handled);
 	if (handled) {
 		return extra_ok;
 	}

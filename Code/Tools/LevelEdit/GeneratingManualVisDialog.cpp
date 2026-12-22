@@ -28,6 +28,7 @@
 #include "sceneeditor.h"
 #include "nodemgr.h"
 #include "vispointnode.h"
+#include "editorbatch.h"
 
 
 #ifdef _DEBUG
@@ -114,7 +115,7 @@ GeneratingManualVisDialogClass::OnInitDialog (void)
 	m_ProgressCtrl.SetRange (0, 100);	
 	m_ProgressCtrl.SetPos (0);
 
-	ShowWindow (SW_SHOW);
+	ShowWindow (::Progress_Show_Command ());
 	PostMessage (WM_USER + 101);
 	return TRUE;
 }
@@ -149,7 +150,7 @@ GeneratingManualVisDialogClass::WindowProc
 		VisMgrClass::Render_Manual_Vis_Points (m_FarmMode, m_ProcessorIndex, m_TotalProcessors, ManualVisPointCallback, (DWORD)this);
 
 		::Get_Main_View ()->Allow_Repaint (true);
-		EndDialog (IDOK);	
+		EndDialog (m_Stop ? IDCANCEL : IDOK);	
 	}
 
 	return CDialog::WindowProc (message, wParam, lParam);
@@ -170,6 +171,9 @@ GeneratingManualVisDialogClass::On_Manual_Vis_Point_Render (DWORD milliseconds)
 	m_CurrentPoint ++;
 	m_TotalTime += milliseconds;
 	Update_Time ();
+	if (EditorJobsClass::Cancel_Requested ()) {
+		m_Stop = true;
+	}
 
 	//
 	//	Process window's messages once a second

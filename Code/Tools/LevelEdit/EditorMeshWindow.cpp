@@ -3,6 +3,7 @@
 
 
 #include "stdafx.h"
+#include "uiscale.h"
 #include "editormeshcommands.h"
 #include "leveledit.h"
 #include "leveleditdoc.h"
@@ -242,16 +243,17 @@ Layout (void)
 	::GetClientRect (Window, &rect);
 	int width = rect.right - rect.left;
 	int height = rect.bottom - rect.top;
-	const int pad = 6;
-	const int row = 26;
+	const int pad = Ui_Scale (6);
+	const int row = Ui_Scale (26);
+	const int run_width = Ui_Scale (70);
 	int button_width = (width - pad * (ButtonCount + 1)) / ButtonCount;
 	for (int index = 0; index < ButtonCount; index ++) {
 		::MoveWindow (::GetDlgItem (Window, CTL_BUTTON_FIRST + index), pad + index * (button_width + pad), pad, button_width, row, TRUE);
 	}
 	int top = pad * 2 + row;
 	::MoveWindow (Output, pad, top, width - pad * 2, height - top - row - pad * 2, TRUE);
-	::MoveWindow (Input, pad, height - row - pad, width - pad * 3 - 70, row, TRUE);
-	::MoveWindow (::GetDlgItem (Window, CTL_RUN), width - pad - 70, height - row - pad, 70, row, TRUE);
+	::MoveWindow (Input, pad, height - row - pad, width - pad * 3 - run_width, row, TRUE);
+	::MoveWindow (::GetDlgItem (Window, CTL_RUN), width - pad - run_width, height - row - pad, run_width, row, TRUE);
 }
 
 void
@@ -360,12 +362,12 @@ Show_Window (void)
 	}
 	HWND owner = ::AfxGetMainWnd () != NULL ? ::AfxGetMainWnd ()->m_hWnd : NULL;
 	Window = ::CreateWindowEx (WS_EX_TOOLWINDOW, "RenegadeMeshTools", "Mesh Tools",
-		WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 820, 520, owner, NULL, instance, NULL);
+		WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, Ui_Scale (820), Ui_Scale (520), owner, NULL, instance, NULL);
 	if (Window == NULL) {
 		return;
 	}
 	HFONT font = (HFONT)::GetStockObject (DEFAULT_GUI_FONT);
-	HFONT fixed = ::CreateFont (-13, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, FIXED_PITCH, "Consolas");
+	HFONT fixed = ::CreateFont (-Ui_Scale (13), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, FIXED_PITCH, "Consolas");
 	for (int index = 0; index < ButtonCount; index ++) {
 		HWND button = ::CreateWindow ("BUTTON", Buttons[index].Label, WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
 			0, 0, 10, 10, Window, (HMENU)(INT_PTR)(CTL_BUTTON_FIRST + index), instance, NULL);

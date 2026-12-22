@@ -320,7 +320,9 @@ NodeClass::Set_Transform (const Matrix3D &tm)
 inline Matrix3D
 NodeClass::Get_Transform (void)
 {
-	Matrix3D tm (1);
+	//
+	//
+	Matrix3D tm (m_Transform);
 
 	PhysClass *phys_obj = Peek_Physics_Obj ();		
 	if (phys_obj != NULL) {

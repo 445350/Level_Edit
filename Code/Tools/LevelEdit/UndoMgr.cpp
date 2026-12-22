@@ -41,6 +41,7 @@
 #include "nodemgr.h"
 #include "node.h"
 #include "objectnode.h"
+#include "spawnernode.h"
 #include "editscript.h"
 #include "leveleditdoc.h"
 #include "leveleditview.h"
@@ -562,6 +563,22 @@ UndoBufferClass::Capture_Position (const NODE_LIST &node_list)
 //////////////////////////////////////////////////////////
 //
 //
+//
+//////////////////////////////////////////////////////////
+static SCRIPT_LIST *
+Scripts_Of (NodeClass *node)
+{
+	if (node->Get_Type () == NODE_TYPE_SPAWNER) {
+		return &((SpawnerNodeClass *)node)->Get_Scripts ();
+	}
+	ObjectNodeClass *object = node->As_ObjectNodeClass ();
+	return (object != NULL) ? &object->Get_Scripts () : NULL;
+}
+
+
+//////////////////////////////////////////////////////////
+//
+//
 //////////////////////////////////////////////////////////
 void
 UndoBufferClass::Capture_Node_Properties (NodeClass *node, NodeStateClass &state)
@@ -573,10 +590,10 @@ UndoBufferClass::Capture_Node_Properties (NodeClass *node, NodeStateClass &state
 	state.has_scripts	= false;
 	state.Free_Scripts ();
 
-	ObjectNodeClass *object = node->As_ObjectNodeClass ();
-	if (object != NULL) {
+	SCRIPT_LIST *script_list = Scripts_Of (node);
+	if (script_list != NULL) {
 		state.has_scripts = true;
-		SCRIPT_LIST &scripts = object->Get_Scripts ();
+		SCRIPT_LIST &scripts = *script_list;
 		for (int index = 0; index < scripts.Count (); index ++) {
 			if (scripts[index] != NULL) {
 				state.scripts.Add (scripts[index]->Clone ());
@@ -625,9 +642,9 @@ UndoBufferClass::Same_Properties (NodeClass *node, const NodeStateClass &state)
 		return false;
 	}
 
-	ObjectNodeClass *object = node->As_ObjectNodeClass ();
-	if (object != NULL && state.has_scripts) {
-		SCRIPT_LIST &scripts = object->Get_Scripts ();
+	SCRIPT_LIST *script_list = Scripts_Of (node);
+	if (script_list != NULL && state.has_scripts) {
+		SCRIPT_LIST &scripts = *script_list;
 		if (scripts.Count () != state.scripts.Count ()) {
 			return false;
 		}
@@ -652,9 +669,9 @@ UndoBufferClass::Restore_Node_Properties (NodeClass *node, const NodeStateClass 
 {
 	bool scripts_changed = false;
 
-	ObjectNodeClass *object = node->As_ObjectNodeClass ();
-	if (object != NULL && state.has_scripts) {
-		SCRIPT_LIST &scripts = object->Get_Scripts ();
+	SCRIPT_LIST *script_list = Scripts_Of (node);
+	if (script_list != NULL && state.has_scripts) {
+		SCRIPT_LIST &scripts = *script_list;
 		scripts_changed = (scripts.Count () != state.scripts.Count ());
 		for (int index = 0; !scripts_changed && index < scripts.Count (); index ++) {
 			scripts_changed = (scripts[index] == NULL || !(*scripts[index] == *state.scripts[index]));
@@ -889,3 +906,39 @@ UndoBufferClass::Get_Operation_Name (void)
 //	End of UndoBufferClass
 //
 //**************************************************************************************************************//
+
+
+//////////////////////////////////////////////////////////
+//
+//
+//////////////////////////////////////////////////////////
+void
+UndoBufferClass::Forget_Node (NodeClass *node)
+{
+	for (int index = m_StateList.Count () - 1; index >= 0; index --) {
+		if (m_StateList[index].node_ptr == node) {
+			m_StateList.Delete (index);
+		}
+	}
+
+	return ;
+}
+
+
+void
+UndoMgrClass::Forget_Node (NodeClass *node)
+{
+	DynamicVectorClass<UndoBufferClass *> *lists[2] = { &m_UndoList, &m_RedoList };
+	for (int list = 0; list < 2; list ++) {
+		for (int index = lists[list]->Count () - 1; index >= 0; index --) {
+			UndoBufferClass *buffer = (*lists[list])[index];
+			buffer->Forget_Node (node);
+			if (buffer->Get_Node_Count () == 0) {
+				lists[list]->Delete (index);
+				SAFE_DELETE (buffer);
+			}
+		}
+	}
+
+	return ;
+}

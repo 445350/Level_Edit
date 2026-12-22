@@ -53,8 +53,12 @@
 #include "definitionmgr.h"
 #include "definitionclassids.h"
 #include "utils.h"
+#include "editorcollab.h"
+#include "uiscale.h"
 #include <string>
 #include <vector>
+
+extern bool Hidden_Run_Allows_Dialog;
 
 
 /////////////////////////////////////////////////////////////////////////
@@ -121,6 +125,7 @@ StringsMgrClass::Save_Translation_Database (void)
 {
 	CString filename = ::Get_File_Mgr ()->Make_Full_Path (STRINGS_DB_PATH);
 	Save_Translation_Database (filename);
+	EditorCollabClass::Texts_Saved ();
 	return ;
 }
 
@@ -162,7 +167,19 @@ void
 StringsMgrClass::Load_Translation_Database (void)
 {
 	CString filename = ::Get_File_Mgr ()->Make_Full_Path (STRINGS_DB_PATH);
+	Load_Translation_Database (filename);
+	return ;
+}
 
+
+/////////////////////////////////////////////////////////////////////////
+//
+//	Load_Translation_Database
+//
+/////////////////////////////////////////////////////////////////////////
+void
+StringsMgrClass::Load_Translation_Database (const char *filename)
+{
 	//
 	//	Open the file
 	//
@@ -183,6 +200,20 @@ StringsMgrClass::Load_Translation_Database (void)
 		SaveLoadSystemClass::Load (chunk_load);
 	}
 
+	return ;
+}
+
+
+/////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////
+void
+StringsMgrClass::Reload_Translation_Database (void)
+{
+	if (!EditorCollabClass::Is_Joined ()) {
+		Load_Translation_Database ();
+	}
 	return ;
 }
 
@@ -381,6 +412,50 @@ StringsMgrClass::Undo_Check_Out (void)
 }
 
 
+static int UnseenAnswer = 0;
+
+static int
+Show_Library (StringLibraryDialogClass &dialog)
+{
+	if (UnseenAnswer == 0) {
+		return (int)dialog.DoModal ();
+	}
+	Hidden_Run_Allows_Dialog = true;
+	bool made = (dialog.Create (StringLibraryDialogClass::IDD, ::AfxGetMainWnd ()) != FALSE);
+	Hidden_Run_Allows_Dialog = false;
+	if (!made) {
+		return IDCANCEL;
+	}
+
+	//
+	//
+	TDBObjClass *object = TranslateDBClass::Get_Object (0);
+	if (object != NULL) {
+		object->Set_English_String ("changed behind the dialog");
+	}
+	dialog.Answer_Unseen (UnseenAnswer == IDOK);
+	dialog.DestroyWindow ();
+	return UnseenAnswer;
+}
+
+
+/////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////
+bool
+StringsMgrClass::Edit_Database_Unseen (bool ok)
+{
+	if (!Is_Hidden_Run ()) {
+		return false;
+	}
+	UnseenAnswer = ok ? IDOK : IDCANCEL;
+	Edit_Database (NULL);
+	UnseenAnswer = 0;
+	return true;
+}
+
+
 /////////////////////////////////////////////////////////////////////////
 //
 //	Edit_Database
@@ -399,17 +474,36 @@ StringsMgrClass::Edit_Database (HWND parent_wnd)
 		//
 		//	Reload the database
 		//
-		StringsMgrClass::Load_Translation_Database ();
+		StringsMgrClass::Reload_Translation_Database ();
+
+		//
+		//
+		CString before;
+		if (EditorCollabClass::Is_Joined ()) {
+			before = CString ((LPCTSTR)::Get_File_Mgr ()->Make_Full_Path (STRINGS_DB_PATH)) + ".before";
+			StringsMgrClass::Save_Translation_Database (before);
+		}
 		
 		//
 		//	Show a dialog to the user so then can edit the strings
 		//
 		StringLibraryDialogClass dialog (CWnd::FromHandle (parent_wnd));
-		if (dialog.DoModal () == IDOK) {
+		if (Show_Library (dialog) == IDOK) {
 			StringsMgrClass::Save_Translation_Database ();
 			StringsMgrClass::Check_In ();
 		} else {
-			StringsMgrClass::Undo_Check_Out ();
+			if (before.IsEmpty ()) {
+				StringsMgrClass::Undo_Check_Out ();
+			} else {
+
+				//
+				//
+				StringsMgrClass::Load_Translation_Database (before);
+				StringsMgrClass::Save_Translation_Database ();
+			}
+		}
+		if (!before.IsEmpty ()) {
+			::DeleteFile (before);
 		}
 	}
 

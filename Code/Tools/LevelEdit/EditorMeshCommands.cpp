@@ -5,6 +5,10 @@
 #include "stdafx.h"
 #include "editormeshcommands.h"
 #include "meshedit.h"
+#include "editorbatch.h"
+#include <shlobj.h>
+#include <algorithm>
+#include "editorcommands.h"
 #include "leveledit.h"
 #include "leveleditdoc.h"
 #include "sceneeditor.h"
@@ -287,6 +291,10 @@ struct MeshSessionClass
 MeshSessionClass	Session;
 EditorHostClass	Host;
 
+bool								InBatch = false;
+bool								BatchChanged = false;
+std::vector<Chunk>			BatchBefore;
+
 bool
 Need_Open (std::string &error)
 {
@@ -561,7 +569,11 @@ Save_Model (const MeshParams &params, std::string &result, std::string &error)
 	}
 	std::string folder = Folder_Part (target);
 	if (!folder.empty ()) {
-		::CreateDirectory (folder.c_str (), NULL);
+		std::replace (folder.begin (), folder.end (), '/', '\\');
+		while (!folder.empty () && folder[folder.size () - 1] == '\\') {
+			folder.erase (folder.size () - 1);
+		}
+		::SHCreateDirectoryEx (NULL, folder.c_str (), NULL);
 	}
 	std::vector<u8> data;
 	Session.Model.Save (data);
@@ -577,6 +589,13 @@ Save_Model (const MeshParams &params, std::string &result, std::string &error)
 		return false;
 	}
 	bool same_file = Lower_Text (target) == Lower_Text (Session.Path);
+	bool moved_to_new_file = false;
+	if (!same_file && Session.Nodes.empty ()) {
+		Session.Path = target;
+		Find_Terrains_Using (target, Session.Nodes);
+		same_file = true;
+		moved_to_new_file = true;
+	}
 	if (same_file) {
 		Session.Modified = false;
 		Session.FromMix.erase ();
@@ -591,7 +610,7 @@ Save_Model (const MeshParams &params, std::string &result, std::string &error)
 	std::string model = Session.Model.HLod_Name ().empty () ? Session.Model.Container_Name () : Session.Model.HLod_Name ();
 	result += ",\"model\":" + Json_Quote (model);
 	std::string notes = "collision trees are rebuilt by the game when the model loads; regenerate pathfind and VIS after terrain changes";
-	if (!same_file) {
+	if (!same_file || moved_to_new_file) {
 		notes += "; this is a new file: a terrain preset must point at " + File_Part (target) + " to use it";
 		if (Lower_Text (File_Part (target)) != Lower_Text (model) + ".w3d") {
 			notes += " (warning: the file name differs from the model name " + model + ", the editor and game find models by file name)";
@@ -599,6 +618,99 @@ Save_Model (const MeshParams &params, std::string &result, std::string &error)
 	}
 	result += ",\"note\":" + Json_Quote (notes);
 	result += "}";
+	return true;
+}
+
+bool
+Show_Model (std::string &result, std::string &error)
+{
+	if (!Need_Open (error)) {
+		return false;
+	}
+	if (::Get_Scene_Editor () == NULL) {
+		error = "no level is open";
+		return false;
+	}
+	if (Session.Model.HLod_Name ().empty ()) {
+		error = "this model is a single mesh and cannot be used as terrain; start from a map's terrain model instead (open it, "
+			"delete the meshes you do not need, and save it under a new name)";
+		return false;
+	}
+	std::vector<uint32> present;
+	for (size_t index = 0; index < Session.Nodes.size (); index ++) {
+		if (NodeMgrClass::Find_Node (Session.Nodes[index]) != NULL) {
+			present.push_back (Session.Nodes[index]);
+		}
+	}
+	if (present.empty ()) {
+		Find_Terrains_Using (Session.Path, present);
+	}
+
+	bool placed = false;
+	if (present.empty ()) {
+		std::string file = File_Part (Session.Path);
+		std::string stem = file.substr (0, file.find_last_of ('.'));
+		std::string model = Session.Model.HLod_Name ().empty () ? Session.Model.Container_Name () : Session.Model.HLod_Name ();
+		if (!Session.FromMix.empty () || !File_Exists (Session.Path)) {
+			error = "save the model in the mod first: mesh-save file=Imported\\<name>.w3d rename=<name>";
+			return false;
+		}
+		if (Lower_Text (stem) != Lower_Text (model)) {
+			error = "the file " + file + " holds a model called " + model + "; save it with rename=" + stem;
+			return false;
+		}
+		std::string relative = (LPCTSTR)::Get_File_Mgr ()->Make_Relative_Path (Session.Path.c_str ());
+		if (Is_Absolute (relative)) {
+			error = "the model must be in the mod folder to be shown (save it as Imported\\" + file + ")";
+			return false;
+		}
+
+		std::string reply;
+		PresetClass *preset = NULL;
+		std::string name = stem;
+		for (int number = 2; number < 100; number ++) {
+			preset = EditorCommandsClass::Find_Preset (name.c_str ());
+			if (preset == NULL) {
+				break;
+			}
+			if (preset->Get_Class_ID () == CLASSID_TERRAIN && preset->Get_Definition () != NULL) {
+				std::string used = (LPCTSTR)static_cast<TerrainDefinitionClass *> (preset->Get_Definition ())->Get_Model_Name ();
+				if (Lower_Text (File_Part (used)) == Lower_Text (file)) {
+					break;
+				}
+			}
+			name = stem + "_" + Number_Text (number);
+		}
+		if (preset == NULL) {
+			if (!EditorBatchClass::Run_Command (("preset-add-class Terrain \"" + name + "\" temp").c_str (), reply, error) ||
+				 !EditorBatchClass::Run_Command (("set-preset \"" + name + "\" m_ModelName \"" + relative + "\"").c_str (), reply, error)) {
+				error = "the terrain preset could not be made: " + error;
+				return false;
+			}
+		}
+		if (!EditorBatchClass::Run_Command (("place \"" + name + "\" 0 0 0").c_str (), reply, error)) {
+			error = "the model could not be placed: " + error;
+			return false;
+		}
+		Find_Terrains_Using (Session.Path, present);
+		if (present.empty ()) {
+			error = "the model was placed but its terrain object was not found";
+			return false;
+		}
+		placed = true;
+	}
+	Session.Nodes = present;
+	NodeClass *node = NodeMgrClass::Find_Node (Session.Nodes[0]);
+	if (node != NULL) {
+		Session.Model.Set_Placement (To_Mat (node->Get_Transform ()));
+	}
+
+	int reloaded = 0;
+	if (!Apply_Live (false, error, reloaded)) {
+		return false;
+	}
+	result = "{\"shown\":true,\"placed_now\":" + std::string (placed ? "true" : "false") + ",\"terrain_object\":" +
+		Number_Text ((double)Session.Nodes[0]) + ",\"note\":\"every later mesh edit shows in the editor by itself\"}";
 	return true;
 }
 
@@ -666,7 +778,19 @@ EditorMesh_Run_Command (const std::vector<std::string> &tokens, std::string &res
 	} else if (command == "open") {
 		ok = Open_Model (params, result, error);
 	} else if (command == "save") {
+		bool show = params.Bool ("show", false);
 		ok = Save_Model (params, result, error);
+		if (ok && show) {
+			std::string shown;
+			std::string why;
+			if (Show_Model (shown, why)) {
+				Add_Field (result, "view", shown);
+			} else {
+				Add_Field (result, "not_shown", Json_Quote (why));
+			}
+		}
+	} else if (command == "show") {
+		ok = Show_Model (result, error);
 	} else if (command == "undo" || command == "redo") {
 		ok = Step_History (command == "undo", params, result, error);
 	} else if (command == "apply") {
@@ -714,13 +838,17 @@ EditorMesh_Run_Command (const std::vector<std::string> &tokens, std::string &res
 				Session.Model.Top.swap (before);
 				return false;
 			}
-			Session.Undo.push_back (before);
-			if (Session.Undo.size () > MAX_UNDO) {
-				Session.Undo.erase (Session.Undo.begin ());
-			}
-			Session.Redo.clear ();
 			Session.Modified = true;
-			if (params.Bool ("apply", true)) {
+			if (InBatch) {
+				BatchChanged = true;
+			} else {
+				Session.Undo.push_back (before);
+				if (Session.Undo.size () > MAX_UNDO) {
+					Session.Undo.erase (Session.Undo.begin ());
+				}
+				Session.Redo.clear ();
+			}
+			if (params.Bool ("apply", true) && !InBatch) {
 				int reloaded = 0;
 				std::string why;
 				if (Apply_Live (false, why, reloaded)) {
@@ -792,7 +920,43 @@ EditorMesh_Run_Line (const char *line, std::string &result, std::string &error)
 }
 
 
+void
+EditorMesh_Begin_Batch (void)
+{
+	InBatch = true;
+	BatchChanged = false;
+	BatchBefore = Session.Model.Top;
+	return ;
+}
+
+
+bool
+EditorMesh_End_Batch (bool apply, std::string &error)
+{
+	bool changed = InBatch && BatchChanged;
+	InBatch = false;
+	BatchChanged = false;
+	if (changed) {
+		Session.Undo.push_back (BatchBefore);
+		if (Session.Undo.size () > MAX_UNDO) {
+			Session.Undo.erase (Session.Undo.begin ());
+		}
+		Session.Redo.clear ();
+		if (apply) {
+			int reloaded = 0;
+			Apply_Live (false, error, reloaded);
+			if (error.empty () && reloaded == 0) {
+				error = "nothing in the level shows this model yet (mesh_save with show=true places it)";
+			}
+		}
+	}
+	BatchBefore.clear ();
+	return changed;
+}
+
+
 bool			EditorMesh_Is_Open (void)		{ return Session.IsOpen; }
+std::string	EditorMesh_File (void)			{ return Session.IsOpen ? Session.Path : std::string (); }
 bool			EditorMesh_Can_Undo (void)		{ return Session.IsOpen && !Session.Undo.empty (); }
 bool			EditorMesh_Can_Redo (void)		{ return Session.IsOpen && !Session.Redo.empty (); }
 bool			EditorMesh_Is_Modified (void)	{ return Session.IsOpen && Session.Modified; }
@@ -815,7 +979,8 @@ EditorMesh_Help_Text (void)
 		text +=
 			"Session: mesh-open node=<terrain object id> | file=<model.w3d> | model=<name>  [placement=false] [discard=true]\n"
 			"  Each edit shows at once in the editor (apply=false to skip); mesh-undo/mesh-redo keep 30 steps.\n"
-			"  mesh-save [file=<path.w3d>] [rename=NEWNAME] [backup=false] writes the model; the first overwrite keeps <file>.orig.\n";
+			"  mesh-save [file=<path.w3d>] [rename=NEWNAME] [backup=false] writes the model; the first overwrite keeps <file>.orig.\n"
+			"      show=true also puts it in the level when nothing there shows it yet.  mesh-show does only that.\n";
 	}
 	return text.c_str ();
 }

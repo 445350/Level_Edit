@@ -36,6 +36,7 @@
 
 
 #include "stdafx.h"
+#include "uiscale.h"
 #include "leveledit.h"
 #include "OverlapPage.h"
 #include "nodemgr.h"
@@ -214,7 +215,7 @@ OverlapPageClass::OnInitDialog (void)
 
 	m_Toolbar.CreateEx (this, TBSTYLE_FLAT, WS_CHILD | WS_VISIBLE | CBRS_ALIGN_TOP, CRect(0, 0, 0, 0), 101);
 	m_Toolbar.SetOwner (this);
-	m_Toolbar.LoadToolBar (IDR_OVERLAP_TOOLBAR);
+	Ui_Load_Toolbar (m_Toolbar, IDR_OVERLAP_TOOLBAR, 36, 17);
 	m_Toolbar.SetBarStyle (m_Toolbar.GetBarStyle () | CBRS_TOOLTIPS | CBRS_FLYBY);
 
 	//
@@ -222,7 +223,7 @@ OverlapPageClass::OnInitDialog (void)
 	//
 	CRect parentrect;
 	GetWindowRect (&parentrect);
-	m_Toolbar.SetWindowPos (NULL, 0, 0, parentrect.Width () - TOOLBAR_H_BORDER, TOOLBAR_HEIGHT, SWP_NOZORDER | SWP_NOMOVE);	
+	m_Toolbar.SetWindowPos (NULL, 0, 0, parentrect.Width () - TOOLBAR_H_BORDER, Ui_Scale (TOOLBAR_HEIGHT), SWP_NOZORDER | SWP_NOMOVE);	
 
 	//
 	// Pass the general use imagelist onto the tree control

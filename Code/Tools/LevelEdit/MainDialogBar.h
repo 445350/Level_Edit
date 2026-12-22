@@ -25,6 +25,8 @@
 
 #include "resource.h"
 #include "editorbuild.h"
+#include <string>
+#include <vector>
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -62,6 +64,7 @@ public:
 	//{{AFX_VIRTUAL(MainDialogBarClass)
 	public:
 	virtual BOOL PreTranslateMessage(MSG* pMsg);
+	virtual CSize CalcFixedLayout(BOOL bStretch, BOOL bHorz);
 	protected:
 	virtual void DoDataExchange(CDataExchange* pDX);    // DDX/DDV support
 	//}}AFX_VIRTUAL
@@ -74,6 +77,13 @@ protected:
 	virtual BOOL OnInitDialog();
 	afx_msg void OnSize(UINT nType, int cx, int cy);
 	afx_msg void OnSelchangeLibraryTab(NMHDR* pNMHDR, LRESULT* pResult);
+	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
+	afx_msg BOOL OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message);
+	afx_msg void OnLButtonDown(UINT nFlags, CPoint point);
+	afx_msg void OnLButtonDblClk(UINT nFlags, CPoint point);
+	afx_msg void OnMouseMove(UINT nFlags, CPoint point);
+	afx_msg void OnLButtonUp(UINT nFlags, CPoint point);
+	afx_msg void OnCaptureChanged(CWnd* pWnd);
 	//}}AFX_MSG
 	DECLARE_MESSAGE_MAP()
 
@@ -104,6 +114,12 @@ public:
 	InstancesPageClass *	Get_Instances_Form (void)	{ return (InstancesPageClass *)m_pTabs[TAB_INSTANCES]; }
 	OverlapPageClass *	Get_Overlap_Form (void)		{ return (OverlapPageClass *)m_pTabs[TAB_OVERLAP]; }
 
+	void						Attach_To_Assistant (const std::vector<std::wstring> &paths);
+
+	int						Get_Panel_Width (void) const;
+	int						Get_Default_Panel_Width (void) const	{ return m_sizeDefault.cx; }
+	void						Set_Panel_Width (int width);
+
 private:
 
 	///////////////////////////////////////////////////////////
@@ -111,12 +127,23 @@ private:
 	///////////////////////////////////////////////////////////
 	CDialog *m_pTabs[TAB_COUNT];
 	int m_iCurrentTab;
+
+	int Limit_Panel_Width (int width) const;
+	int Dragged_Width (CPoint point) const;
+	void Restore_Panel_Width (void);
+	void Show_Drag_Line (int width);
+
+	int	m_PanelWidth;
+	bool	m_IsDragging;
+	int	m_DragOffset;
+	CWnd	m_DragLine;
 };
 
 inline BOOL
 MainDialogBarClass::Create (CWnd *parent_wnd, UINT style, UINT id)
 {
 	BOOL retval = CDialogBar::Create (parent_wnd, MainDialogBarClass::IDD, style, id);
+	Restore_Panel_Width ();
 	Initialize ();
 	return retval;
 }

@@ -95,6 +95,8 @@ class EditorLink:
         if threads:
             args += ["-threads", str(int(threads))]
         args += ["-serve", name, "-serve-out", self.serve_out]
+        if os.environ.get("LEVELEDIT_HIDDEN"):
+            args.append("-hidden")
 
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
@@ -326,6 +328,8 @@ class Tools:
         line = args["line"]
         if "\n" in line or "\r" in line:
             raise ToolError("one command line only")
+        if line.lstrip(' \t"').lower().startswith("library-"):
+            raise ToolError("use the library_ tools for the asset library")
         return self.run(line, ctx)
 
 
@@ -335,6 +339,24 @@ class Tools:
         path = self.full_path(args["path"], existing=True)
         result = self.run("open " + quote_token(path), ctx)
         self.level_dir = os.path.dirname(path)
+        return result
+
+    @tool("level_import_mix",
+          "Make a level (.lvl) from an exported map (.mix) whose .lvl is missing, and open it. Copies the map's files "
+          "to the mod's Imported folder and adds its presets as temporary presets. Returns what came back and what did not.",
+          schema({"path": PATH,
+                  "with": {"type": "array", "items": PATH,
+                           "description": "Other .mix files that hold models and textures the map uses."},
+                  "level": {"type": "string", "description": "Name of the new level (default: the map's name). Fails if it exists."}},
+                 ["path"]), long_running=True)
+    def level_import_mix(self, args, ctx):
+        line = "import-mix " + quote_token(self.full_path(args["path"], existing=True))
+        for other in args.get("with") or []:
+            line += " " + quote_token("with=" + self.full_path(other, existing=True))
+        if args.get("level"):
+            line += " " + quote_token("level=" + args["level"])
+        result = self.run(line, ctx)
+        self.level_dir = os.path.dirname(result["level"])
         return result
 
     @tool("level_new", "Start a new empty level.", schema(), destructive=True)
@@ -518,14 +540,16 @@ class Tools:
         command = "presets %s %d" % (quote_token(args.get("contains", "")), args.get("limit", 200))
         return self.run(command, ctx)
 
-    @tool("preset_get", "One preset with all its parameters (values, types, enum choices, scripts).",
+    @tool("preset_get", "One preset with all its parameters (values, types, enum choices, scripts) and "
+          "its physics settings, which hold its model.",
           schema({"preset": {"type": ["string", "integer"]}}, ["preset"]), read_only=True)
     def preset_get(self, args, ctx):
         return self.run("preset " + quote_token(args["preset"]), ctx)
 
     @tool("preset_set", "Change one preset parameter (by name or index). Values: numbers, true/false, text, "
           "'x y z' for vectors and colours, degrees for angles, enum name or value, preset name or ID for "
-          "definition references. Objects using the preset are rebuilt. Undo with preset_undo.",
+          "definition references. Physics settings are phys.<name>: the model is phys.ModelName. Objects using "
+          "the preset are rebuilt. Undo with preset_undo.",
           schema({"preset": {"type": ["string", "integer"]}, "parameter": {"type": ["string", "integer"]},
                   "value": {"type": ["string", "number", "boolean"]}}, ["preset", "parameter", "value"]))
     def preset_set(self, args, ctx):
@@ -535,11 +559,12 @@ class Tools:
         return self.run("set-preset %s %s %s" % (quote_token(args["preset"]), quote_token(args["parameter"]),
                                                  quote_token(value)), ctx)
 
-    @tool("preset_undo", "Undo the last preset_set.", schema())
+    @tool("preset_undo", "Undo the last preset change: a value, or making, deleting or renaming a preset. "
+          "Files stay on disk.", schema())
     def preset_undo(self, args, ctx):
         return self.run("preset-undo", ctx)
 
-    @tool("preset_redo", "Redo the last undone preset_set.", schema())
+    @tool("preset_redo", "Redo the last undone preset change.", schema())
     def preset_redo(self, args, ctx):
         return self.run("preset-redo", ctx)
 
@@ -794,19 +819,104 @@ class Tools:
         return result
 
 
-    @tool("preset_create", "Make a new preset as a child of another, copying its settings. temporary: keep it "
-          "in the level's own temporary presets instead of the shared database.",
-          schema({"parent": ID, "name": {"type": "string"}, "temporary": {"type": "boolean"}},
-                 ["parent", "name"]))
+    @tool("preset_create", "Make a new preset. With parent: a child of that preset with a copy of all its settings "
+          "and its own physics settings (beside puts it next to the parent instead of under it). With class: an "
+          "empty one of that class with default settings (preset_classes lists them; physics picks its physics "
+          "class). temporary: keep it in the level's own temporary presets, written to disk at once. Permanent "
+          "presets are on disk only after presets_save. Undo with preset_undo.",
+          schema({"name": {"type": "string"}, "parent": ID, "class": {"type": "string"},
+                  "physics": {"type": "string"}, "beside": {"type": "boolean"},
+                  "temporary": {"type": "boolean"}}, ["name"]))
     def preset_create(self, args, ctx):
-        return self.run("preset-add %s %s%s" % (quote_token(args["parent"]), quote_token(args["name"]),
-                                                " temp" if args.get("temporary") else ""), ctx)
+        if ("parent" in args) == ("class" in args):
+            raise ToolError("give either parent (a preset to copy) or class")
+        if "parent" in args:
+            command = "preset-add %s %s" % (quote_token(args["parent"]), quote_token(args["name"]))
+        else:
+            command = "preset-add-class %s %s" % (quote_token(args["class"]), quote_token(args["name"]))
+            if args.get("physics"):
+                command += " " + quote_token("physics=" + args["physics"])
+        if args.get("temporary"):
+            command += " temp"
+        if args.get("beside") and "parent" in args:
+            command += " sibling"
+        return self.run(command, ctx)
 
-    @tool("preset_delete", "Delete a preset, its child presets and every object placed from them. "
-          "preset_undo cannot bring it back.",
-          schema({"preset": ID}, ["preset"]), destructive=True)
+    @tool("preset_classes", "The kinds of preset that preset_create class=... can make, with the physics classes each "
+          "can have.", schema({"contains": {"type": "string"}}), read_only=True)
+    def preset_classes(self, args, ctx):
+        return self.run("preset-classes" + (" " + quote_token(args["contains"]) if args.get("contains") else ""), ctx)
+
+    @tool("preset_rename", "Rename a preset. Placed objects and other presets keep pointing at it. Undo with "
+          "preset_undo.", schema({"preset": ID, "new_name": {"type": "string"}}, ["preset", "new_name"]))
+    def preset_rename(self, args, ctx):
+        return self.run("preset-rename %s %s" % (quote_token(args["preset"]), quote_token(args["new_name"])), ctx)
+
+    @tool("preset_uses", "What uses a preset: objects placed in the open level, child presets and other presets.",
+          schema({"preset": ID}, ["preset"]), read_only=True)
+    def preset_uses(self, args, ctx):
+        return self.run("preset-uses " + quote_token(args["preset"]), ctx)
+
+    @tool("preset_delete", "Delete a preset. Refused, with a list of what uses it, while anything does. force also "
+          "deletes its child presets and the objects placed from them. preset_undo brings the presets back, then "
+          "undo the objects.",
+          schema({"preset": ID, "force": {"type": "boolean"}}, ["preset"]), destructive=True)
     def preset_delete(self, args, ctx):
-        return self.run("preset-delete " + quote_token(args["preset"]), ctx)
+        return self.run("preset-delete " + quote_token(args["preset"]) + (" force" if args.get("force") else ""), ctx)
+
+    @tool("preset_files", "Every file a preset needs, followed all the way down: models and the models in them, "
+          "textures, animations, skeletons, sounds, and those of the presets it refers to (weapons, ammo, "
+          "explosions...). Says where each one is (the mod, or which game archive) or that it is missing. own_only "
+          "leaves the other presets out.",
+          schema({"preset": ID, "own_only": {"type": "boolean"}}, ["preset"]), read_only=True)
+    def preset_files(self, args, ctx):
+        return self.run("preset-files " + quote_token(args["preset"]) + (" deep=no" if args.get("own_only") else ""), ctx)
+
+    @tool("presets_check_files", "Check all presets, or those with some text in their name, for missing models, "
+          "textures, animations and sounds.",
+          schema({"name_contains": {"type": "string"}, "limit": {"type": "integer", "minimum": 1}}),
+          read_only=True, long_running=True)
+    def presets_check_files(self, args, ctx):
+        return self.run("preset-files-check %s %d" % (quote_token(args.get("name_contains", "")),
+                                                      args.get("limit", 100)), ctx)
+
+    @tool("preset_file_import", "Copy models (.w3d), textures (.tga, .dds) and sounds (.wav, .mp3) from anywhere on the "
+          "PC into the mod; paths can be files or whole folders. Give a model's textures in the same call. They go "
+          "to the mod's Imported folder unless folder names another folder in the mod. Refuses to replace a file or "
+          "to use the name of one of the game's own files unless overwrite is true (the old file is kept). The "
+          "answer says what the models still need, and the ModelName to set with preset_set (phys.ModelName).",
+          schema({"paths": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                  "folder": {"type": "string"}, "overwrite": {"type": "boolean"}}, ["paths"]), destructive=True)
+    def preset_file_import(self, args, ctx):
+        command = "preset-file-import"
+        if args.get("folder"):
+            command += " " + quote_token("to=" + args["folder"])
+        if args.get("overwrite"):
+            command += " overwrite=yes"
+        for path in args["paths"]:
+            command += " " + quote_token(self.full_path(path, existing=True))
+        return self.run(command, ctx)
+
+    @tool("preset_package_export", "Save presets with everything they need (other presets, models, textures, sounds, "
+          "strings) as a folder that preset_package_import loads into another mod. The game's own files are left out "
+          "and listed, unless include_game_files. path is a new folder outside the mod.",
+          schema({"presets": {"type": "array", "items": ID, "minItems": 1}, "path": PATH,
+                  "children": {"type": "boolean"}, "include_game_files": {"type": "boolean"}}, ["presets", "path"]))
+    def preset_package_export(self, args, ctx):
+        command = "preset-package-export " + quote_token(self.full_path(args["path"]))
+        for preset in args["presets"]:
+            command += " " + quote_token(preset)
+        command += (" children" if args.get("children") else "") + (" retail" if args.get("include_game_files") else "")
+        return self.run(command, ctx)
+
+    @tool("preset_package_import", "Load a preset package folder into this mod: its files, strings and presets. Refuses "
+          "to replace files unless overwrite (old ones are kept). preset_undo takes the presets out again; the files "
+          "stay.",
+          schema({"path": PATH, "overwrite": {"type": "boolean"}, "temporary": {"type": "boolean"}}, ["path"]),
+          destructive=True)
+    def preset_package_import(self, args, ctx):
+        return self.run("preset-package-import " + quote_token(self.full_path(args["path"], existing=True)) +
+                        (" overwrite" if args.get("overwrite") else "") + (" temp" if args.get("temporary") else ""), ctx)
 
     @tool("presets_export", "Export all presets of a preset's class (or a class ID) to a text file that "
           "presets_import reads back (for spreadsheet editing).",
@@ -822,6 +932,155 @@ class Tools:
         path = self.full_path(args["path"], existing=True)
         self.run("presets-import " + quote_token(path), ctx)
         return {"imported": path}
+
+
+    def library(self, command, options, ctx):
+        """options: (name, value) pairs.  A name the game cannot have is refused before it reaches the pipe."""
+        for name, value in options:
+            try:
+                str(value).encode("latin-1")
+            except UnicodeEncodeError:
+                raise ToolError("%s has letters that game files and presets cannot have: %s" % (name, value))
+            command += " " + quote_token("%s=%s" % (name, value))
+        return self.run(command, ctx)
+
+    @tool("library_status", "Whether the optional online asset library is on, its address, and whether this editor is "
+          "connected to it, and as whom. Only a person can turn it on or change its address (Tools > Asset Library in the Level "
+          "Editor window).", schema(), read_only=True)
+    def library_status(self, args, ctx):
+        return self.library("library-status", [], ctx)
+
+    @tool("library_find_presets", "Look up presets by name in the online asset library (50 a page). presets: what its "
+          "packages have, with each package's id, version, author and rights. in_game: presets the unmodified game "
+          "already has, which need no download.",
+          schema({"q": {"type": "string", "description": "words that must all be in the name"},
+                  "class_id": {"type": "integer", "minimum": 0}, "page": {"type": "integer", "minimum": 1},
+                  "source": {"type": "string", "enum": ["library", "game"], "description": "game: page through the "
+                             "unmodified game's own presets instead"}}), read_only=True)
+    def library_find_presets(self, args, ctx):
+        return self.library("library-find-presets", [(short, args[name]) for name, short in
+                                                     (("q", "q"), ("class_id", "class"), ("page", "page"), ("source", "source")) if name in args], ctx)
+
+    @tool("library_resolve", "Which packages in the online asset library have these missing files and presets (up to 500 "
+          "files, 200 presets). Get the names from presets_check_files or preset_files. in_game and in_game_presets need "
+          "no download.",
+          schema({"files": {"type": "array", "items": {"type": "string"}, "maxItems": 500},
+                  "presets": {"type": "array", "items": {"type": "string"}, "maxItems": 200}}), read_only=True)
+    def library_resolve(self, args, ctx):
+        return self.library("library-resolve", [("file", os.path.basename(name.replace("/", "\\"))) for name in args.get("files", [])] +
+                            [("preset", name) for name in args.get("presets", [])], ctx)
+
+    @tool("library_package", "One package of the online asset library: author, rights, size, what it lacks, its presets "
+          "and files.", schema({"id": {"type": "string"}}, ["id"]), read_only=True)
+    def library_package(self, args, ctx):
+        return self.library("library-package " + quote_token(args["id"]), [], ctx)
+
+    @tool("library_install", "Install a package from the online asset library into this mod: downloads, checks and unpacks "
+          "it, and imports its presets or files. It never replaces what the mod has. A person must say yes first: when the "
+          "client cannot ask them itself, the first call returns a question and a confirm code; show the person the "
+          "question, and call again with that code only after they say yes. files: only these files (not for preset "
+          "packages). Use the id and version from the other library tools.",
+          schema({"id": {"type": "string"}, "version": {"type": "integer", "minimum": 1},
+                  "files": {"type": "array", "items": {"type": "string"}}, "confirm": {"type": "string"}}, ["id", "version"]),
+          destructive=True, long_running=True)
+    def library_install(self, args, ctx):
+        return self.library_ask("library-install " + quote_token(args["id"]),
+                                [("version", args["version"])] + [("file", name) for name in args.get("files", [])], args, ctx,
+                                "Nothing was downloaded yet. Show the person the question, with the author and rights. Call "
+                                "library_install again with this confirm code only if they say yes.")
+
+    def library_ask(self, command, options, args, ctx, next_step):
+        """A command that needs a person's yes: it is run once for the question, and again with its code."""
+        if args.get("confirm"):
+            return self.library(command, options + [("confirm", args["confirm"])], ctx)
+        asked = self.library(command, options, ctx)
+        if not asked.get("needs_a_yes"):
+            return asked
+        answer = ctx.ask(asked["question"])
+        if answer is None:
+            asked["next"] = next_step
+            return asked
+        if not answer:
+            raise ToolError("the user said no to this; ask them what they want instead")
+        return self.library(command, options + [("confirm", asked["confirm"])], ctx)
+
+    @tool("library_connect", "Connect this editor to the asset library, for a private library or your own drafts. The first "
+          "call gives a code and a web address: tell the person to open it, sign in and allow the code. Call again after "
+          "that. again=true gets a new code.", schema({"again": {"type": "boolean"}}))
+    def library_connect(self, args, ctx):
+        return self.library("library-connect" + (" again" if args.get("again") else ""), [], ctx)
+
+    @tool("library_disconnect", "End this editor's connection to the asset library: the library cancels its key, and it is "
+          "deleted from this PC. Only when the person asks.", schema())
+    def library_disconnect(self, args, ctx):
+        return self.library("library-disconnect", [], ctx)
+
+    def library_files(self, command, args, ctx):
+        options = [(name, args[name]) for name in ("name", "sha256", "kind", "page") if name in args]
+        return self.library(command, [(name, os.path.basename(value.replace("\\", "/")) if name == "name" else value)
+                                      for name, value in options], ctx)
+
+    @tool("library_find_files", "Who has a file, by its exact name, its SHA-256 or both: which packages of the online asset "
+          "library, and in_game: which of the unmodified game's archives (no download needed).",
+          schema({"name": {"type": "string"}, "sha256": {"type": "string"}, "kind": {"type": "string", "enum": [
+              "model", "texture", "sound", "text", "source", "level", "picture"]}, "page": {"type": "integer", "minimum": 1}}), read_only=True)
+    def library_find_files(self, args, ctx):
+        return self.library_files("library-find-files", args, ctx)
+
+    @tool("library_find_textures", "Who has a texture: use it when one is missing. By exact name, SHA-256 or both; a .dds "
+          "answers for a .tga and the other way round.",
+          schema({"name": {"type": "string"}, "sha256": {"type": "string"}, "page": {"type": "integer", "minimum": 1}}), read_only=True)
+    def library_find_textures(self, args, ctx):
+        return self.library_files("library-find-textures", args, ctx)
+
+    @tool("library_check_files", "For models, textures and sounds on this PC: is each one the game's own, in a library "
+          "package, or unknown? paths can be files or folders (at most 1000 files in all). Only SHA-256 values are sent, "
+          "not names or contents. Gives each file's SHA-256.",
+          schema({"paths": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 200}}, ["paths"]),
+          read_only=True, long_running=True)
+    def library_check_files(self, args, ctx):
+        return self.library("library-check-files" + "".join(" " + quote_token(path) for path in args["paths"]), [], ctx)
+
+    @tool("library_updates", "Whether packages that were installed in this mod from the asset library have a newer version. "
+          "It installs nothing.", schema(), read_only=True)
+    def library_updates(self, args, ctx):
+        return self.library("library-updates", [], ctx)
+
+    @tool("library_update_plan", "What updating an installed package from the asset library to its newest version would change "
+          "in this mod: downloads it beside the mod and compares. Changes nothing in the mod. Each item has a state: update (as "
+          "installed), add, unchanged, changed_by_you, maybe_changed_by_you, name_clash (the mod's own, not from the package), "
+          "removed_by_you, no_longer_in_package (stays), cannot. Those in needs_an_answer: ask the person for each whether to "
+          "keep what the mod has (the default) or take the package's.",
+          schema({"id": {"type": "string"}}, ["id"]), read_only=True, long_running=True)
+    def library_update_plan(self, args, ctx):
+        return self.library("library-update-plan " + quote_token(args["id"]), [], ctx)
+
+    @tool("library_update_apply", "Update the package as planned, in place: placed objects stay linked. A person must say yes "
+          "first: when the client cannot ask them itself, the first call returns a question and a confirm code; show the person "
+          "the question, and call again with the same arguments and that code only after they say yes. plan: from "
+          "library_update_plan. take, keep: the item codes of needs_an_answer, as the person chose; every one needs an answer, "
+          "or set rest_keep. Refused when the mod changed since the plan. Presets need presets_save afterwards.",
+          schema({"plan": {"type": "string"}, "take": {"type": "array", "items": {"type": "string"}},
+                  "keep": {"type": "array", "items": {"type": "string"}}, "rest_keep": {"type": "boolean"},
+                  "confirm": {"type": "string"}}, ["plan"]), destructive=True, long_running=True)
+    def library_update_apply(self, args, ctx):
+        options = [("take", key) for key in args.get("take", [])] + [("keep", key) for key in args.get("keep", [])]
+        return self.library_ask("library-update-apply " + quote_token(args["plan"]),
+                                options + ([("rest", "keep")] if args.get("rest_keep") else []), args, ctx,
+                                "Nothing was changed yet. Show the person the question. Call library_update_apply again with the "
+                                "same arguments and this confirm code only if they say yes.")
+
+    @tool("library_update_undo", "Undo the last package update from the asset library in this mod: presets, files, texts and the "
+          "note of the installed version. A person must say yes first, as for library_update_apply.",
+          schema({"confirm": {"type": "string"}}), destructive=True, long_running=True)
+    def library_update_undo(self, args, ctx):
+        return self.library_ask("library-update-undo", [], args, ctx, "Nothing was changed yet. Show the person the question. "
+                                "Call library_update_undo again with this confirm code only if they say yes.")
+
+    @tool("library_my_uploads", "What the connected person has uploaded to the asset library, with its review status.",
+          schema(), read_only=True)
+    def library_my_uploads(self, args, ctx):
+        return self.library("library-my-uploads", [], ctx)
 
 
     @tool("level_settings", "Get or set the level settings: start and respawn scripts, the map screen's "
@@ -1380,6 +1639,88 @@ class Tools:
         return self.run("conversation-delete " + quote_token(args["id"]), ctx)
 
 
+    @tool("scripts_list", "List the scripts in the editor's script DLL whose name contains filter, with their "
+          "parameters.", schema({"filter": {"type": "string"}}), read_only=True)
+    def scripts_list(self, args, ctx):
+        return self.run("script-list" + ((" " + quote_token(args["filter"])) if args.get("filter") else ""), ctx)
+
+    @tool("scripts_build", "Compile the mod's own scripts (the .cpp files in its Scripts folder) together with "
+          "Westwood's into scripts2.dll (TT's scripts.dll loads it) and load it into the editor. Returns the compiler's errors. check_only "
+          "compiles without loading. Needs Visual Studio's C++ tools.",
+          schema({"check_only": {"type": "boolean"}}), destructive=True, long_running=True)
+    def scripts_build(self, args, ctx):
+        return self.run("script-build" + (" check" if args.get("check_only") else ""), ctx, timeout=1800)
+
+    @tool("mission_file", "The mod's script (.cpp, .h) and cinematic (.txt) files, and Westwood's mission script "
+          "source to learn from (read only, names start with kit:, for example kit:Mission01.cpp). action: list; "
+          "search (text; kit true for Westwood's source); read (name, first_line, line_count); write (name, text: "
+          "the whole file).",
+          schema({"action": {"type": "string", "enum": ["list", "search", "read", "write"]},
+                  "name": {"type": "string"}, "text": {"type": "string"}, "kit": {"type": "boolean"},
+                  "first_line": {"type": "integer", "minimum": 1}, "line_count": {"type": "integer", "minimum": 1}},
+                 ["action"]), destructive=True)
+    def mission_file(self, args, ctx):
+        action = args["action"]
+        if action == "list":
+            return self.run("mission-files", ctx)
+        if action == "search":
+            return self.run("mission-file-search %s%s" % ("kit " if args.get("kit") else "",
+                                                          quote_token(args.get("text", ""))), ctx)
+        name = quote_token(args.get("name", ""))
+        if action == "read":
+            return self.run("mission-file-read %s %d %d" % (name, args.get("first_line", 1),
+                                                            args.get("line_count", 0)), ctx)
+        if "text" not in args:
+            raise ToolError("text is missing")
+        try:
+            data = args["text"].replace("\r\n", "\n").replace("\n", "\r\n").encode("latin-1")
+        except UnicodeEncodeError as error:
+            raise ToolError("the file can only hold Latin-1 text: %s" % error)
+        if not self.link.is_running():
+            self.link.start()
+        path = os.path.join(self.link.serve_out, "mission-file.tmp")
+        with open(path, "wb") as f:
+            f.write(data)
+        try:
+            return self.run("mission-file-write %s %s" % (name, quote_token(path)), ctx)
+        finally:
+            os.remove(path)
+
+    @tool("spawn_points", "A spawner's extra spawn points: list them, add one, move one or remove one (index from "
+          "the list).",
+          schema({"spawner": ID, "action": {"type": "string", "enum": ["list", "add", "move", "remove"]},
+                  "index": {"type": "integer", "minimum": 0}, "position": VEC, "heading_deg": NUM},
+                 ["spawner", "action"]))
+    def spawn_points(self, args, ctx):
+        action = args["action"]
+        spawner = quote_token(args["spawner"])
+        if action == "list":
+            return self.run("spawn-points " + spawner, ctx)
+        if action in ("move", "remove") and "index" not in args:
+            raise ToolError("index is missing")
+        if action in ("add", "move") and "position" not in args:
+            raise ToolError("position is missing")
+        command = "spawn-point-%s %s" % (action, spawner)
+        if action != "add":
+            command += " %d" % args["index"]
+        if action != "remove":
+            command += " %s %s" % (self.vec(args["position"], "position"),
+                                   number(args.get("heading_deg", 0), "heading_deg"))
+        return self.run(command, ctx)
+
+    @tool("string_voice", "The voice sound (a sound preset) and animation played with a string. Without sound and "
+          "animation it only shows them; sound \"none\" takes the voice off.",
+          schema({"string": {"type": ["integer", "string"]}, "sound": {"type": "string"},
+                  "animation": {"type": "string"}}, ["string"]), destructive=True)
+    def string_voice(self, args, ctx):
+        command = "string-voice " + quote_token(args["string"])
+        if "sound" in args or "animation" in args:
+            command += " " + quote_token(args.get("sound", "-"))
+        if "animation" in args:
+            command += " " + quote_token(args["animation"])
+        return self.run(command, ctx)
+
+
     MESH_VALUE = {"type": ["number", "string", "boolean", "array"]}
     MESH_REGION = {"type": "object", "additionalProperties": MESH_VALUE,
                    "description": "Where: {shape: box|zone|selection|cylinder|tube|profile|sphere|prism|path|inside|all, "
@@ -1502,8 +1843,23 @@ class CallContext:
         self.server.send({"jsonrpc": "2.0", "method": "notifications/progress", "params": params})
 
 
+    def ask(self, question, timeout=600):
+        """Asks the person through the client: True or False, or None when the client cannot ask."""
+        if not self.server.can_ask:
+            return None
+        reply = self.server.request("elicitation/create", {
+            "message": question, "requestedSchema": {"type": "object", "properties": {}}}, timeout, self.cancel)
+        if reply is None or "result" not in reply:
+            return False
+        return reply["result"].get("action") == "accept"
+
+
 class Server:
+    can_ask = False
+
     def __init__(self, config):
+        self.asked = {}
+        self.asked_lock = threading.Lock()
         self.link = EditorLink(config)
         self.tools = Tools(self.link)
         self.by_name = {t["name"]: t for t in TOOLS}
@@ -1519,6 +1875,20 @@ class Server:
         with self.out_lock:
             sys.stdout.write(data + "\n")
             sys.stdout.flush()
+
+    def request(self, method, params, timeout, cancel):
+        """A request from us to the client; None when no answer came."""
+        waiting = [threading.Event(), None]
+        with self.asked_lock:
+            request_id = "ask-%d-%d" % (os.getpid(), int(time.time() * 1000))
+            self.asked[request_id] = waiting
+        self.send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+        deadline = time.time() + timeout
+        while not waiting[0].wait(0.2) and time.time() < deadline and not cancel.is_set():
+            pass
+        with self.asked_lock:
+            self.asked.pop(request_id, None)
+        return waiting[1]
 
     def reply(self, request_id, result=None, error=None):
         message = {"jsonrpc": "2.0", "id": request_id}
@@ -1561,7 +1931,16 @@ class Server:
         request_id = message.get("id")
         params = message.get("params") or {}
 
+        if method is None:
+            with self.asked_lock:
+                waiting = self.asked.get(request_id) if isinstance(request_id, str) else None
+            if waiting is not None:
+                waiting[1] = message
+                waiting[0].set()
+            return
+
         if method == "initialize":
+            self.can_ask = "elicitation" in (params.get("capabilities") or {})
             wanted = params.get("protocolVersion")
             version = wanted if wanted in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
             self.reply(request_id, {
@@ -1571,7 +1950,8 @@ class Server:
                 "instructions": "Drives the Renegade Level Editor. Open a level with level_open first. Objects "
                                 "are addressed by node ID. Object edits undo with undo, preset edits with "
                                 "preset_undo. Nothing is written to disk until level_save, level_save_copy, "
-                                "presets_save or an export."})
+                                "presets_save or an export (temporary presets and imported files are written "
+                                "at once). New permanent presets need presets_save as well as level_save."})
         elif method == "ping":
             self.reply(request_id, {})
         elif method == "tools/list":

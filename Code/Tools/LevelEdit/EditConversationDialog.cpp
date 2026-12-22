@@ -20,6 +20,7 @@
 //
 
 #include "stdafx.h"
+#include "uiscale.h"
 #include "leveledit.h"
 #include "editconversationdialog.h"
 #include "conversation.h"
@@ -168,7 +169,7 @@ EditConversationDialogClass::OnInitDialog (void)
 		//
 		//	Put the "visible" icon into the checkbox control
 		//
-		icon = (HICON)::LoadImage (::AfxGetResourceHandle (), MAKEINTRESOURCE (IDI_EYE2), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
+		icon = (HICON)::LoadImage (::AfxGetResourceHandle (), MAKEINTRESOURCE (IDI_EYE2), IMAGE_ICON, Ui_Scale (16), Ui_Scale (16), LR_DEFAULTCOLOR);
 		SendDlgItemMessage (ORATOR_CTRLS[index].check_id, BM_SETIMAGE, IMAGE_ICON, (LPARAM)icon);
 		SendDlgItemMessage (ORATOR_CTRLS[index].check_id, BM_SETCHECK, (WPARAM)TRUE);
 
@@ -234,7 +235,7 @@ EditConversationDialogClass::OnInitDialog (void)
 	//
 	//	Configure the "lock" checkbox
 	//
-	HICON lock_icon = (HICON)::LoadImage (::AfxGetResourceHandle (), MAKEINTRESOURCE (IDI_LOCK), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
+	HICON lock_icon = (HICON)::LoadImage (::AfxGetResourceHandle (), MAKEINTRESOURCE (IDI_LOCK), IMAGE_ICON, Ui_Scale (16), Ui_Scale (16), LR_DEFAULTCOLOR);
 	SendDlgItemMessage (IDC_LOCKED_CHECK, BM_SETIMAGE, (WPARAM)IMAGE_ICON, (LPARAM)lock_icon);
 	SendDlgItemMessage (IDC_LOCKED_CHECK, BM_SETCHECK, (WPARAM)is_locked);
 

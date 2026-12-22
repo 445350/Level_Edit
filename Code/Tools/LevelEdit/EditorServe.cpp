@@ -4,6 +4,7 @@
 
 #include "stdafx.h"
 #include "editorserve.h"
+#include "editorpresetcommands.h"
 #include "editorservetools.h"
 #include "editorbatch.h"
 #include "editorcommands.h"
@@ -19,6 +20,7 @@
 #include "utils.h"
 #include "mousemgr.h"
 #include "vischeck.h"
+#include "editorstandindevice.h"
 #include "definition.h"
 #include "definitionmgr.h"
 #include "definitionfactory.h"
@@ -806,47 +808,47 @@ Find_Parameter (DefinitionClass *definition, const std::string &name_or_index, i
 }
 
 
-struct PresetEditStruct
+bool
+Preset_Get_Definition_Id (ParameterClass *parameter, int &id)
 {
-	uint32		PresetId;
-	int			Index;
-	std::string	OldValue;
-	std::string	NewValue;
-};
+	return Get_Definition_Id (parameter, id);
+}
 
-static std::vector<PresetEditStruct>	PresetUndo;
-static std::vector<PresetEditStruct>	PresetRedo;
-
-
-static bool
-Apply_Preset_Value (uint32 preset_id, int index, const std::string &value, std::string &error)
+bool
+Preset_Set_Definition_Id (ParameterClass *parameter, int id)
 {
-	PresetClass *preset = PresetMgrClass::Find_Preset (preset_id);
-	if (preset == NULL || preset->Get_Definition () == NULL) {
-		error = "the preset no longer exists";
-		return false;
-	}
-	DefinitionClass *definition = preset->Get_Definition ();
-	if (index < 0 || index >= definition->Get_Parameter_Count ()) {
-		error = "the parameter no longer exists";
-		return false;
-	}
-	ParameterClass *parameter = definition->Lock_Parameter (index);
-	bool ok = (parameter != NULL) && Text_To_Parameter (parameter, value, error);
-	definition->Unlock_Parameter (index);
-	if (!ok) {
-		return false;
-	}
+	return Set_Definition_Id (parameter, id);
+}
 
-	if (preset->Get_IsTemporary ()) {
-		PresetMgrClass::Set_Presets_Dirty ();
-	} else {
-		PresetMgrClass::Add_Dirty_Preset (preset->Get_ID ());
-		PresetMgrClass::Set_Presets_Dirty ();
-	}
-	NodeMgrClass::Reload_Nodes (preset);
-	::Set_Modified (true);
-	return true;
+bool
+Preset_Parameter_To_Text (ParameterClass *parameter, std::string &text)
+{
+	return Parameter_To_Text (parameter, text);
+}
+
+bool
+Preset_Text_To_Parameter (ParameterClass *parameter, const std::string &text, std::string &error)
+{
+	return Text_To_Parameter (parameter, text, error);
+}
+
+void
+Preset_Parameter_Json (JsonWriterClass &json, int index, ParameterClass *parameter)
+{
+	Parameter_Json (json, index, parameter);
+	return ;
+}
+
+const char *
+Preset_Parameter_Type_Name (ParameterClass *parameter)
+{
+	return Parameter_Type_Name (parameter->Get_Type ());
+}
+
+const char *
+Preset_Class_Name (uint32 class_id)
+{
+	return Class_Name (class_id);
 }
 
 
@@ -1013,12 +1015,19 @@ EditorServeClass::Run_Extra_Command (const std::vector<std::string> &tokens, std
 	}
 	size_t argc = tokens.size () - 1;
 
+	bool preset_ok = EditorPreset_Run_Command (tokens, result, error, handled);
+	if (handled) {
+		return preset_ok;
+	}
+	handled = true;
+
 	if (command == "status") {
 		CLevelEditDoc *doc = ::Get_Current_Document ();
 		JsonWriterClass json;
 		json.Begin_Object ();
 		json.Unsigned ("pid", ::GetCurrentProcessId ());
 		json.Bool ("serving", Serving);
+		json.Bool ("view_3d", !EditorStandInDeviceClass::Is_Waiting ());
 		json.String ("level", (doc != NULL) ? (LPCTSTR)doc->GetPathName () : "");
 		json.Bool ("modified", (doc != NULL) && (doc->IsModified () != FALSE));
 		if (::Get_Scene_Editor () != NULL) {
@@ -1026,11 +1035,17 @@ EditorServeClass::Run_Extra_Command (const std::vector<std::string> &tokens, std
 			json.Integer ("undo_steps", undo_mgr.Get_Possible_Undo_Count ());
 			json.Integer ("redo_steps", undo_mgr.Get_Possible_Redo_Count ());
 		}
-		json.Integer ("preset_undo_steps", (int)PresetUndo.size ());
-		json.Integer ("preset_redo_steps", (int)PresetRedo.size ());
+		json.Integer ("preset_undo_steps", Preset_Undo_Count ());
+		json.Integer ("preset_redo_steps", Preset_Redo_Count ());
 		json.Bool ("presets_changed", PresetMgrClass::Are_Presets_Dirty ());
 		if (::Get_Mouse_Mgr () != NULL) {
 			json.Integer ("mouse_mode", (int)::Get_Mouse_Mgr ()->Get_Mouse_Mode ());
+		}
+		if (::Get_Camera_Mgr () != NULL && ::Get_Camera_Mgr ()->Get_Camera () != NULL) {
+			Matrix3D camera_tm = ::Get_Camera_Mgr ()->Get_Camera ()->Get_Transform ();
+			json.Vector ("camera_position", camera_tm.Get_Translation ());
+			json.Vector ("camera_direction", -camera_tm.Get_Z_Vector ());
+			json.Vector ("camera_up", camera_tm.Get_Y_Vector ());
 		}
 		json.End_Object ();
 		result = json.Get_Text ();
@@ -1132,84 +1147,7 @@ EditorServeClass::Run_Extra_Command (const std::vector<std::string> &tokens, std
 			definition->Unlock_Parameter (index);
 		}
 		json.End_Array ();
-		json.End_Object ();
-		result = json.Get_Text ();
-		return true;
-	}
-
-	if (command == "set-preset") {
-		if (argc < 3) {
-			error = "usage: set-preset <preset> <parameter name or index> <value...>";
-			return false;
-		}
-		PresetClass *preset = EditorCommandsClass::Find_Preset (tokens[1].c_str ());
-		if (preset == NULL || preset->Get_Definition () == NULL) {
-			error = "no preset with name or ID " + tokens[1];
-			return false;
-		}
-		std::string value = tokens[3];
-		for (size_t index = 4; index < tokens.size (); index ++) {
-			value += " " + tokens[index];
-		}
-
-		int index = -1;
-		DefinitionClass *definition = preset->Get_Definition ();
-		ParameterClass *parameter = Find_Parameter (definition, tokens[2], index);
-		if (parameter == NULL) {
-			error = (index == -2) ? "several parameters are called " + tokens[2] + "; give its index (see preset)" :
-											"the preset has no parameter " + tokens[2];
-			return false;
-		}
-		std::string old_value;
-		bool editable = Parameter_To_Text (parameter, old_value);
-		definition->Unlock_Parameter (index);
-		if (!editable) {
-			error = std::string ("parameters of type ") + Parameter_Type_Name (parameter->Get_Type ()) + " cannot be set yet";
-			return false;
-		}
-
-		if (!Apply_Preset_Value (preset->Get_ID (), index, value, error)) {
-			return false;
-		}
-
-		parameter = definition->Lock_Parameter (index);
-		std::string new_value;
-		Parameter_To_Text (parameter, new_value);
-		JsonWriterClass json;
-		Parameter_Json (json, index, parameter);
-		definition->Unlock_Parameter (index);
-
-		PresetEditStruct edit;
-		edit.PresetId	= preset->Get_ID ();
-		edit.Index		= index;
-		edit.OldValue	= old_value;
-		edit.NewValue	= new_value;
-		PresetUndo.push_back (edit);
-		PresetRedo.clear ();
-		result = json.Get_Text ();
-		return true;
-	}
-
-	if (command == "preset-undo" || command == "preset-redo") {
-		bool undo = (command == "preset-undo");
-		std::vector<PresetEditStruct> &from = undo ? PresetUndo : PresetRedo;
-		std::vector<PresetEditStruct> &to = undo ? PresetRedo : PresetUndo;
-		if (from.empty ()) {
-			error = undo ? "there is no preset change to undo" : "there is no preset change to redo";
-			return false;
-		}
-		PresetEditStruct edit = from.back ();
-		if (!Apply_Preset_Value (edit.PresetId, edit.Index, undo ? edit.OldValue : edit.NewValue, error)) {
-			return false;
-		}
-		from.pop_back ();
-		to.push_back (edit);
-
-		JsonWriterClass json;
-		json.Begin_Object ();
-		json.Unsigned ("preset_id", edit.PresetId);
-		json.Integer ("index", edit.Index);
-		json.String ("value", (undo ? edit.OldValue : edit.NewValue).c_str ());
+		Preset_Physics_Json (json, preset);
 		json.End_Object ();
 		result = json.Get_Text ();
 		return true;
