@@ -13,7 +13,7 @@ LEVELEDIT_DATA, LEVELEDIT_PACKAGE, LEVELEDIT_THREADS, LEVELEDIT_WORKDIR.
 
 The editor is started on the first tool call that needs it (or by
 editor_start): minimised, without taking the focus, muted, at below-normal
-priority, and never while the game is running.
+priority. It can run while the game is running.
 """
 
 import argparse
@@ -21,7 +21,6 @@ import base64
 import json
 import os
 import queue
-import re
 import subprocess
 import sys
 import threading
@@ -31,7 +30,6 @@ import traceback
 SERVER_NAME = "renegade-leveledit"
 SERVER_VERSION = "0.1.0"
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
-GAME_PROCESS = re.compile(r"^game\d*\.exe$", re.IGNORECASE)
 
 
 class ToolError(Exception):
@@ -42,21 +40,6 @@ def log(text):
     sys.stderr.write("[leveledit-mcp] %s\n" % text)
     sys.stderr.flush()
 
-
-
-def running_game_processes():
-    """Names of running Renegade game processes (game.exe, game2.exe, ...)."""
-    try:
-        output = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True,
-                                timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
-    except (OSError, subprocess.SubprocessError):
-        return []
-    names = set()
-    for line in output.splitlines():
-        name = line.split(",", 1)[0].strip('"')
-        if GAME_PROCESS.match(name):
-            names.add(name)
-    return sorted(names)
 
 
 def quote_token(value):
@@ -93,11 +76,6 @@ class EditorLink:
         if self.is_running():
             return self.status_text()
         self.stop()
-
-        games = running_game_processes()
-        if games:
-            raise ToolError("The game is running (%s), so the Level Editor was not started. "
-                            "Try again once the game has closed." % ", ".join(games))
 
         exe = self.config.exe
         if not exe or not os.path.isfile(exe):
@@ -321,7 +299,7 @@ class Tools:
         return self.link.call(command, timeout=timeout, progress=progress, cancel=cancel)
 
 
-    @tool("editor_start", "Start the Level Editor (minimised, muted, no focus). Refuses while the game runs. "
+    @tool("editor_start", "Start the Level Editor (minimised, muted, no focus). Works while the game runs. "
           "Optional: a mod package name and a thread count for pathfind and VIS.",
           schema({"package": {"type": "string"}, "threads": {"type": "integer", "minimum": 1}}))
     def editor_start(self, args, ctx):
@@ -447,6 +425,17 @@ class Tools:
           schema({"id": {"type": ["integer", "string"]}}, ["id"]), read_only=True)
     def object_get(self, args, ctx):
         return self.run("describe " + quote_token(args["id"]), ctx)
+
+    @tool("object_footprint",
+          "A building's or model's outline on the ground, measured from its geometry (instant, no picture): center, "
+          "size [long side, short side, height], long_axis, the 4 corners, base_z and top_z, each side's outward "
+          "direction and middle point, and the doors with the side they are on. front is the entrance side (the "
+          "vehicle door for factories, otherwise the side with the most doors; front.why says \"unsure\" when two "
+          "sides have as many doors, and front is null for terrain). Use this, not render_view, to find "
+          "which way a building faces, where its corners or entrance are, or how big it is.",
+          schema({"id": {"type": ["integer", "string"]}}, ["id"]), read_only=True)
+    def object_footprint(self, args, ctx):
+        return self.run("footprint " + quote_token(args["id"]), ctx)
 
     @tool("object_place", "Place a preset (name or ID) at x y z with an optional heading in degrees. Undoable.",
           schema({"preset": {"type": ["string", "integer"]}, "x": NUM, "y": NUM, "z": NUM, "heading_deg": NUM},
@@ -1389,6 +1378,108 @@ class Tools:
           destructive=True)
     def conversation_delete(self, args, ctx):
         return self.run("conversation-delete " + quote_token(args["id"]), ctx)
+
+
+    MESH_VALUE = {"type": ["number", "string", "boolean", "array"]}
+    MESH_REGION = {"type": "object", "additionalProperties": MESH_VALUE,
+                   "description": "Where: {shape: box|zone|selection|cylinder|tube|profile|sphere|prism|path|inside|all, "
+                                  "plus that shape's values, e.g. min/max, center/size/heading, zone, radius/height, "
+                                  "from/to, points, waypath, width. inside: a building's rooms, "
+                                  "solid=<its meshes>, solid_proxies=<interior proxies>}"}
+    MESH_ARGS = {"type": "object", "additionalProperties": MESH_VALUE,
+                 "description": "The command's key=value settings (see mesh_history action=help). [x,y,z] becomes "
+                                "x,y,z; [[x,y],[x,y]] becomes x,y;x,y; text such as \"TERR*,!ROCK*\" is passed as it is."}
+
+    @staticmethod
+    def mesh_value(value, key):
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if isinstance(value, (int, float)):
+            return repr(value) if isinstance(value, float) else str(value)
+        if isinstance(value, str):
+            return value
+        if isinstance(value, list):
+            parts = []
+            for item in value:
+                if isinstance(item, list):
+                    parts.append(",".join(Tools.mesh_value(v, key) for v in item))
+                else:
+                    parts.append(Tools.mesh_value(item, key))
+            sep = ";" if value and isinstance(value[0], list) else ","
+            return sep.join(parts)
+        raise ToolError("%s: settings must be numbers, text, true/false or lists" % key)
+
+    def mesh_line(self, command, settings):
+        line = "mesh-" + command
+        for key, value in settings:
+            if any(ch in key for ch in ' \t="'):
+                raise ToolError("bad setting name %r" % key)
+            line += " " + quote_token("%s=%s" % (key, self.mesh_value(value, key)))
+        return line
+
+    @tool("mesh_open", "Open a .w3d model for editing with the mesh tools: node = a terrain object's id (its model, "
+          "in world coordinates), or file = a .w3d path (relative to the mod folder; mix files are searched too), "
+          "or model = a model name placed in the level. One model is open at a time.",
+          schema({"node": ID, "file": {"type": "string"}, "model": {"type": "string"},
+                  "placement": {"type": "boolean"}, "discard": {"type": "boolean"}}))
+    def mesh_open(self, args, ctx):
+        return self.run(self.mesh_line("open", args.items()), ctx)
+
+    @tool("mesh_edit", "Change the open model; it shows in the editor at once and mesh_history can undo it. "
+          "command: cut, crop, split (into=NAME), delete-faces, subdivide (edge=), deform (op=move|raise|flatten|"
+          "ramp|follow|smooth|noise|scale|rotate|terrace|drape|snap, falloff=), add (type=grid|box|wall|ramp|plane|"
+          "prism|cylinder|tube|road, texture=), paint (color=), uv, import (file=, meshes=, to=, heading=; "
+          "replace=OLD* swaps a building in place; proxies=), delete-proxies (name=), rename, model-rename, delete, duplicate, "
+          "transform, flags, texture, merge, normals. New terrain: add type=grid, shape it with deform, join it to "
+          "the old ground with deform op=drape onto=<meshes>. To open a building's lower floors: cut with region "
+          "{shape: inside, solid: <building meshes>, solid_proxies: <interior proxies>} removes ground only inside its rooms.",
+          schema({"command": {"type": "string", "enum": ["cut", "crop", "split", "delete-faces", "subdivide",
+                                                         "deform", "add", "paint", "uv", "import", "delete-proxies", "rename",
+                                                         "model-rename", "delete", "duplicate", "transform",
+                                                         "flags", "texture", "merge", "normals"]},
+                  "meshes": {"type": "string", "description": "which meshes, e.g. TERR*,!ROCK* (default all)"},
+                  "region": MESH_REGION, "args": MESH_ARGS, "apply": {"type": "boolean"}}, ["command"]))
+    def mesh_edit(self, args, ctx):
+        return self.run(self.mesh_line(args["command"], self.mesh_settings(args)), ctx)
+
+    @tool("mesh_query", "Read the open model: info (meshes, triangles, textures, collision), height (ground z at "
+          "x,y), raycast (from, to), vertices (in a region), check (degenerate triangles, open edges), proxies "
+          "(interiors, doors and VIS the model places), inside (is x,y,z in the rooms of solid=/solid_proxies=).",
+          schema({"command": {"type": "string", "enum": ["info", "height", "raycast", "vertices", "check", "proxies", "inside"]},
+                  "meshes": {"type": "string"}, "region": MESH_REGION, "args": MESH_ARGS}, ["command"]),
+          read_only=True)
+    def mesh_query(self, args, ctx):
+        return self.run(self.mesh_line(args["command"], self.mesh_settings(args)), ctx)
+
+    def mesh_settings(self, args):
+        settings = []
+        for key, value in args.items():
+            if key == "command":
+                continue
+            if key in ("region", "args"):
+                if not isinstance(value, dict):
+                    raise ToolError("%s must be an object" % key)
+                settings.extend(value.items())
+            else:
+                settings.append((key, value))
+        return settings
+
+    @tool("mesh_history", "The open model: undo/redo (steps), apply (show it in the editor now), status, close "
+          "(discard=true drops unsaved changes and shows the saved file again), help (every mesh command and "
+          "setting).",
+          schema({"action": {"type": "string", "enum": ["undo", "redo", "apply", "status", "close", "help"]},
+                  "steps": {"type": "integer", "minimum": 1}, "discard": {"type": "boolean"}}, ["action"]))
+    def mesh_history(self, args, ctx):
+        settings = [(k, v) for k, v in args.items() if k != "action"]
+        return self.run(self.mesh_line(args["action"], settings), ctx)
+
+    @tool("mesh_save", "Write the open model to its .w3d (or to file). rename = a new model name (the file becomes "
+          "<name>.w3d unless file is given). The first overwrite keeps the original as .orig. Regenerate "
+          "pathfind and VIS after terrain changes.",
+          schema({"file": {"type": "string"}, "rename": {"type": "string"}, "backup": {"type": "boolean"}}),
+          destructive=True)
+    def mesh_save(self, args, ctx):
+        return self.run(self.mesh_line("save", args.items()), ctx)
 
 
 class CallContext:

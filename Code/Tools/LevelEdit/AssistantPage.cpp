@@ -8,6 +8,9 @@
 #include "utils.h"
 #include <map>
 #include <stdio.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <commdlg.h>
 
 using namespace AssistantNet;
 
@@ -367,7 +370,9 @@ private:
 enum
 {
 	IDC_A_CONNECTION = 3001, IDC_A_SETTINGS, IDC_A_TRANSCRIPT, IDC_A_CONTEXT, IDC_A_UNDO, IDC_A_NEW,
-	IDC_A_INPUT, IDC_A_SEND, IDC_A_STOP, IDC_A_STATUS
+	IDC_A_INPUT, IDC_A_SEND, IDC_A_STOP, IDC_A_STATUS, IDC_A_ATTACH,
+	IDC_A_CHIP = 3050,
+	IDC_A_CHIP_LAST = IDC_A_CHIP + ASSISTANT_MAX_ATTACHMENTS - 1
 };
 
 enum
@@ -405,6 +410,7 @@ AssistantPageClass::AssistantPageClass (CWnd *parent_wnd)
 		TestKeyGiven (false),
 		TestStarted (0),
 		TestUndoBeforeKeys (0),
+		TestMessage (1),
 		LastKind (0)
 {
 	for (int index = 1; index < __argc - 1; index ++) {
@@ -445,6 +451,7 @@ AssistantPageClass::OnInitDialog (void)
 		{ L"EDIT",		ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, IDC_A_INPUT, L"" },
 		{ L"BUTTON",	BS_PUSHBUTTON | WS_TABSTOP, 0, IDC_A_SEND, L"Send" },
 		{ L"BUTTON",	BS_PUSHBUTTON | WS_TABSTOP, 0, IDC_A_STOP, L"Stop" },
+		{ L"BUTTON",	BS_PUSHBUTTON | WS_TABSTOP, 0, IDC_A_ATTACH, L"Attach..." },
 		{ L"STATIC",	SS_LEFT | SS_ENDELLIPSIS | SS_NOPREFIX, 0, IDC_A_STATUS, L"" },
 	};
 	for (int index = 0; index < (int)(sizeof (controls) / sizeof (controls[0])); index ++) {
@@ -452,6 +459,12 @@ AssistantPageClass::OnInitDialog (void)
 			controls[index].style | WS_CHILD | WS_VISIBLE, 0, 0, 10, 10, m_hWnd, (HMENU)(INT_PTR)controls[index].id, instance, NULL);
 		::SendMessage (wnd, WM_SETFONT, (WPARAM)font, FALSE);
 	}
+	for (int index = 0; index < ASSISTANT_MAX_ATTACHMENTS; index ++) {
+		HWND wnd = ::CreateWindowExW (0, L"BUTTON", L"", BS_OWNERDRAW | WS_TABSTOP | WS_CHILD, 0, 0, 10, 10, m_hWnd,
+			(HMENU)(INT_PTR)(IDC_A_CHIP + index), instance, NULL);
+		::SendMessage (wnd, WM_SETFONT, (WPARAM)font, FALSE);
+	}
+	DragAcceptFiles (TRUE);
 	::SendMessage (Control (IDC_A_TRANSCRIPT), EM_SETLIMITTEXT, 0, 0);
 	::SendMessage (Control (IDC_A_INPUT), EM_SETLIMITTEXT, 0, 0);
 	::CheckDlgButton (m_hWnd, IDC_A_CONTEXT, Settings.ShareContext ? BST_CHECKED : BST_UNCHECKED);
@@ -459,7 +472,8 @@ AssistantPageClass::OnInitDialog (void)
 	Fill_Connections ();
 	Append (L"Ask for changes to the open level, for example: \"put a GDI guard tower at each corner of the "
 		L"selected building\" or \"which spawners are below the terrain?\". The assistant edits the level with the "
-		L"editor's own commands; Ctrl+Z or Undo reply takes its changes back.\r\n\r\n");
+		L"editor's own commands; Ctrl+Z or Undo reply takes its changes back.\r\n\r\n"
+		L"To add pictures, Word, PDF or text files, use Attach, drop them here, or paste a screenshot into the message.\r\n\r\n");
 	Update_Buttons ();
 	Update_Idle_Status ();
 	Layout ();
@@ -516,10 +530,26 @@ AssistantPageClass::Layout (void)
 	bottom -= 16 + margin;
 	::MoveWindow (Control (IDC_A_SEND), margin, bottom - row, button, row, TRUE);
 	::MoveWindow (Control (IDC_A_STOP), margin * 2 + button, bottom - row, button, row, TRUE);
+	::MoveWindow (Control (IDC_A_ATTACH), width - margin - button, bottom - row, button, row, TRUE);
 	bottom -= row + margin;
 	int input_height = 70;
 	::MoveWindow (Control (IDC_A_INPUT), margin, bottom - input_height, inner, input_height, TRUE);
 	bottom -= input_height + margin;
+
+	int count = (int)Attachments.size ();
+	if (count > 0) {
+		const int chip = 30;
+		int per_row = (inner + margin) / (140 + margin);
+		per_row = (per_row < 1) ? 1 : per_row;
+		int rows = (count + per_row - 1) / per_row;
+		int chip_width = (inner + margin) / per_row - margin;
+		int chips_top = bottom - rows * (chip + 2) + 2;
+		for (int index = 0; index < count; index ++) {
+			::MoveWindow (Control (IDC_A_CHIP + index), margin + (index % per_row) * (chip_width + margin),
+				chips_top + (index / per_row) * (chip + 2), chip_width, chip, TRUE);
+		}
+		bottom = chips_top - margin;
+	}
 	::MoveWindow (Control (IDC_A_CONTEXT), margin, bottom - row, inner - (button + margin) * 2, row, TRUE);
 	::MoveWindow (Control (IDC_A_UNDO), width - margin - button * 2 - margin, bottom - row, button, row, TRUE);
 	::MoveWindow (Control (IDC_A_NEW), width - margin - button, bottom - row, button, row, TRUE);
@@ -650,7 +680,8 @@ UINT __cdecl
 AssistantPageClass::Worker_Proc (LPVOID param)
 {
 	AssistantPageClass *page = (AssistantPageClass *)param;
-	page->Agent.Run_Turn (page->TurnConnection, page->TurnKey, page->TurnSteps, page->TurnText, *page);
+	page->Agent.Run_Turn (page->TurnConnection, page->TurnKey, page->TurnSteps, page->TurnText,
+		page->TurnAttachments, *page);
 	if (page->Closing == 0) {
 		::PostMessage (page->m_hWnd, WM_ASSIST_DONE, 0, 0);
 	}
@@ -695,6 +726,17 @@ AssistantPageClass::WindowProc (UINT message, WPARAM wParam, LPARAM lParam)
 			return 0;
 		}
 
+		case WM_DROPFILES:
+			Add_Drop ((HDROP)wParam);
+			return 0;
+
+		case WM_DRAWITEM:
+			if (wParam >= IDC_A_CHIP && wParam <= IDC_A_CHIP_LAST) {
+				Draw_Attachment (*(const DRAWITEMSTRUCT *)lParam);
+				return TRUE;
+			}
+			break;
+
 		case WM_TIMER:
 			if (wParam == 1) {
 				CLevelEditDoc *doc = ::Get_Current_Document ();
@@ -715,10 +757,11 @@ AssistantPageClass::WindowProc (UINT message, WPARAM wParam, LPARAM lParam)
 				Worker = NULL;
 			}
 			::InterlockedExchange (&Busy, 0);
+			TurnAttachments.clear ();
 			AssistantToolsClass::Undo_Counts (UndoAfter, PresetUndoAfter);
 			Update_Buttons ();
 			Update_Idle_Status ();
-			if (!TestSpec.empty ()) {
+			if (!TestSpec.empty () && !Test_Next_Message ()) {
 				Test_Finish ();
 			}
 			return 0;
@@ -733,7 +776,14 @@ AssistantPageClass::OnCommand (WPARAM wParam, LPARAM lParam)
 {
 	int id = LOWORD (wParam);
 	int code = HIWORD (wParam);
+	if (id >= IDC_A_CHIP && id <= IDC_A_CHIP_LAST) {
+		if (code == BN_CLICKED) {
+			Remove_Attachment (id - IDC_A_CHIP);
+		}
+		return TRUE;
+	}
 	switch (id) {
+		case IDC_A_ATTACH:	if (code == BN_CLICKED) { On_Attach (); }	return TRUE;
 		case IDC_A_SEND:		if (code == BN_CLICKED) { On_Send (); }		return TRUE;
 		case IDC_A_STOP:		if (code == BN_CLICKED) { On_Stop (); }		return TRUE;
 		case IDC_A_UNDO:		if (code == BN_CLICKED) { On_Undo_Reply (); }	return TRUE;
@@ -781,6 +831,10 @@ AssistantPageClass::PreTranslateMessage (MSG *msg)
 				::SendMessage (msg->hwnd, EM_SETSEL, 0, -1);
 				return TRUE;
 			}
+			if (msg->message == WM_KEYDOWN && msg->hwnd == input &&
+				 ((control && msg->wParam == 'V') || (shift && msg->wParam == VK_INSERT)) && Paste_Attachments ()) {
+				return TRUE;
+			}
 			if (msg->message == WM_KEYDOWN && msg->wParam == VK_TAB) {
 				return CDialog::PreTranslateMessage (msg);
 			}
@@ -797,14 +851,86 @@ AssistantPageClass::PreTranslateMessage (MSG *msg)
 
 
 void
+AssistantPageClass::Not_Sent (const std::string &reason)
+{
+	Append_Utf8 ('n', reason);
+	if (!TestSpec.empty ()) {
+		PostMessage (WM_ASSIST_DONE);
+	}
+	return ;
+}
+
+
+void
 AssistantPageClass::On_Send (void)
 {
 	if (Busy != 0) {
 		return ;
 	}
 	std::string text = Trim (Get_Text_Utf8 (Control (IDC_A_INPUT)));
-	if (text.empty ()) {
+	if (text.empty () && Attachments.empty ()) {
 		return ;
+	}
+
+	bool pictures = false;
+	std::string shown = text;
+	std::string notes;
+	const AssistantConnection &current = Settings.Current ();
+	bool pdf_pages = Assistant_Pdf_Way (current) == PDF_PAGES;
+	for (size_t index = 0; index < Attachments.size (); index ++) {
+		const AssistantAttachment &attachment = Attachments[index];
+		pictures = pictures || attachment.IsImage;
+		shown += (shown.empty () ? "[attached: " : "\n[attached: ") + attachment.Name;
+		if (attachment.IsImage) {
+			char size[64];
+			::sprintf (size, ", %d x %d", attachment.SourceWidth, attachment.SourceHeight);
+			shown += size;
+		} else if (attachment.IsPdf && attachment.Pages > 0) {
+			char size[64];
+			::sprintf (size, ", %d page%s", attachment.Pages, (attachment.Pages == 1) ? "" : "s");
+			shown += size;
+		}
+		shown += "]";
+
+		if (attachment.IsPdf && pdf_pages) {
+			if (!current.Vision || attachment.Pictures.empty ()) {
+				Not_Sent ("Not sent: " + current.Title + " cannot read PDFs" + (current.Vision ?
+					", and the pages could not be turned into pictures. Choose another service or remove " :
+					". It can get the pages as pictures if its model can see them: then tick \"The model can see pictures\" in "
+					"Settings. Otherwise choose another service or remove ") + attachment.Name + ".");
+				return ;
+			}
+			if ((int)attachment.Pictures.size () < attachment.Pages) {
+				char line[128];
+				::sprintf (line, " as pictures. Only the first %d of its %d pages were sent.", (int)attachment.Pictures.size (), attachment.Pages);
+				notes += (notes.empty () ? "" : "\n") + current.Title + " takes " + attachment.Name + line;
+			}
+		}
+		if (attachment.IsWord && ((!current.Vision && !attachment.Pictures.empty ()) || attachment.PicturesLeftOut > 0)) {
+			notes += (notes.empty () ? "" : "\n") + ((!current.Vision && !attachment.Pictures.empty ()) ?
+				"Only the text of " + attachment.Name + " was sent, because the model is set as one that cannot see pictures." :
+				"Some pictures in " + attachment.Name + " could not be included.");
+		}
+	}
+	if (pictures && !Settings.Current ().Vision) {
+		Not_Sent ("Not sent: " + Settings.Current ().Title + " is set as a model that cannot see pictures. If it can, "
+			"tick \"The model can see pictures\" in Settings. Otherwise choose another service or remove the pictures.");
+		return ;
+	}
+
+	std::vector<AssistantPart> parts;
+	Assistant_Parts (Attachments, current, parts);
+	size_t bytes = 0;
+	for (size_t index = 0; index < parts.size (); index ++) {
+		bytes += parts[index].Base64.size ();
+	}
+	if (parts.size () > 20 || bytes > 19000000) {
+		Not_Sent ((parts.size () > 20) ? "Not sent: that is more than 20 pictures and PDF pages for one message. Remove some and send them later." :
+			"Not sent: the attachments are too large together (about 14 MB is the limit). Remove some and send them later.");
+		return ;
+	}
+	if (text.empty ()) {
+		text = "(No message, only the attachments.)";
 	}
 
 	TurnConnection = Settings.Current ();
@@ -817,8 +943,13 @@ AssistantPageClass::On_Send (void)
 	TurnSteps = Settings.MaxSteps;
 	TurnText = Settings.ShareContext ? AssistantToolsClass::Editor_Context () + text : text;
 
+	Take_Attachments (TurnAttachments);
+
 	::SetWindowTextW (Control (IDC_A_INPUT), L"");
-	Append_Utf8 ('u', text);
+	Append_Utf8 ('u', shown);
+	if (!notes.empty ()) {
+		Append_Utf8 ('n', notes);
+	}
 
 	AssistantToolsClass::Undo_Counts (UndoBefore, PresetUndoBefore);
 	UndoAfter = UndoBefore;
@@ -920,6 +1051,229 @@ AssistantPageClass::On_Settings (void)
 
 
 void
+AssistantPageClass::On_Attach (void)
+{
+	std::vector<wchar_t> names (32768, L'\0');
+	OPENFILENAMEW dialog = { 0 };
+	dialog.lStructSize = sizeof (dialog);
+	dialog.hwndOwner = ::GetAncestor (m_hWnd, GA_ROOT);
+	dialog.lpstrFilter = L"Pictures and documents\0*.docx;*.docm;*.doc;*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.tga;*.dds;*.txt;*.log;*.ini;*.csv;*.json;*.xml;*.md;*.cpp;*.h\0"
+		L"Pictures\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.tga;*.dds\0Word and PDF\0*.docx;*.docm;*.doc;*.pdf\0All files\0*.*\0";
+	dialog.lpstrFile = &names[0];
+	dialog.nMaxFile = (DWORD)names.size ();
+	dialog.lpstrTitle = L"Attach pictures or documents";
+	dialog.Flags = OFN_EXPLORER | OFN_ALLOWMULTISELECT | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+	if (!::GetOpenFileNameW (&dialog)) {
+		return ;
+	}
+
+	std::vector<std::wstring> paths;
+	std::wstring first = &names[0];
+	const wchar_t *next = &names[0] + first.size () + 1;
+	if (*next == 0) {
+		paths.push_back (first);
+	}
+	for (; *next != 0; next += ::wcslen (next) + 1) {
+		paths.push_back (first + ((first[first.size () - 1] == L'\\') ? L"" : L"\\") + next);
+	}
+	Add_Files (paths);
+	return ;
+}
+
+
+void
+AssistantPageClass::Add_Files (const std::vector<std::wstring> &paths)
+{
+	CWaitCursor wait;
+	for (size_t index = 0; index < paths.size (); index ++) {
+		AssistantAttachment attachment;
+		HBITMAP thumbnail = NULL;
+		std::string error;
+		if (!Assistant_Load_Attachment (paths[index], attachment, thumbnail, error)) {
+			Append_Utf8 ('n', "Could not attach " + attachment.Name + ": " + error + ".");
+		} else if (!Add_Attachment (attachment, thumbnail)) {
+			break;
+		}
+	}
+	::SetFocus (Control (IDC_A_INPUT));
+	return ;
+}
+
+
+void
+AssistantPageClass::Add_Drop (HDROP drop)
+{
+	std::vector<std::wstring> paths;
+	UINT count = ::DragQueryFileW (drop, 0xFFFFFFFF, NULL, 0);
+	for (UINT index = 0; index < count; index ++) {
+		std::vector<wchar_t> path (::DragQueryFileW (drop, index, NULL, 0) + 1);
+		::DragQueryFileW (drop, index, &path[0], (UINT)path.size ());
+		paths.push_back (&path[0]);
+	}
+	::DragFinish (drop);
+	Add_Files (paths);
+	return ;
+}
+
+
+bool
+AssistantPageClass::Paste_Attachments (void)
+{
+	bool files = ::IsClipboardFormatAvailable (CF_HDROP) != FALSE;
+	if (!files && (::IsClipboardFormatAvailable (CF_UNICODETEXT) || !::IsClipboardFormatAvailable (CF_BITMAP))) {
+		return false;
+	}
+	if (!::OpenClipboard (m_hWnd)) {
+		return false;
+	}
+
+	std::vector<std::wstring> paths;
+	AssistantAttachment attachment;
+	HBITMAP thumbnail = NULL;
+	std::string error;
+	bool picture = false;
+	if (files) {
+		HDROP drop = (HDROP)::GetClipboardData (CF_HDROP);
+		UINT count = (drop != NULL) ? ::DragQueryFileW (drop, 0xFFFFFFFF, NULL, 0) : 0;
+		for (UINT index = 0; index < count; index ++) {
+			std::vector<wchar_t> path (::DragQueryFileW (drop, index, NULL, 0) + 1);
+			::DragQueryFileW (drop, index, &path[0], (UINT)path.size ());
+			paths.push_back (&path[0]);
+		}
+	} else {
+		HBITMAP bitmap = (HBITMAP)::GetClipboardData (CF_BITMAP);
+		picture = bitmap != NULL && Assistant_Attach_Bitmap (bitmap, "pasted picture", attachment, thumbnail, error);
+	}
+	::CloseClipboard ();
+
+	if (files) {
+		Add_Files (paths);
+	} else if (picture) {
+		Add_Attachment (attachment, thumbnail);
+	} else {
+		Append_Utf8 ('n', "Could not paste: " + (error.empty () ? std::string ("the clipboard could not be read") : error) + ".");
+	}
+	return true;
+}
+
+
+bool
+AssistantPageClass::Add_Attachment (const AssistantAttachment &attachment, HBITMAP thumbnail)
+{
+	if (Attachments.size () >= ASSISTANT_MAX_ATTACHMENTS) {
+		if (thumbnail != NULL) {
+			::DeleteObject (thumbnail);
+		}
+		char text[96];
+		::sprintf (text, "A message can have up to %d attachments; the rest were left out.", (int)ASSISTANT_MAX_ATTACHMENTS);
+		Append_Utf8 ('n', text);
+		return false;
+	}
+	Attachments.push_back (attachment);
+	Thumbnails.push_back (thumbnail);
+	Update_Attachments ();
+	return true;
+}
+
+
+void
+AssistantPageClass::Remove_Attachment (int index)
+{
+	if (index < 0 || index >= (int)Attachments.size ()) {
+		return ;
+	}
+	if (Thumbnails[index] != NULL) {
+		::DeleteObject (Thumbnails[index]);
+	}
+	Attachments.erase (Attachments.begin () + index);
+	Thumbnails.erase (Thumbnails.begin () + index);
+	Update_Attachments ();
+	::SetFocus (Control (IDC_A_INPUT));
+	return ;
+}
+
+
+void
+AssistantPageClass::Take_Attachments (std::vector<AssistantAttachment> &attachments)
+{
+	attachments.clear ();
+	attachments.swap (Attachments);
+	for (size_t index = 0; index < Thumbnails.size (); index ++) {
+		if (Thumbnails[index] != NULL) {
+			::DeleteObject (Thumbnails[index]);
+		}
+	}
+	Thumbnails.clear ();
+	Update_Attachments ();
+	return ;
+}
+
+
+void
+AssistantPageClass::Update_Attachments (void)
+{
+	for (int index = 0; index < ASSISTANT_MAX_ATTACHMENTS; index ++) {
+		HWND chip = Control (IDC_A_CHIP + index);
+		bool used = index < (int)Attachments.size ();
+		if (used) {
+			Set_Text_Utf8 (chip, "Remove " + Attachments[index].Name);
+		}
+		::ShowWindow (chip, used ? SW_SHOWNA : SW_HIDE);
+	}
+	Layout ();
+	::InvalidateRect (m_hWnd, NULL, TRUE);
+	return ;
+}
+
+
+void
+AssistantPageClass::Draw_Attachment (const DRAWITEMSTRUCT &draw)
+{
+	int index = (int)draw.CtlID - IDC_A_CHIP;
+	if (index < 0 || index >= (int)Attachments.size ()) {
+		return ;
+	}
+	RECT rect = draw.rcItem;
+	bool pressed = (draw.itemState & ODS_SELECTED) != 0;
+	::FillRect (draw.hDC, &rect, ::GetSysColorBrush (pressed ? COLOR_BTNFACE : COLOR_WINDOW));
+	::FrameRect (draw.hDC, &rect, ::GetSysColorBrush (COLOR_BTNSHADOW));
+	if (draw.itemState & ODS_FOCUS) {
+		RECT focus = rect;
+		::InflateRect (&focus, -1, -1);
+		::DrawFocusRect (draw.hDC, &focus);
+	}
+
+	int left = rect.left + 2;
+	int middle = (rect.top + rect.bottom) / 2;
+	HGDIOBJ old_font = ::SelectObject (draw.hDC, (HFONT)::SendMessage (draw.hwndItem, WM_GETFONT, 0, 0));
+	::SetBkMode (draw.hDC, TRANSPARENT);
+	::SetTextColor (draw.hDC, ::GetSysColor (COLOR_WINDOWTEXT));
+
+	RECT box = { left, middle - ASSISTANT_THUMB_SIZE / 2, left + ASSISTANT_THUMB_SIZE, middle + ASSISTANT_THUMB_SIZE / 2 };
+	if (Thumbnails[index] != NULL) {
+		BITMAP info = { 0 };
+		::GetObject (Thumbnails[index], sizeof (info), &info);
+		HDC dc = ::CreateCompatibleDC (draw.hDC);
+		HGDIOBJ old = ::SelectObject (dc, Thumbnails[index]);
+		::BitBlt (draw.hDC, left + (ASSISTANT_THUMB_SIZE - info.bmWidth) / 2, middle - info.bmHeight / 2,
+			info.bmWidth, info.bmHeight, dc, 0, 0, SRCCOPY);
+		::SelectObject (dc, old);
+		::DeleteDC (dc);
+	} else {
+		::DrawTextW (draw.hDC, Attachments[index].IsImage ? L"img" : Attachments[index].IsPdf ? L"pdf" : Attachments[index].IsWord ? L"doc" : L"txt", -1, &box, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+	}
+
+	RECT cross = { rect.right - 18, rect.top, rect.right - 2, rect.bottom };
+	::DrawTextW (draw.hDC, L"\x00D7", 1, &cross, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+	RECT name = { box.right + 4, rect.top, cross.left - 2, rect.bottom };
+	::DrawTextW (draw.hDC, Utf8_To_Wide (Attachments[index].Name).c_str (), -1, &name,
+		DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+	::SelectObject (draw.hDC, old_font);
+	return ;
+}
+
+
+void
 AssistantPageClass::Wait_For_Worker (DWORD timeout_ms)
 {
 	if (Worker == NULL) {
@@ -947,6 +1301,13 @@ AssistantPageClass::OnDestroy (void)
 	Agent.Cancel ();
 	Wait_For_Worker (10000);
 	Ssh_Close ();
+	for (size_t index = 0; index < Thumbnails.size (); index ++) {
+		if (Thumbnails[index] != NULL) {
+			::DeleteObject (Thumbnails[index]);
+		}
+	}
+	Thumbnails.clear ();
+	Attachments.clear ();
 	CDialog::OnDestroy ();
 	return ;
 }
@@ -1059,11 +1420,23 @@ AssistantPageClass::Test_Start (void)
 		Test_Log (line);
 	}
 
+	if (!Spec (TestSpec, "attach", "").empty ()) {
+		Test_Attach ();
+	}
+
 	std::string message = Spec (TestSpec, "message", "");
 	if (message.empty ()) {
 		Test_Finish ();
 		return ;
 	}
+	Test_Send (message);
+	return ;
+}
+
+
+void
+AssistantPageClass::Test_Send (const std::string &message)
+{
 	TestStarted = ::GetTickCount ();
 	std::string result;
 	std::string error;
@@ -1082,6 +1455,83 @@ AssistantPageClass::Test_Start (void)
 	::SendMessage (input, EM_SETSEL, length, length);
 	::PostMessage (input, WM_KEYDOWN, VK_DELETE, 0);
 	::PostMessage (input, WM_KEYDOWN, VK_RETURN, 0);
+	return ;
+}
+
+
+bool
+AssistantPageClass::Test_Next_Message (void)
+{
+	std::string message = Spec (TestSpec, "message2", "");
+	if (TestMessage != 1 || message.empty ()) {
+		return false;
+	}
+	TestMessage = 2;
+	Test_Send (message);
+	return true;
+}
+
+
+void
+AssistantPageClass::Test_Attach (void)
+{
+	std::wstring list = Utf8_To_Wide (Spec (TestSpec, "attach", ""));
+	size_t wanted = 1 - ::atoi (Spec (TestSpec, "attach_refused", "0").c_str ());
+	for (size_t index = 0; index < list.size (); index ++) {
+		if (list[index] == L'|') {
+			list[index] = L'\0';
+			wanted ++;
+		}
+	}
+	list.append (2, L'\0');
+	HGLOBAL memory = ::GlobalAlloc (GHND, sizeof (DROPFILES) + list.size () * sizeof (wchar_t));
+	DROPFILES *files = (DROPFILES *)::GlobalLock (memory);
+	files->pFiles = sizeof (DROPFILES);
+	files->fWide = TRUE;
+	::memcpy (files + 1, list.data (), list.size () * sizeof (wchar_t));
+	::GlobalUnlock (memory);
+	::SendMessage (m_hWnd, WM_DROPFILES, (WPARAM)memory, 0);
+
+	char text[256];
+	::sprintf (text, "%s attached %u of %u files", (Attachments.size () == wanted) ? "PASS" : "FAIL", (unsigned)Attachments.size (),
+		(unsigned)wanted);
+	Test_Log (text);
+	for (size_t index = 0; index < Attachments.size (); index ++) {
+		const AssistantAttachment &attachment = Attachments[index];
+		::sprintf (text, ": %s %dx%d sent as %dx%d, %u characters, thumbnail %s", !attachment.MediaType.empty () ? attachment.MediaType.c_str () : attachment.IsWord ? "word" : "text",
+			attachment.SourceWidth, attachment.SourceHeight, attachment.Width, attachment.Height,
+			(unsigned)(!attachment.MediaType.empty () ? attachment.Base64.size () : attachment.Text.size ()), (Thumbnails[index] != NULL) ? "yes" : "no");
+		Test_Log ("  " + attachment.Name + text);
+		if (attachment.IsPdf || attachment.IsWord) {
+			::sprintf (text, "    %d pages, %d pictures, %d left out", attachment.Pages, (int)attachment.Pictures.size (), attachment.PicturesLeftOut);
+			Test_Log (text);
+		}
+	}
+
+	{
+		HDC screen = ::GetDC (NULL);
+		HBITMAP bitmap = ::CreateCompatibleBitmap (screen, 64, 48);
+		::ReleaseDC (NULL, screen);
+		AssistantAttachment attachment;
+		HBITMAP thumbnail = NULL;
+		std::string error;
+		size_t before = Attachments.size ();
+		bool ok = Assistant_Attach_Bitmap (bitmap, "pasted picture", attachment, thumbnail, error) &&
+					 attachment.Width == 64 && attachment.Height == 48 && attachment.MediaType == "image/png";
+		::DeleteObject (bitmap);
+		ok = ok && Add_Attachment (attachment, thumbnail) && Attachments.size () == before + 1;
+		if (ok) {
+			::SendMessage (m_hWnd, WM_COMMAND, MAKEWPARAM (IDC_A_CHIP + (int)before, BN_CLICKED),
+				(LPARAM)Control (IDC_A_CHIP + (int)before));
+		}
+		ok = ok && Attachments.size () == before;
+		Test_Log (std::string (ok ? "PASS" : "FAIL") + " bitmap attached and removed " + error);
+	}
+
+	if (!Spec (TestSpec, "attach_screenshot", "").empty ()) {
+		Test_Show_Page ();
+		Test_Screenshot (Spec (TestSpec, "attach_screenshot", ""));
+	}
 	return ;
 }
 
@@ -1133,6 +1583,8 @@ AssistantPageClass::Test_Screenshot (const std::string &path)
 	}
 	HWND frame = main->m_hWnd;
 	main->RedrawWindow (NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+	::GdiFlush ();
+	::Sleep (250);
 	RECT rect;
 	::GetWindowRect (frame, &rect);
 	int width = rect.right - rect.left;

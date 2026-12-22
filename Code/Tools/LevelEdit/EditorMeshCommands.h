@@ -1,0 +1,32 @@
+// Renegade Level Editor rebuild. Licensed under the GNU GPL v3 with the additional
+// terms in LICENSE.md, like the rest of the Command & Conquer Renegade source.
+
+#if defined(_MSC_VER)
+#pragma once
+#endif
+
+#ifndef __EDITOR_MESH_COMMANDS_H
+#define __EDITOR_MESH_COMMANDS_H
+
+#include <string>
+#include <vector>
+
+bool	EditorMesh_Run_Command (const std::vector<std::string> &tokens, std::string &result, std::string &error, bool &handled);
+
+bool	EditorMesh_Run_Line (const char *line, std::string &result, std::string &error);
+
+bool			EditorMesh_Is_Open (void);
+std::string	EditorMesh_Model_Name (void);
+bool			EditorMesh_Can_Undo (void);
+bool			EditorMesh_Can_Redo (void);
+bool			EditorMesh_Is_Modified (void);
+
+#define EDITOR_MESH_FIRST_ID		34523
+class CCmdUI;
+void	EditorMesh_Ensure_Menu (void);
+bool	EditorMesh_On_Command (unsigned int id);
+bool	EditorMesh_On_Update_Command (CCmdUI *cmd_ui);
+
+const char *	EditorMesh_Help_Text (void);
+
+#endif

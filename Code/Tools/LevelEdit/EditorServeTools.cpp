@@ -5,6 +5,7 @@
 #include "stdafx.h"
 #include "editorservetools.h"
 #include "editorterraincommands.h"
+#include "editormeshcommands.h"
 #include "editorbatch.h"
 #include "editorcommands.h"
 #include "editorsafety.h"
@@ -52,6 +53,7 @@
 #include "lightsolvecontext.h"
 #include "light.h"
 #include "vissectorstats.h"
+#include "vistable.h"
 #include "visoptprogress.h"
 #include "backgroundmgr.h"
 #include "weathermgr.h"
@@ -65,6 +67,8 @@
 #include "playertype.h"
 #include "rendobj.h"
 #include "staticphys.h"
+#include "physcoltest.h"
+#include "collisiongroups.h"
 #include "wwphysids.h"
 #include "persistfactory.h"
 #include "lightnode.h"
@@ -1993,7 +1997,11 @@ Run_More_Commands (const std::vector<std::string> &tokens, std::string &result, 
 		return true;
 	}
 
-	return EditorTerrain_Run_Command (tokens, result, error, handled);
+	bool terrain_ok = EditorTerrain_Run_Command (tokens, result, error, handled);
+	if (handled) {
+		return terrain_ok;
+	}
+	return EditorMesh_Run_Command (tokens, result, error, handled);
 }
 
 
@@ -3069,6 +3077,72 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 		json.End_Array ();
 		json.End_Object ();
 		result = json.Get_Text ();
+		return true;
+	}
+
+	if (command == "collision-ray") {
+		Vector3 start, end;
+		if (!Need_Level (error) || argc != 7 || !Parse_Vector (tokens, 1, start) || !Parse_Vector (tokens, 4, end) ||
+			(!Is (tokens[7], "vehicle") && !Is (tokens[7], "infantry"))) {
+			error = error.empty () ? "usage: collision-ray <start x y z> <end x y z> <vehicle|infantry>" : error;
+			return false;
+		}
+		int type = COLLISION_TYPE_PHYSICAL | (Is (tokens[7], "vehicle") ? COLLISION_TYPE_VEHICLE : 0);
+		CastResultStruct hit;
+		LineSegClass ray (start, end);
+		PhysRayCollisionTestClass test (ray, &hit, GAME_COLLISION_GROUP, type);
+		test.CheckDynamicObjs = false;
+		scene->Cast_Ray (test);
+		RenderObjClass *model = (test.CollidedPhysObj != NULL) ? test.CollidedPhysObj->Peek_Model () : NULL;
+		JsonWriterClass json;
+		json.Begin_Object ();
+		json.Bool ("hit", hit.Fraction < 1.0F);
+		json.Bool ("start_bad", hit.StartBad);
+		json.Number ("fraction", hit.Fraction);
+		json.String ("model", model != NULL ? model->Get_Name () : "");
+		json.End_Object ();
+		result = json.Get_Text ();
+		return true;
+	}
+
+	if (command == "vis-force-model" || command == "vis-check-model") {
+		if (!Need_Level (error) || argc != 1 || tokens[1].empty ()) {
+			error = error.empty () ? ("usage: " + command + " <model name prefix>") : error;
+			return false;
+		}
+		std::vector<int> ids;
+		RefPhysListIterator iterator = scene->Get_Static_Object_Iterator ();
+		for (iterator.First (); !iterator.Is_Done (); iterator.Next ()) {
+			PhysClass *object = iterator.Peek_Obj ();
+			RenderObjClass *model = object->Peek_Model ();
+			if (model != NULL && ::_strnicmp (model->Get_Name (), tokens[1].c_str (), tokens[1].length ()) == 0) {
+				int id = object->Get_Vis_Object_ID ();
+				if (id > 0 && id < scene->Get_Vis_Table_Size ()) ids.push_back (id);
+			}
+		}
+		if (ids.empty ()) {
+			error = "no static visibility objects matched that prefix";
+			return false;
+		}
+		if (command == "vis-force-model") {
+			if (scene->Force_Vis_Object_IDs (&ids[0], (int)ids.size ()) == 0) { error = "no visibility tables exist"; return false; }
+			::Set_Modified (true);
+		}
+		int sectors = 0;
+		int missing = 0;
+		for (int sector = 0; sector < scene->Get_Vis_Table_Count (); sector ++) {
+			VisTableClass *table = scene->Get_Vis_Table (sector);
+			if (table == NULL) continue;
+			sectors ++;
+			for (size_t index = 0; index < ids.size (); index ++) {
+				if (!table->Get_Bit (ids[index])) missing ++;
+			}
+			table->Release_Ref ();
+		}
+		if (sectors == 0) { error = "no visibility tables exist"; return false; }
+		char result_text[160];
+		::sprintf (result_text, "{\"objects\":%d,\"sectors\":%d,\"missing_bits\":%d}", (int)ids.size (), sectors, missing);
+		result = result_text;
 		return true;
 	}
 

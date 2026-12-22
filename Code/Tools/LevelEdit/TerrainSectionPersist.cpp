@@ -102,7 +102,7 @@ TerrainSectionPersistClass::~TerrainSectionPersistClass (void)
 //
 //////////////////////////////////////////////////////////////////////////////
 void
-TerrainSectionPersistClass::Apply (NodeClass *node)
+TerrainSectionPersistClass::Apply (NodeClass *node, const Matrix3D *restore_tm)
 {
 	SANITY_CHECK (node != NULL)
 	{
@@ -119,7 +119,7 @@ TerrainSectionPersistClass::Apply (NodeClass *node)
 	//	Assign the other IDs (these differ based on type)
 	//
 	if (node->Get_Type () == NODE_TYPE_TERRAIN) {		
-		m_TerrainSectionInfo.Assign_Section_IDs (reinterpret_cast<TerrainNodeClass *>(node));
+		m_TerrainSectionInfo.Assign_Section_IDs (reinterpret_cast<TerrainNodeClass *>(node), restore_tm);
 	} else {
 		
 		//
@@ -446,49 +446,68 @@ TerrainSectionPersistListClass::Initialize_Virgin_Sections (void)
 //
 ////////////////////////////////////////////////////////////////
 void
-TerrainSectionPersistListClass::Assign_Section_IDs (TerrainNodeClass *node)
+TerrainSectionPersistListClass::Assign_Section_IDs (TerrainNodeClass *node, const Matrix3D *restore_tm)
 {
 	m_VirginSections = node->m_Sections;
 
-	for (int index = 0; index < Count (); index ++) {
-		TerrainSectionPersistClass *persist_obj = (*this)[index];
-		
-		//
-		//	Try to match this ID up with 
-		//
-		bool found = false;
-		for (int node_index = 0; node_index < m_VirginSections.Count () && !found; node_index ++) {
-			NodeClass *sub_node = m_VirginSections[node_index];
+	//
+	//
+	int count = Count ();
+	bool *matched = new bool[count + 1];
+	for (int index = 0; index < count; index ++) {
+		matched[index] = false;
+	}
 
-			StringClass model_name = sub_node->Get_Model_Name ();
+	int first_pass = (restore_tm != NULL && *restore_tm != Matrix3D::Identity) ? 0 : 1;
+	for (int pass = first_pass; pass < 2; pass ++) {
+		for (index = 0; index < count; index ++) {
+			TerrainSectionPersistClass *persist_obj = (*this)[index];
 
 			//
-			//	Do the types match up?
 			//
-			if (	sub_node->Get_Preset_ID () == persist_obj->Get_Def_ID () &&
-					::lstrcmpi (model_name, persist_obj->Get_Name ()) == 0)
-			{				
-				//
-				//	Do the positions match up?
-				//
-				const Vector3 &pos = sub_node->Get_Position ();
-				float delta = (pos - persist_obj->Get_Position ()).Length2 ();
-				if (delta < 1.0F) {
+			for (int node_index = 0; node_index < m_VirginSections.Count () && !matched[index]; node_index ++) {
+				NodeClass *sub_node = m_VirginSections[node_index];
 
+				StringClass model_name = sub_node->Get_Model_Name ();
+
+				//
+				//	Do the types match up?
+				//
+				if (	sub_node->Get_Preset_ID () == persist_obj->Get_Def_ID () &&
+						::lstrcmpi (model_name, persist_obj->Get_Name ()) == 0)
+				{
 					//
-					//	Success! Assign the ID(s)
+					//	Do the positions match up?
 					//
-					persist_obj->Apply (sub_node);
-					m_VirginSections.Delete (node_index);
-					found = true;
+					Vector3 pos = sub_node->Get_Position ();
+					if (pass == 0) {
+						pos = (*restore_tm) * pos;
+					}
+					float delta = (pos - persist_obj->Get_Position ()).Length2 ();
+					if (delta < 1.0F) {
+
+						//
+						//	Success! Assign the ID(s)
+						//
+						persist_obj->Apply (sub_node, restore_tm);
+						m_VirginSections.Delete (node_index);
+						matched[index] = true;
+					}
 				}
 			}
 		}
+	}
+
+	for (index = 0; index < count; index ++) {
+		TerrainSectionPersistClass *persist_obj = (*this)[index];
+
+		//
+		//
 
 		//
 		//	Warn the user
 		//
-		if (!found) {
+		if (!matched[index]) {
 			
 			CString message;
 			message.Format (	"Unable to match static ID %d (%s) with a terrain section!\r\n",
@@ -499,5 +518,6 @@ TerrainSectionPersistListClass::Assign_Section_IDs (TerrainNodeClass *node)
 		}		
 	}
 
+	delete [] matched;
 	return ;
 }

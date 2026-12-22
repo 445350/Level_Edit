@@ -64,6 +64,8 @@
 #include <unordered_map>
 #include <algorithm>
 
+static const size_t MAX_SPECULATED_READS = 16384;
+
 
 //////////////////////////////////////////////////////////////////////////
 //	Local Prototypes
@@ -1530,7 +1532,18 @@ PathfindSectorBuilderClass::Move_Dir (FloodfillBoxClass *start_box, PATHFIND_DIR
 			unsigned seq = new_cell->Get_Grid_Seq ();
 			if (search.Stamps[seq] != search.Stamp) {
 				search.Stamps[seq] = search.Stamp;
-				search.Reads->push_back (new_cell);
+
+				//
+				//
+				if(search.Reads->size () >= MAX_SPECULATED_READS)
+				{
+					search.Mismatch = true;
+					search.Reads = NULL;
+				}
+				else
+				{
+					search.Reads->push_back (new_cell);
+				}
 			}
 		}
 		search.Watcher.Add_Lower_Bound (new_cell->Get_Min_Z_Pos ());
@@ -1975,6 +1988,10 @@ PathfindSectorBuilderClass::Speculate_Perimeters (FloodfillBoxClass *first_box)
 		}
 		result.ReadMin		= read_min;
 		result.ReadMax		= read_max;
+		if(result.Mismatch)
+		{
+			std::vector<FloodfillBoxClass *> ().swap (result.Reads);
+		}
 		search.Reads		= NULL;
 		search.Speculative	= false;
 	});

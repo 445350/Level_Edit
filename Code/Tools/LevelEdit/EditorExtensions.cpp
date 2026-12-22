@@ -3,6 +3,7 @@
 
 
 #include "stdafx.h"
+#include "editormeshcommands.h"
 #include "editorextensions.h"
 #include "editorsafety.h"
 #include "editorcommands.h"
@@ -1084,6 +1085,7 @@ Editor_Extensions_On_Idle (void)
 	_running = true;
 
 	EditorServeClass::On_Idle ();
+	EditorMesh_Ensure_Menu ();
 
 	if (EditorBatchClass::Is_Pending ()) {
 		EditorBatchClass::Run_Pending ();
@@ -1247,7 +1249,9 @@ Editor_Extensions_On_Command (UINT id)
 		}
 
 		default:
-			Editor_Features_On_Command (id);
+			if (!EditorMesh_On_Command (id)) {
+				Editor_Features_On_Command (id);
+			}
 			break;
 	}
 
@@ -1285,7 +1289,7 @@ Editor_Extensions_On_Update_Command (CCmdUI *cmd_ui)
 			break;
 
 		default:
-			if (!Editor_Features_On_Update_Command (cmd_ui)) {
+			if (!EditorMesh_On_Update_Command (cmd_ui) && !Editor_Features_On_Update_Command (cmd_ui)) {
 				cmd_ui->Enable (TRUE);
 			}
 			break;

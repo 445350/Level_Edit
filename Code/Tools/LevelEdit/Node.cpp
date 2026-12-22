@@ -652,6 +652,7 @@ NodeClass::Load_Variables (ChunkLoadClass &cload)
 					}
 				}
 			}
+			break;
 
 			case VARID_VISSECTORID:
 			{

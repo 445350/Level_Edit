@@ -255,11 +255,14 @@ Write_Text (HANDLE file, const char *text)
 }
 
 
+static DWORD	CrashThreadId		= 0;
+static HANDLE	CrashThreadHandle	= NULL;
+
 static void
 Write_Stack (HANDLE file, EXCEPTION_POINTERS *info)
 {
 	HANDLE process = ::GetCurrentProcess ();
-	HANDLE thread = ::GetCurrentThread ();
+	HANDLE thread = (CrashThreadHandle != NULL) ? CrashThreadHandle : ::GetCurrentThread ();
 	::SymSetOptions (SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES | SYMOPT_UNDNAME);
 	bool own_symbols = (::SymInitialize (process, NULL, TRUE) != FALSE);
 
@@ -312,6 +315,13 @@ Write_Stack (HANDLE file, EXCEPTION_POINTERS *info)
 }
 
 
+static DWORD WINAPI
+Crash_Report_Thread (LPVOID info)
+{
+	return (DWORD)EditorSafetyClass::Write_Crash_Report_Now ((EXCEPTION_POINTERS *)info);
+}
+
+
 LONG
 EditorSafetyClass::Write_Crash_Report (EXCEPTION_POINTERS *info)
 {
@@ -321,6 +331,25 @@ EditorSafetyClass::Write_Crash_Report (EXCEPTION_POINTERS *info)
 		return EXCEPTION_CONTINUE_SEARCH;
 	}
 
+	CrashThreadId = ::GetCurrentThreadId ();
+	::DuplicateHandle (::GetCurrentProcess (), ::GetCurrentThread (), ::GetCurrentProcess (),
+		&CrashThreadHandle, 0, FALSE, DUPLICATE_SAME_ACCESS);
+	HANDLE worker = ::CreateThread (NULL, 1024 * 1024, Crash_Report_Thread, info, 0, NULL);
+	if (worker == NULL)
+	{
+		return Write_Crash_Report_Now (info);
+	}
+	::WaitForSingleObject (worker, INFINITE);
+	DWORD result = (DWORD)EXCEPTION_EXECUTE_HANDLER;
+	::GetExitCodeThread (worker, &result);
+	::CloseHandle (worker);
+	return (LONG)result;
+}
+
+
+LONG
+EditorSafetyClass::Write_Crash_Report_Now (EXCEPTION_POINTERS *info)
+{
 	SYSTEMTIME now;
 	::GetLocalTime (&now);
 	char base[MAX_PATH];
@@ -336,7 +365,7 @@ EditorSafetyClass::Write_Crash_Report (EXCEPTION_POINTERS *info)
 	HANDLE dump = ::CreateFile (dump_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (dump != INVALID_HANDLE_VALUE) {
 		MINIDUMP_EXCEPTION_INFORMATION exception_info;
-		exception_info.ThreadId				= ::GetCurrentThreadId ();
+		exception_info.ThreadId				= (CrashThreadId != 0) ? CrashThreadId : ::GetCurrentThreadId ();
 		exception_info.ExceptionPointers	= info;
 		exception_info.ClientPointers		= FALSE;
 		::MiniDumpWriteDump (::GetCurrentProcess (), ::GetCurrentProcessId (), dump,

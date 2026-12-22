@@ -806,6 +806,7 @@ public:
 	int							Allocate_Vis_Sector_ID(int count = 1);
 	int							Get_Vis_Table_Size(void);		// also max vis *object* ID and vis object count.
 	int							Get_Vis_Table_Count(void);		// also max vis *sector* ID and vis sector count.
+	int Force_Vis_Object_IDs(const int * ids, int count);
 
 	VisSampleClass				Update_Vis(const Matrix3D & camera,VisDirBitsType direction_bits = VIS_ALL);
 	VisSampleClass				Update_Vis(const Vector3 & sample_point,const Matrix3D & camera,VisDirBitsType direction_bits = VIS_ALL,CameraClass * alternate_camera = NULL,int user_vis_id = -1);

@@ -67,6 +67,7 @@ public:
 	static void			Set_Keep_Backups (bool onoff);
 
 	static LONG			Write_Crash_Report (EXCEPTION_POINTERS *info);
+	static LONG			Write_Crash_Report_Now (EXCEPTION_POINTERS *info);
 
 	static CString		Get_Last_Autosave_Path (void)	{ return AutosavePath; }
 

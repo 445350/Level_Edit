@@ -5,6 +5,7 @@
 #include "stdafx.h"
 #include "editorbatch.h"
 #include "editorcommands.h"
+#include "editorfootprint.h"
 #include "editorextensions.h"
 #include "editorserve.h"
 #include "editorfeatures.h"
@@ -477,7 +478,7 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 
 	if (command == "help") {
 		result = "\"commands: open, new, save, save-copy, export-game, export-json, export-pathfind, export-vis, "
-					"describe, list, place, waypath, move, set-position, rename, comment, delete, drop, select, undo, redo, "
+					"describe, footprint, list, place, waypath, move, set-position, rename, comment, delete, drop, select, undo, redo, "
 					"pathfind, vis, check, render, export-strings, import-strings, checkin, autosave, echo, "
 					"status, presets, preset, set-preset, preset-undo, preset-redo, save-presets, vis-check, bounds, missing-models, "
 					"group-create, group-select, group-delete, groups, raw-sectors, show-sectors, vis-camera, auto-view-distance, "
@@ -685,6 +686,27 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 		} else {
 			result = EditorCommandsClass::Describe_Level (false);
 		}
+		return true;
+	}
+
+	if (command == "footprint") {
+		if (!Need_Level (error)) {
+			return false;
+		}
+		if (argc < 1) {
+			error = "footprint needs an object ID or name";
+			return false;
+		}
+		NodeClass *node = Batch_Find_Node (tokens[1].c_str ());
+		if (node == NULL) {
+			error = "no object with ID or name " + tokens[1];
+			return false;
+		}
+		JsonWriterClass json;
+		if (!EditorFootprint_Describe (node, json, false, error)) {
+			return false;
+		}
+		result = json.Get_Text ();
 		return true;
 	}
 

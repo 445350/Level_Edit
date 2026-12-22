@@ -292,7 +292,11 @@ class AssistantProviderClass
 public:
 	AssistantProviderClass (void) : LastStatus (0) {}
 	virtual ~AssistantProviderClass (void) {}
-	virtual void	Add_User (const std::string &text) = 0;
+	virtual void	Add_User (const std::string &text, const std::vector<AssistantPart> &parts) = 0;
+
+	virtual void	Limit_Attached (int count) = 0;
+
+	int				Last_Status (void) const	{ return LastStatus; }
 	virtual bool	Send (HttpClass &http, const std::string &base_url, const AssistantConnection &connection,
 								const std::string &key, ReplyStruct &reply, std::string &error) = 0;
 	virtual void	Add_Results (const std::vector<AssistantToolResult> &results, bool vision) = 0;
@@ -341,6 +345,224 @@ Parse_Arguments (const std::string &text, AssistantToolCall &call)
 }
 
 
+static AJson
+Text_Part (const char *type, const std::string &text)
+{
+	AJson part = AJson::Make_Object ();
+	part.Set ("type", AJson::Make_String (type));
+	part.Set ("text", AJson::Make_String (text));
+	return part;
+}
+
+
+static AJson
+Anthropic_Image (const std::string &media_type, const std::string &base64)
+{
+	AJson source = AJson::Make_Object ();
+	source.Set ("type", AJson::Make_String ("base64"));
+	source.Set ("media_type", AJson::Make_String (media_type));
+	source.Set ("data", AJson::Make_String (base64));
+	AJson image = AJson::Make_Object ();
+	image.Set ("type", AJson::Make_String ("image"));
+	image.Set ("source", source);
+	return image;
+}
+
+
+static AJson
+Anthropic_Part (const AssistantPart &part)
+{
+	AJson block = Anthropic_Image (part.MediaType, part.Base64);
+	if (part.IsPdf) {
+		block.Set ("type", AJson::Make_String ("document"));
+	}
+	return block;
+}
+
+
+static std::string
+Data_Url (const AssistantPart &part)
+{
+	return "data:" + part.MediaType + ";base64," + part.Base64;
+}
+
+
+AssistantPdfWay
+Assistant_Pdf_Way (const AssistantConnection &connection)
+{
+	switch (connection.Protocol) {
+		case PROTOCOL_ANTHROPIC:
+		case PROTOCOL_OPENAI_RESPONSES:
+		case PROTOCOL_CLAUDE_CODE:
+			return PDF_WHOLE;
+	}
+	bool open_router = connection.Id == "openrouter" || connection.BaseUrl.find ("openrouter.ai/") != std::string::npos;
+	return open_router ? PDF_WHOLE_TEXT : PDF_PAGES;
+}
+
+
+void
+Assistant_Parts
+(
+	const std::vector<AssistantAttachment> &	attachments,
+	const AssistantConnection &					connection,
+	std::vector<AssistantPart> &					parts
+)
+{
+	parts.clear ();
+	for (size_t index = 0; index < attachments.size (); index ++) {
+		const AssistantAttachment &attachment = attachments[index];
+		bool whole_pdf = attachment.IsPdf && Assistant_Pdf_Way (connection) != PDF_PAGES;
+		if (attachment.IsImage || whole_pdf) {
+			AssistantPart part;
+			part.IsPdf = whole_pdf;
+			part.Name = attachment.Name;
+			part.MediaType = attachment.MediaType;
+			part.Base64 = attachment.Base64;
+			parts.push_back (part);
+		} else if (connection.Vision) {
+			for (size_t picture = 0; picture < attachment.Pictures.size (); picture ++) {
+				AssistantPart part;
+				part.IsPdf = false;
+				part.Name = attachment.Pictures[picture].Name;
+				part.MediaType = attachment.Pictures[picture].MediaType;
+				part.Base64 = attachment.Pictures[picture].Base64;
+				parts.push_back (part);
+			}
+		}
+	}
+	return ;
+}
+
+
+static std::string
+Attachment_Text (const std::vector<AssistantAttachment> &attachments, const AssistantConnection &connection)
+{
+	std::string text;
+	int pictures = 0;
+	for (size_t index = 0; index < attachments.size (); index ++) {
+		const AssistantAttachment &attachment = attachments[index];
+		std::string file = attachment.Path.empty () ? std::string () : " (file: " + attachment.Path + ")";
+		char line[160];
+		if (attachment.IsImage) {
+			::sprintf (line, "[Attached picture %d: ", ++ pictures);
+			text += line + attachment.Name;
+			::sprintf (line, ", %d x %d pixels", attachment.SourceWidth, attachment.SourceHeight);
+			text += line;
+			if (attachment.Width != attachment.SourceWidth || attachment.Height != attachment.SourceHeight) {
+				::sprintf (line, ", shown at %d x %d", attachment.Width, attachment.Height);
+				text += line;
+			}
+			text += file + "]\n";
+		} else if (attachment.IsPdf) {
+			text += "[Attached PDF: " + attachment.Name + file;
+			if (attachment.Pages > 0) {
+				::sprintf (line, ", %d page%s", attachment.Pages, (attachment.Pages == 1) ? "" : "s");
+				text += line;
+			}
+			AssistantPdfWay way = Assistant_Pdf_Way (connection);
+			if (way == PDF_WHOLE_TEXT) {
+				text += "; you may get only its text, without its pictures";
+			} else if (way == PDF_PAGES) {
+				int shown = (int)attachment.Pictures.size ();
+				::sprintf (line, "; pages 1 to %d are attached pictures %d to %d", shown, pictures + 1, pictures + shown);
+				text += line;
+				if (shown < attachment.Pages) {
+					text += ", the later pages are NOT included";
+				}
+				pictures += shown;
+			}
+			text += "]\n";
+		} else {
+			text += (attachment.IsWord ? "[Attached Word document: " : "[Attached file: ") + attachment.Name + file + "]\n" + attachment.Text + "\n";
+			for (size_t picture = 0; connection.Vision && picture < attachment.Pictures.size (); picture ++) {
+				::sprintf (line, "[Attached picture %d: ", ++ pictures);
+				text += line + attachment.Pictures[picture].Name + "]\n";
+			}
+			if (!connection.Vision && !attachment.Pictures.empty ()) {
+				text += "[The pictures in this document are not included, because this model cannot see pictures.]\n";
+			}
+			text += "[End of " + attachment.Name + "]\n";
+		}
+	}
+	return text.empty () ? text : "\n\n" + text;
+}
+
+
+enum { MAX_ATTACHED_KEPT = 20 };
+static const size_t	MAX_ATTACHED_BYTES = 20000000;
+static const char		RENDER_CAPTION[] = "The view rendered by render_view:";
+
+struct AttachedLimitStruct
+{
+	AttachedLimitStruct (int count) : Count (count), Bytes (MAX_ATTACHED_BYTES) {}
+	int		Count;
+	size_t	Bytes;
+};
+
+static size_t
+Text_Bytes (const AJson &value)
+{
+	size_t bytes = value.String.size ();
+	for (size_t index = 0; index < value.Items.size (); index ++) {
+		bytes += Text_Bytes (value.Items[index]);
+	}
+	for (size_t index = 0; index < value.Members.size (); index ++) {
+		bytes += Text_Bytes (value.Members[index].second);
+	}
+	return bytes;
+}
+
+static void
+Limit_Attached_In (AJson &content, const char *text_type, AttachedLimitStruct &limit)
+{
+	for (size_t index = content.Items.size (); index > 0; index --) {
+		AJson &item = content.Items[index - 1];
+		std::string type = item.Is_Object () ? item.Get_String ("type") : std::string ();
+		if (type != "image" && type != "image_url" && type != "input_image" &&
+			 type != "document" && type != "input_file" && type != "file") {
+			continue;
+		}
+		size_t bytes = Text_Bytes (item);
+		if (limit.Count > 0 && bytes <= limit.Bytes) {
+			limit.Count --;
+			limit.Bytes -= bytes;
+		} else {
+			limit.Count = 0;
+			item = Text_Part (text_type, "[a picture or PDF the user attached here is no longer in the conversation; ask for it again if you need it]");
+		}
+	}
+	return ;
+}
+
+
+static int
+Drop_Old_Images (AJson &value)
+{
+	int dropped = 0;
+	if (value.Is_Array ()) {
+		for (size_t index = 0; index < value.Items.size (); index ++) {
+			AJson &item = value.Items[index];
+			std::string type = item.Is_Object () ? item.Get_String ("type") : std::string ();
+			if (type == "image" || type == "image_url") {
+				AJson note = AJson::Make_Object ();
+				note.Set ("type", AJson::Make_String ("text"));
+				note.Set ("text", AJson::Make_String ("[an earlier render_view picture, left out to save tokens; render again if you need it]"));
+				item = note;
+				dropped ++;
+			} else {
+				dropped += Drop_Old_Images (item);
+			}
+		}
+	} else if (value.Is_Object ()) {
+		for (size_t index = 0; index < value.Members.size (); index ++) {
+			dropped += Drop_Old_Images (value.Members[index].second);
+		}
+	}
+	return dropped;
+}
+
+
 class AnthropicProviderClass : public AssistantProviderClass
 {
 public:
@@ -353,12 +575,31 @@ public:
 		std::string	Raw;
 	};
 
-	void Add_User (const std::string &text)
+	void Add_User (const std::string &text, const std::vector<AssistantPart> &parts)
 	{
-		AJson block = AJson::Make_Object ();
-		block.Set ("type", AJson::Make_String ("text"));
-		block.Set ("text", AJson::Make_String (text));
-		Append_User_Block (block);
+		for (size_t index = 0; index < Messages.size (); index ++) {
+			if (Messages[index].User) {
+				AJson &content = Messages[index].Content;
+				for (size_t block = 0; block < content.Items.size (); block ++) {
+					Drop_Old_Images (content.Items[block]);
+				}
+			}
+		}
+		for (size_t index = 0; index < parts.size (); index ++) {
+			Append_User_Block (Anthropic_Part (parts[index]));
+		}
+		Append_User_Block (Text_Part ("text", text));
+		Limit_Attached (MAX_ATTACHED_KEPT);
+	}
+
+	void Limit_Attached (int count)
+	{
+		AttachedLimitStruct limit (count);
+		for (size_t index = Messages.size (); index > 0; index --) {
+			if (Messages[index - 1].User) {
+				Limit_Attached_In (Messages[index - 1].Content, "text", limit);
+			}
+		}
 	}
 
 	void Add_Results (const std::vector<AssistantToolResult> &results, bool vision)
@@ -374,14 +615,7 @@ public:
 			text.Set ("text", AJson::Make_String (result.Text.empty () ? std::string ("ok") : result.Text));
 			content.Add (text);
 			if (vision && !result.ImageBase64.empty ()) {
-				AJson source = AJson::Make_Object ();
-				source.Set ("type", AJson::Make_String ("base64"));
-				source.Set ("media_type", AJson::Make_String ("image/jpeg"));
-				source.Set ("data", AJson::Make_String (result.ImageBase64));
-				AJson image = AJson::Make_Object ();
-				image.Set ("type", AJson::Make_String ("image"));
-				image.Set ("source", source);
-				content.Add (image);
+				content.Add (Anthropic_Image ("image/jpeg", result.ImageBase64));
 			}
 			AJson block = AJson::Make_Object ();
 			block.Set ("type", AJson::Make_String ("tool_result"));
@@ -517,12 +751,34 @@ class ResponsesProviderClass : public AssistantProviderClass
 public:
 	ResponsesProviderClass (void) { Tools = AssistantToolsClass::Responses_Tools ().Dump (); Pending = AJson::Make_Array (); }
 
-	void Add_User (const std::string &text)
+	void Add_User (const std::string &text, const std::vector<AssistantPart> &parts)
 	{
+		AJson content = AJson::Make_Array ();
+		content.Add (Text_Part ("input_text", text));
+		for (size_t index = 0; index < parts.size (); index ++) {
+			AJson part = AJson::Make_Object ();
+			part.Set ("type", AJson::Make_String (parts[index].IsPdf ? "input_file" : "input_image"));
+			if (parts[index].IsPdf) {
+				part.Set ("filename", AJson::Make_String (parts[index].Name));
+			}
+			part.Set (parts[index].IsPdf ? "file_data" : "image_url", AJson::Make_String (Data_Url (parts[index])));
+			content.Add (part);
+		}
 		AJson item = AJson::Make_Object ();
 		item.Set ("role", AJson::Make_String ("user"));
-		item.Set ("content", AJson::Make_String (text));
+		item.Set ("content", (content.Items.size () > 1) ? content : AJson::Make_String (text));
 		Pending.Add (item);
+	}
+
+	void Limit_Attached (int count)
+	{
+		AttachedLimitStruct limit (count);
+		for (size_t index = Pending.Items.size (); index > 0; index --) {
+			AJson *content = Pending.Items[index - 1].Get ("content");
+			if (content != NULL && content->Is_Array ()) {
+				Limit_Attached_In (*content, "input_text", limit);
+			}
+		}
 	}
 
 	void Add_Results (const std::vector<AssistantToolResult> &results, bool vision)
@@ -546,7 +802,7 @@ public:
 		if (!images.Items.empty ()) {
 			AJson text = AJson::Make_Object ();
 			text.Set ("type", AJson::Make_String ("input_text"));
-			text.Set ("text", AJson::Make_String ("The view rendered by render_view:"));
+			text.Set ("text", AJson::Make_String (RENDER_CAPTION));
 			AJson content = AJson::Make_Array ();
 			content.Add (text);
 			for (size_t index = 0; index < images.Items.size (); index ++) {
@@ -643,12 +899,44 @@ public:
 		Messages.Add (system);
 	}
 
-	void Add_User (const std::string &text)
+	void Add_User (const std::string &text, const std::vector<AssistantPart> &parts)
 	{
+		for (size_t index = 0; index < Messages.Items.size (); index ++) {
+			if (Is_Render (Messages.Items[index])) {
+				Drop_Old_Images (Messages.Items[index]);
+			}
+		}
+		AJson content = AJson::Make_Array ();
+		content.Add (Text_Part ("text", text));
+		for (size_t index = 0; index < parts.size (); index ++) {
+			const char *type = parts[index].IsPdf ? "file" : "image_url";
+			AJson data = AJson::Make_Object ();
+			if (parts[index].IsPdf) {
+				data.Set ("filename", AJson::Make_String (parts[index].Name));
+			}
+			data.Set (parts[index].IsPdf ? "file_data" : "url", AJson::Make_String (Data_Url (parts[index])));
+			AJson part = AJson::Make_Object ();
+			part.Set ("type", AJson::Make_String (type));
+			part.Set (type, data);
+			content.Add (part);
+		}
 		AJson message = AJson::Make_Object ();
 		message.Set ("role", AJson::Make_String ("user"));
-		message.Set ("content", AJson::Make_String (text));
+		message.Set ("content", (content.Items.size () > 1) ? content : AJson::Make_String (text));
 		Messages.Add (message);
+		Limit_Attached (MAX_ATTACHED_KEPT);
+	}
+
+	void Limit_Attached (int count)
+	{
+		AttachedLimitStruct limit (count);
+		for (size_t index = Messages.Items.size (); index > 0; index --) {
+			AJson &message = Messages.Items[index - 1];
+			AJson *content = message.Get ("content");
+			if (message.Get_String ("role") == "user" && content != NULL && content->Is_Array () && !Is_Render (message)) {
+				Limit_Attached_In (*content, "text", limit);
+			}
+		}
 	}
 
 	void Add_Results (const std::vector<AssistantToolResult> &results, bool vision)
@@ -674,7 +962,7 @@ public:
 		if (!images.Items.empty ()) {
 			AJson text = AJson::Make_Object ();
 			text.Set ("type", AJson::Make_String ("text"));
-			text.Set ("text", AJson::Make_String ("The view rendered by render_view:"));
+			text.Set ("text", AJson::Make_String (RENDER_CAPTION));
 			AJson content = AJson::Make_Array ();
 			content.Add (text);
 			for (size_t index = 0; index < images.Items.size (); index ++) {
@@ -695,7 +983,11 @@ public:
 		if (!connection.Effort.empty ()) {
 			body += ",\"reasoning_effort\":" + AJson::Quote (connection.Effort);
 		}
-		body += ",\"messages\":" + Messages.Dump () + "}";
+		std::string messages = Messages.Dump ();
+		if (messages.find ("\"type\":\"file\"") != std::string::npos) {
+			body += ",\"plugins\":[{\"id\":\"file-parser\",\"pdf\":{\"engine\":\"cloudflare-ai\"}}]";
+		}
+		body += ",\"messages\":" + messages + "}";
 
 		AJson json;
 		std::string text;
@@ -792,6 +1084,13 @@ public:
 	}
 
 private:
+	static bool Is_Render (const AJson &message)
+	{
+		const AJson *content = message.Get ("content");
+		return content != NULL && content->Is_Array () && !content->Items.empty () &&
+				 content->Items[0].Get_String ("text") == RENDER_CAPTION;
+	}
+
 	AJson				Messages;
 	std::string		Tools;
 	int				NextId;
@@ -864,7 +1163,8 @@ AssistantAgentClass::Run_Turn
 	const AssistantConnection &	connection,
 	const std::string &				api_key,
 	int									max_steps,
-	const std::string &				user_text,
+	const std::string &				message_text,
+	const std::vector<AssistantAttachment> &	attachments,
 	AssistantHostClass &				host
 )
 {
@@ -898,8 +1198,11 @@ AssistantAgentClass::Run_Turn
 		ProviderKey = provider_key;
 	}
 
+	std::string user_text = message_text + Attachment_Text (attachments, connection);
+	std::vector<AssistantPart> parts;
+	Assistant_Parts (attachments, connection, parts);
 	if (connection.Protocol == PROTOCOL_CLAUDE_CODE) {
-		return Run_Claude_Code (connection, max_steps, user_text, host);
+		return Run_Claude_Code (connection, max_steps, user_text, parts, host);
 	}
 
 	std::string base_url;
@@ -912,13 +1215,19 @@ AssistantAgentClass::Run_Turn
 		return false;
 	}
 
-	Provider->Add_User (user_text);
+	Provider->Add_User (user_text, parts);
 
 	for (int step = 0; step < max_steps; step ++) {
 		host.Status ("Waiting for " + connection.Model + "...");
 		ReplyStruct reply;
 		if (!Provider->Send (Http, base_url, connection, api_key, reply, error)) {
 			host.Show (Cancelled ? 'n' : 'e', Cancelled ? std::string ("Stopped.") : error);
+			int status = Provider->Last_Status ();
+			if (!Cancelled && step == 0 && !parts.empty () && (status == 400 || status == 413 || status == 415 || status == 422)) {
+				Provider->Limit_Attached (0);
+				host.Show ('n', "The attached pictures and PDFs were taken out of the conversation, because the service may have "
+					"refused them. You can go on without them, or attach them again to a model that can read them.");
+			}
 			return false;
 		}
 		if (!reply.Text.empty ()) {

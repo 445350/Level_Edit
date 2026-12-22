@@ -219,6 +219,26 @@ int PhysicsSceneClass::Get_Vis_Table_Count(void)
 	return VisTableManager.Get_Vis_Table_Count();
 }
 
+int PhysicsSceneClass::Force_Vis_Object_IDs(const int * ids, int count)
+{
+	Internal_Vis_Reset();
+	int updated = 0;
+	for (int sector = 0; sector < VisTableManager.Get_Vis_Table_Count(); sector++) {
+		VisTableClass * original = VisTableManager.Get_Vis_Table(sector);
+		if (original == NULL) continue;
+		VisTableClass * table = new VisTableClass(*original);
+		original->Release_Ref();
+		for (int index = 0; index < count; index++) {
+			if (ids[index] >= 0 && ids[index] < table->Get_Bit_Count()) table->Set_Bit(ids[index], true);
+		}
+		StaticCullingSystem->Propogate_Hierarchical_Visibility(table);
+		VisTableManager.Update_Vis_Table(sector, table);
+		table->Release_Ref();
+		updated++;
+	}
+	return updated;
+}
+
 void PhysicsSceneClass::Compute_Vis_Sample_Point(const CameraClass & camera,Vector3 * set_point)
 {
 	WWASSERT(set_point != NULL);

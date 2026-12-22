@@ -216,6 +216,10 @@ TerrainNodeClass::Set_Transform (const Matrix3D &tm)
 {
 	Special_Set_Transform (tm);
 	Transform = tm;	
+
+	//
+	//
+	LoadedTransform = tm;
 	return ;
 }
 
@@ -401,7 +405,7 @@ TerrainNodeClass::Initialize (void)
 void
 TerrainNodeClass::Assign_Section_IDs (void)
 {
-	m_TerrainSectionInfo.Assign_Section_IDs (this);
+	m_TerrainSectionInfo.Assign_Section_IDs (this, &LoadedTransform);
 	return ;
 }
 

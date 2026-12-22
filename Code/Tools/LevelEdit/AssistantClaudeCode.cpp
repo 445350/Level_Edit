@@ -357,6 +357,41 @@ Child_Environment (void)
 	return block;
 }
 
+struct StdinStruct
+{
+	HANDLE			Pipe;
+	std::string		Data;
+};
+
+static DWORD WINAPI
+Stdin_Proc (LPVOID param)
+{
+	StdinStruct *input = (StdinStruct *)param;
+	size_t offset = 0;
+	while (offset < input->Data.size ()) {
+		DWORD put = 0;
+		if (!::WriteFile (input->Pipe, input->Data.data () + offset, (DWORD)(input->Data.size () - offset), &put, NULL) || put == 0) {
+			break;
+		}
+		offset += put;
+	}
+	::CloseHandle (input->Pipe);
+	return 0;
+}
+
+static std::string
+Stream_Json_Message (const std::string &user_text, const std::vector<AssistantPart> &parts)
+{
+	std::string line = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[";
+	for (size_t index = 0; index < parts.size (); index ++) {
+		line += parts[index].IsPdf ? "{\"type\":\"document\"" : "{\"type\":\"image\"";
+		line += ",\"source\":{\"type\":\"base64\",\"media_type\":" + AJson::Quote (parts[index].MediaType);
+		line += ",\"data\":\"" + parts[index].Base64 + "\"}},";
+	}
+	line += "{\"type\":\"text\",\"text\":" + AJson::Quote (user_text) + "}]}}\n";
+	return line;
+}
+
 std::string
 AssistantAgentClass::Claude_Work_Folder (void)
 {
@@ -373,6 +408,7 @@ AssistantAgentClass::Run_Claude_Code
 	const AssistantConnection &	connection,
 	int									max_steps,
 	const std::string &				user_text,
+	const std::vector<AssistantPart> &	parts,
 	AssistantHostClass &				host
 )
 {
@@ -427,6 +463,9 @@ AssistantAgentClass::Run_Claude_Code
 
 	std::wstring command = Quote_Argument (claude);
 	command += L" -p --output-format stream-json --verbose";
+	if (!parts.empty ()) {
+		command += L" --input-format stream-json";
+	}
 	command += L" --tools Read,Write,Edit,Glob,Grep --permission-mode acceptEdits";
 	command += L" --allowedTools mcp__leveledit --strict-mcp-config --mcp-config " + Quote_Argument (Utf8_To_Wide (Ansi_To_Utf8 (mcp_file)));
 	command += L" --setting-sources project --disable-slash-commands";
@@ -474,6 +513,8 @@ AssistantAgentClass::Run_Claude_Code
 	::CloseHandle (stdout_write);
 
 	bool ok = false;
+	StdinStruct input;
+	HANDLE stdin_thread = NULL;
 	if (!started) {
 		char text[64];
 		::sprintf (text, " (Windows error %lu)", ::GetLastError ());
@@ -487,9 +528,12 @@ AssistantAgentClass::Run_Claude_Code
 			::TerminateJobObject (job, 1);
 		}
 
-		DWORD put = 0;
-		::WriteFile (stdin_write, user_text.data (), (DWORD)user_text.size (), &put, NULL);
-		::CloseHandle (stdin_write);
+		input.Pipe = stdin_write;
+		input.Data = parts.empty () ? user_text : Stream_Json_Message (user_text, parts);
+		stdin_thread = ::CreateThread (NULL, 0, Stdin_Proc, &input, 0, NULL);
+		if (stdin_thread == NULL) {
+			Stdin_Proc (&input);
+		}
 
 		host.Status ("Claude Code is working...");
 		std::string pending;
@@ -595,6 +639,10 @@ AssistantAgentClass::Run_Claude_Code
 	::TerminateJobObject (job, 0);
 	::CloseHandle (job);
 	::CloseHandle (stdout_read);
+	if (stdin_thread != NULL) {
+		::WaitForSingleObject (stdin_thread, INFINITE);
+		::CloseHandle (stdin_thread);
+	}
 	HANDLE poke = ::CreateFileA (pipe_name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
 	if (poke != INVALID_HANDLE_VALUE) {
 		::CloseHandle (poke);

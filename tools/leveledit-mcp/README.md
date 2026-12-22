@@ -24,9 +24,8 @@ agent  --stdio JSON-RPC-->  leveledit_mcp.py  --named pipe-->  LevelEdit.exe -se
   notifications. An MCP cancel creates the editor's `cancel` file, which stops
   pathfind, VIS and the VIS checker.
 - The editor is started on the first tool call that needs it: minimised, without
-  taking the focus, muted, below-normal priority. It is **not started while the
-  game runs** (`game.exe`, `game2.exe`, any `gameN.exe`). It closes without
-  saving when the server exits.
+  taking the focus, muted, below-normal priority. It runs fine while the game
+  is open. It closes without saving when the server exits.
 - Nothing is written to disk until `level_save`, `level_save_copy`,
   `presets_save` or an export.
 

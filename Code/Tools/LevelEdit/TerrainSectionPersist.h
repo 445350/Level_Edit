@@ -57,6 +57,7 @@ class ChunkSaveClass;
 class ChunkLoadClass;
 class TerrainSectionPersistClass;
 class TerrainNodeClass;
+class Matrix3D;
 
 ////////////////////////////////////////////////////////////////////////////
 //
@@ -76,7 +77,7 @@ public:
 	//	Public methods
 	//////////////////////////////////////////////////////////////////
 	void		Build_List (DynamicVectorClass<NodeClass *> &node_list);
-	void		Assign_Section_IDs (TerrainNodeClass *node);
+	void		Assign_Section_IDs (TerrainNodeClass *node, const Matrix3D *restore_tm = NULL);
 	void		Initialize_Virgin_Sections (void);
 	void		Free_List (void);	
 
@@ -116,7 +117,7 @@ public:
 	// Initialization
 	//
 	void			Initialize (NodeClass *node);
-	void			Apply (NodeClass *node);
+	void			Apply (NodeClass *node, const Matrix3D *restore_tm = NULL);
 	void			Initialize_Virgin_Sections (void)			{ m_TerrainSectionInfo.Initialize_Virgin_Sections (); }
 
 	//

@@ -310,7 +310,7 @@ TileNodeClass::Update_Cached_Vis_IDs (void)
 {
 	if (m_PhysObj != NULL) {
 		m_VisObjectID = m_PhysObj->Get_Vis_Object_ID ();
-		m_VisSectorID = m_PhysObj->Get_Vis_Object_ID ();
+		m_VisSectorID = m_PhysObj->Get_Vis_Sector_ID ();
 	}
 
 	return ;

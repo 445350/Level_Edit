@@ -10,6 +10,7 @@
 #define __ASSISTANT_PAGE_H
 
 #include "AssistantAgent.h"
+#include "AssistantImages.h"
 
 
 class AssistantPageClass : public CDialog, public AssistantHostClass
@@ -46,11 +47,25 @@ private:
 	void				On_Undo_Reply (void);
 	void				On_New_Chat (void);
 	void				On_Settings (void);
+
+	void				On_Attach (void);
+	void				Add_Files (const std::vector<std::wstring> &paths);
+	void				Add_Drop (HDROP drop);
+	bool				Paste_Attachments (void);
+	bool				Add_Attachment (const AssistantAttachment &attachment, HBITMAP thumbnail);
+	void				Remove_Attachment (int index);
+	void				Take_Attachments (std::vector<AssistantAttachment> &attachments);
+	void				Update_Attachments (void);
+	void				Draw_Attachment (const DRAWITEMSTRUCT &draw);
 	void				Wait_For_Worker (DWORD timeout_ms);
 
 	void				Test_Start (void);
 	void				Test_Log (const std::string &line);
+	void				Test_Send (const std::string &message);
+	bool				Test_Next_Message (void);
+	void				Test_Attach (void);
 	void				Test_Finish (void);
+	void				Not_Sent (const std::string &reason);
 	void				Test_Show_Page (void);
 	void				Test_Screenshot (const std::string &path);
 
@@ -67,6 +82,7 @@ private:
 	AssistantConnection		TurnConnection;
 	std::string					TurnKey;
 	std::string					TurnText;
+	std::vector<AssistantAttachment>	TurnAttachments;
 	int							TurnSteps;
 
 	int							UndoBefore;
@@ -76,6 +92,9 @@ private:
 
 	std::vector<BYTE>			Template;
 
+	std::vector<AssistantAttachment>	Attachments;
+	std::vector<HBITMAP>		Thumbnails;
+
 	std::string					TestSpec;
 	std::string					TestOut;
 	std::string					TestLog;
@@ -83,6 +102,7 @@ private:
 	bool							TestKeyGiven;
 	DWORD							TestStarted;
 	int							TestUndoBeforeKeys;
+	int							TestMessage;
 	char							LastKind;
 };
 

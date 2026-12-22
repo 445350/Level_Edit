@@ -888,6 +888,20 @@ Run_Vis_Check (float spacing, bool fix, int rows, std::string &result, std::stri
 	json.Integer ("outside_vis_sectors", run.NoSector);
 	json.Integer ("vis_bits", bits_before);
 
+	json.Begin_Array ("outside_examples");
+	int outside_shown = 0;
+	for (int index = 0; index < run.Get_Done () && outside_shown < rows; index ++) {
+		if (run.Results[index].Sector == -1) {
+			json.Begin_Object ();
+			json.Vector ("bot", run.Poses[index].Feet);
+			json.String ("camera_kind", Vis_Check_Kind_Name (run.Poses[index].Kind));
+			json.Vector ("camera", run.Results[index].Camera);
+			json.End_Object ();
+			outside_shown ++;
+		}
+	}
+	json.End_Array ();
+
 	std::vector<int> worst;
 	for (int index = 0; index < run.Get_Done (); index ++) {
 		if (run.Results[index].Is_Bad ()) {

@@ -302,6 +302,38 @@ SOURCE=.\EditorTerrainCommands.cpp
 # End Source File
 # Begin Source File
 
+SOURCE=.\EditorMeshCommands.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorMeshWindow.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\AssistantImages.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\AssistantDocuments.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\AssistantMeshTools.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorFootprint.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\MeshEdit.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\MeshEditOps.cpp
+# End Source File
+# Begin Source File
+
 SOURCE=.\EditorCommands.cpp
 # End Source File
 # Begin Source File

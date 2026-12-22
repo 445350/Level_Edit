@@ -81,6 +81,53 @@ struct AssistantToolResult
 	bool				Undoable;
 };
 
+struct AssistantPicture
+{
+	std::string		Name;
+	std::string		MediaType;
+	std::string		Base64;
+};
+
+struct AssistantAttachment
+{
+	AssistantAttachment (void) : IsImage (false), IsPdf (false), IsWord (false), Pages (0), PicturesLeftOut (0), Width (0), Height (0), SourceWidth (0), SourceHeight (0) {}
+
+	std::string		Name;
+	std::string		Path;
+	bool				IsImage;
+	bool				IsPdf;
+	bool				IsWord;
+	int				Pages;
+	int				PicturesLeftOut;
+	std::vector<AssistantPicture>	Pictures;
+	std::string		MediaType;
+	std::string		Base64;
+	int				Width;
+	int				Height;
+	int				SourceWidth;
+	int				SourceHeight;
+	std::string		Text;
+};
+
+struct AssistantPart
+{
+	bool				IsPdf;
+	std::string		Name;
+	std::string		MediaType;
+	std::string		Base64;
+};
+
+enum AssistantPdfWay
+{
+	PDF_WHOLE,
+	PDF_WHOLE_TEXT,
+	PDF_PAGES
+};
+
+AssistantPdfWay	Assistant_Pdf_Way (const AssistantConnection &connection);
+void					Assistant_Parts (const std::vector<AssistantAttachment> &attachments, const AssistantConnection &connection,
+									 std::vector<AssistantPart> &parts);
+
 class AssistantToolsClass
 {
 public:
@@ -121,7 +168,8 @@ public:
 	void		Reset (void);
 
 	bool		Run_Turn (const AssistantConnection &connection, const std::string &api_key, int max_steps,
-						 const std::string &user_text_utf8, AssistantHostClass &host);
+						 const std::string &user_text_utf8, const std::vector<AssistantAttachment> &attachments,
+						 AssistantHostClass &host);
 
 	void		Cancel (void);
 
@@ -144,7 +192,7 @@ private:
 	void * volatile				ClaudeJob;
 
 	bool		Run_Claude_Code (const AssistantConnection &connection, int max_steps, const std::string &user_text,
-								 AssistantHostClass &host);
+								 const std::vector<AssistantPart> &parts, AssistantHostClass &host);
 };
 
 
