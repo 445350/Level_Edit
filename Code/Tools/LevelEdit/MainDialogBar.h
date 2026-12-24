@@ -120,6 +120,8 @@ public:
 	int						Get_Default_Panel_Width (void) const	{ return m_sizeDefault.cx; }
 	void						Set_Panel_Width (int width);
 
+	bool						Cancel_Drag (void);
+
 private:
 
 	///////////////////////////////////////////////////////////
@@ -131,12 +133,12 @@ private:
 	int Limit_Panel_Width (int width) const;
 	int Dragged_Width (CPoint point) const;
 	void Restore_Panel_Width (void);
-	void Show_Drag_Line (int width);
+	void Apply_Panel_Width (int width);
 
 	int	m_PanelWidth;
 	bool	m_IsDragging;
+	int	m_DragStartWidth;
 	int	m_DragOffset;
-	CWnd	m_DragLine;
 };
 
 inline BOOL

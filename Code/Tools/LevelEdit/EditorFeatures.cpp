@@ -4,6 +4,7 @@
 
 #include "stdafx.h"
 #include "editorfeatures.h"
+#include "editorcollab.h"
 #include "resource.h"
 #include "leveledit.h"
 #include "leveleditdoc.h"
@@ -635,11 +636,12 @@ Render_Boxes
 	AABoxRenderObjClass *				model,
 	const std::vector<AABoxClass> &	boxes,
 	bool										random_colours,
-	const Vector3 &						colour
+	const Vector3 &						colour,
+	float										range = OVERLAY_RANGE
 )
 {
 	Vector3 eye = camera.Get_Position ();
-	float range2 = OVERLAY_RANGE * OVERLAY_RANGE;
+	float range2 = range * range;
 	std::vector<std::pair<float, int> > near_boxes;
 	for (size_t index = 0; index < boxes.size (); index ++) {
 		Vector3 delta = boxes[index].Center - eye;
@@ -676,9 +678,35 @@ Render_Boxes
 }
 
 
+static void
+Render_Author_Boxes (CameraClass &camera)
+{
+	RenderInfoClass rinfo (camera);
+	AABoxRenderObjClass *model = new AABoxRenderObjClass;
+	model->Set_Opacity (0.4F);
+	int old_mask = WW3D::Get_Collision_Box_Display_Mask ();
+	WW3D::Set_Collision_Box_Display_Mask (old_mask | 0x01);
+	WW3D::Flush (rinfo);
+
+	Vector3 color;
+	const std::vector<AABoxClass> *boxes = NULL;
+	for (int index = 0; (boxes = EditorCollabClass::Author_Boxes (index, color)) != NULL; index ++) {
+		Render_Boxes (camera, rinfo, model, *boxes, false, color, 1000.0F);
+	}
+
+	WW3D::Flush (rinfo);
+	WW3D::Set_Collision_Box_Display_Mask (old_mask);
+	REF_PTR_RELEASE (model);
+	return ;
+}
+
+
 void
 Editor_Features_Render (CameraClass *camera)
 {
+	if (camera != NULL && EditorCollabClass::Is_Coloring ()) {
+		Render_Author_Boxes (*camera);
+	}
 	if (camera == NULL || PathfindClass::Get_Instance () == NULL) {
 		return ;
 	}
@@ -832,6 +860,15 @@ Editor_Features_On_Command (UINT id)
 }
 
 
+void
+Editor_Features_Update_Vis_Camera (CCmdUI *cmd_ui)
+{
+	cmd_ui->Enable (Has_Level ());
+	cmd_ui->SetCheck (UseVisCamera ? 1 : 0);
+	return ;
+}
+
+
 bool
 Editor_Features_On_Update_Command (CCmdUI *cmd_ui)
 {
@@ -850,8 +887,7 @@ Editor_Features_On_Update_Command (CCmdUI *cmd_ui)
 			return true;
 
 		case IDM_EX_VIS_CAMERA:
-			cmd_ui->Enable (Has_Level ());
-			cmd_ui->SetCheck (UseVisCamera ? 1 : 0);
+			Editor_Features_Update_Vis_Camera (cmd_ui);
 			return true;
 
 		case IDM_EX_AUTO_VIEW_DISTANCE:
@@ -1108,19 +1144,60 @@ Editor_Features_Run_Command (const std::vector<std::string> &tokens, std::string
 			return false;
 		}
 
+		int drag_device = 0;
+		int drag_view = 0;
+		double step_ms = 0;
+		double slowest_ms = 0;
 		MainDialogBarClass &panel = frame->Get_Main_Dialog_Bar ();
 		if (tokens.size () > 1 && (tokens[1] == "drag" || tokens[1] == "double-click")) {
 			if (!::Is_Hidden_Run () || (tokens[1] == "drag" && tokens.size () < 4)) {
-				error = "usage, in a hidden run: panel-width drag <from x> <to x>, or panel-width double-click";
+				error = "usage, in a hidden run: panel-width drag <from x> <to x> [steps] [escape|lost], or panel-width double-click";
 				return false;
 			}
 			if (tokens[1] == "drag") {
 				int from = ::atoi (tokens[2].c_str ());
 				int to = ::atoi (tokens[3].c_str ());
 				panel.SendMessage (WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM (from, 200));
-				panel.SendMessage (WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM ((from + to) / 2, 200));
-				panel.SendMessage (WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM (to, 200));
-				panel.SendMessage (WM_LBUTTONUP, 0, MAKELPARAM (to, 200));
+
+				CRect start;
+				panel.GetWindowRect (&start);
+				int steps = max ((tokens.size () > 4) ? ::atoi (tokens[4].c_str ()) : 2, 1);
+				double slowest = 0;
+				double total = 0;
+				int x = from;
+				for (int step = 1; step <= steps; step ++) {
+					CRect now;
+					panel.GetWindowRect (&now);
+					x = start.left + from + (to - from) * step / steps - now.left;
+					LARGE_INTEGER frequency, begin, end;
+					::QueryPerformanceFrequency (&frequency);
+					::QueryPerformanceCounter (&begin);
+					panel.SendMessage (WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM (x, 200));
+					::QueryPerformanceCounter (&end);
+					double ms = (end.QuadPart - begin.QuadPart) * 1000.0 / frequency.QuadPart;
+					slowest = max (slowest, ms);
+					total += ms;
+				}
+
+				int bits = 0;
+				int height = 0;
+				bool windowed = false;
+				WW3D::Get_Device_Resolution (drag_device, height, bits, windowed);
+				CRect view_rect, now;
+				view->GetClientRect (&view_rect);
+				drag_view = view_rect.Width ();
+				step_ms = total / steps;
+				slowest_ms = slowest;
+				panel.GetWindowRect (&now);
+
+				std::string ending = (tokens.size () > 5) ? tokens[5] : "";
+				if (ending == "escape") {
+					MSG key = { frame->m_hWnd, WM_KEYDOWN, VK_ESCAPE, 0 };
+					::AfxPreTranslateMessage (&key);
+				} else if (ending == "lost") {
+					::ReleaseCapture ();
+				}
+				panel.SendMessage (WM_LBUTTONUP, 0, MAKELPARAM (start.left + to - now.left, 200));
 			} else {
 				panel.SendMessage (WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM (2, 200));
 			}
@@ -1139,10 +1216,19 @@ Editor_Features_Run_Command (const std::vector<std::string> &tokens, std::string
 		panel.GetWindowRect (&panel_rect);
 		view->GetWindowRect (&view_rect);
 		panel.GetDlgItem (IDC_LIBRARY_TAB)->GetWindowRect (&tab_rect);
-		::sprintf (buffer, "{\"panel\":%d,\"default\":%d,\"view\":%d,\"gap\":%d,\"tabs\":%d,\"window\":%d}",
+		CRect client_rect;
+		view->GetClientRect (&client_rect);
+		int device_width = 0;
+		int device_height = 0;
+		int device_bits = 0;
+		bool is_windowed = false;
+		WW3D::Get_Device_Resolution (device_width, device_height, device_bits, is_windowed);
+		char text[512];
+		::sprintf (text, "{\"panel\":%d,\"default\":%d,\"view\":%d,\"gap\":%d,\"tabs\":%d,\"window\":%d,"
+			"\"view_client\":%d,\"device\":%d,\"drag_view_client\":%d,\"drag_device\":%d,\"step_ms\":%.1f,\"slowest_step_ms\":%.1f}",
 			panel_rect.Width (), panel.Get_Default_Panel_Width (), view_rect.Width (), panel_rect.left - view_rect.right,
-			tab_rect.Width (), frame_rect.Width ());
-		result = buffer;
+			tab_rect.Width (), frame_rect.Width (), client_rect.Width (), device_width, drag_view, drag_device, step_ms, slowest_ms);
+		result = text;
 		return true;
 	}
 

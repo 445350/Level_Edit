@@ -26,27 +26,37 @@ bool	EditorLibrary_Is_Command (const std::string &line);
 
 std::string	EditorLibrary_Mod_Folder (void);
 
+namespace AssetLibrary { struct PlanStruct; struct FetchStruct; }
+bool	EditorLibrary_Can_Install (const AssetLibrary::PlanStruct &plan, std::string &error);
+bool	EditorLibrary_Import (const AssetLibrary::PlanStruct &plan, const AssetLibrary::FetchStruct &fetch, AJson &result, std::string &error);
+
 void	EditorLibrary_Show_Settings (void);
 
 #define LIBRARY_OBJ(props, req)	"{\"type\":\"object\",\"properties\":{" props "},\"required\":[" req "],\"additionalProperties\":false}"
+#define LIBRARY_LIST(limits)	"{\"type\":\"array\"," limits ",\"items\":{\"type\":\"string\"}}"
 #define LIBRARY_NAMES	"{\"type\":\"array\",\"items\":{\"type\":\"string\"}}"
 
 #define ASSISTANT_LIBRARY_TOOLS \
 	{ "library_status", "Whether the optional online asset library is on, its address, and whether this editor is connected to it. Only a " \
 		"person can turn it on or change its address (Tools > Asset Library). account is who it is connected as.", \
 		LIBRARY_OBJ ("", ""), 0x01 }, \
+	{ "library_find_packages", "Search the packages of the online asset library by words, for example a unit, an author or a kind of thing (25 a page). " \
+		"Start here when you do not have an exact file name: it looks in package names, authors, descriptions, file names and preset names. No q " \
+		"lists every package. Each has id, version, type, author, rights and bytes; library_package tells more, library_install installs it.", \
+		LIBRARY_OBJ ("\"q\":{\"type\":\"string\"},\"type\":{\"type\":\"string\",\"enum\":[\"Buildings\",\"Vehicles\",\"Weapons\",\"Props\",\"Textures\",\"Sounds\"," \
+			"\"Levels\",\"Characters\",\"Mods\",\"Demos\",\"Tools\"]},\"page\":{\"type\":\"integer\",\"minimum\":1}", ""), 0x01 }, \
 	{ "library_find_presets", "Look up presets by name in the online asset library (50 a page). presets: what its packages have, with each package's " \
-		"id, version, author and rights. in_game: presets the unmodified game already has, which need no download. source=game lists the game's own presets instead, all of them or by q.", \
-		LIBRARY_OBJ ("\"q\":{\"type\":\"string\",\"description\":\"words that must all be in the name\"},\"class_id\":{\"type\":\"integer\"}," \
+		"id, version, author and rights. in_game: presets the unmodified game already has, which need no download. source=game lists the game's own presets instead, all of them or by q. For packages by words use library_find_packages.", \
+		LIBRARY_OBJ ("\"q\":{\"type\":\"string\",\"description\":\"words that must all be in the name\"},\"class_id\":{\"type\":\"integer\",\"minimum\":0}," \
 			"\"page\":{\"type\":\"integer\",\"minimum\":1},\"source\":{\"type\":\"string\",\"enum\":[\"library\",\"game\"]}", ""), 0x01 }, \
 	{ "library_find_files", "Who has a file, by its exact name, its SHA-256 or both: which packages of the online asset library, and in_game: which of " \
-		"the unmodified game's archives (no download needed). kind: model, texture, sound, text, source, level or picture.", \
-		LIBRARY_OBJ ("\"name\":{\"type\":\"string\"},\"sha256\":{\"type\":\"string\"},\"kind\":{\"type\":\"string\"},\"page\":{\"type\":\"integer\",\"minimum\":1}", ""), 0x01 }, \
+		"the unmodified game's archives (no download needed). For words instead of an exact name use library_find_packages.", \
+		LIBRARY_OBJ ("\"name\":{\"type\":\"string\"},\"sha256\":{\"type\":\"string\"},\"kind\":{\"type\":\"string\",\"enum\":[\"model\",\"texture\",\"sound\",\"text\",\"source\",\"level\",\"picture\"]},\"page\":{\"type\":\"integer\",\"minimum\":1}", ""), 0x01 }, \
 	{ "library_find_textures", "The same for textures: use it when a texture is missing. A .dds answers for a .tga and the other way round.", \
 		LIBRARY_OBJ ("\"name\":{\"type\":\"string\"},\"sha256\":{\"type\":\"string\"},\"page\":{\"type\":\"integer\",\"minimum\":1}", ""), 0x01 }, \
 	{ "library_check_files", "For models, textures and sounds on this PC: is each one the game's own, in a library package, or unknown? paths can be " \
 		"files or folders (at most 1000 files). Only SHA-256 values are sent, not names or contents. Gives each file's SHA-256.", \
-		LIBRARY_OBJ ("\"paths\":" LIBRARY_NAMES, "\"paths\""), 0x01 }, \
+		LIBRARY_OBJ ("\"paths\":" LIBRARY_LIST ("\"minItems\":1,\"maxItems\":200"), "\"paths\""), 0x01 }, \
 	{ "library_updates", "Whether packages that were installed in this mod from the asset library have a newer version. It installs nothing.", \
 		LIBRARY_OBJ ("", ""), 0x01 }, \
 	{ "library_update_plan", "What updating an installed package from the asset library to its newest version would change in this mod: downloads it " \
@@ -66,7 +76,7 @@ void	EditorLibrary_Show_Settings (void);
 		"the person asks.", LIBRARY_OBJ ("", ""), 0 }, \
 	{ "library_resolve", "Which packages in the online asset library have these missing files and presets (up to 500 files, 200 presets). Get the " \
 		"names from presets_check_files or preset_files. in_game and in_game_presets need no download.", \
-		LIBRARY_OBJ ("\"files\":" LIBRARY_NAMES ",\"presets\":" LIBRARY_NAMES, ""), 0x01 }, \
+		LIBRARY_OBJ ("\"files\":" LIBRARY_LIST ("\"maxItems\":500") ",\"presets\":" LIBRARY_LIST ("\"maxItems\":200"), ""), 0x01 }, \
 	{ "library_package", "One package of the online asset library: author, rights, size, what it lacks, its presets and files.", \
 		LIBRARY_OBJ ("\"id\":{\"type\":\"string\"}", "\"id\""), 0x01 }, \
 	{ "library_install", "Install a package from the online asset library into this mod: it asks the person first, downloads, checks and " \

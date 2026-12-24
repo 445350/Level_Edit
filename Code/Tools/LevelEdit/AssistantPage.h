@@ -11,6 +11,7 @@
 
 #include "AssistantAgent.h"
 #include "AssistantImages.h"
+#include "AssistantChats.h"
 
 
 class AssistantPageClass : public CDialog, public AssistantHostClass
@@ -21,6 +22,11 @@ public:
 
 	void				Show (char kind, const std::string &utf8);
 	void				Status (const std::string &utf8);
+	void				Show_Partial (const std::string &utf8);
+	void				Drop_Partial (void);
+	std::string		Digest (size_t limit);
+	void				Record_Result (const std::string &utf8);
+	void				Save_Point (void);
 	void				Run_Tool (const AssistantToolCall &call, AssistantToolResult &result);
 	void				Run_On_Editor (const AssistantToolCall &call, AssistantToolResult &result);
 
@@ -44,7 +50,25 @@ private:
 	void				Update_Buttons (void);
 	void				Update_Idle_Status (void);
 	void				Append (const std::wstring &text);
+
+	struct PlaceStruct
+	{
+		DWORD		Start;
+		DWORD		End;
+		int		Top;
+		bool		Follow;
+	};
+	void				Remember_Place (PlaceStruct &place);
+	void				Return_To_Place (const PlaceStruct &place);
 	void				Append_Utf8 (char kind, const std::string &utf8);
+
+	void				Append_Partial (const std::string &utf8);
+	void				End_Partial (bool remove);
+
+	void				Say (char kind, const std::string &utf8);
+	void				Save_Chat (void);
+	void				Open_Chat (const std::string &id, bool at_start);
+	void				On_History (void);
 	void				On_Send (void);
 	void				On_Stop (void);
 	void				On_Undo_Reply (void);
@@ -77,6 +101,9 @@ private:
 
 	AssistantSettingsClass	Settings;
 	AssistantAgentClass		Agent;
+	AssistantChatClass		Chat;
+	bool							KeepChats;
+	bool							SaveFailed;
 
 	HANDLE						Worker;
 	volatile long				Busy;
@@ -106,6 +133,7 @@ private:
 	int							TestUndoBeforeKeys;
 	int							TestMessage;
 	char							LastKind;
+	int							PartialStart;
 };
 
 

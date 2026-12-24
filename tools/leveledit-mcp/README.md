@@ -25,9 +25,10 @@ agent  --stdio JSON-RPC-->  leveledit_mcp.py  --named pipe-->  LevelEdit.exe -se
   pathfind, VIS and the VIS checker.
 - The editor is started on the first tool call that needs it: minimised, without
   taking the focus, muted, below-normal priority. It runs fine while the game
-  is open. It closes without saving when the server exits.
+  is open. When the server exits it saves changed presets and closes; changes to
+  the level that were not saved are lost.
 - Nothing is written to disk until `level_save`, `level_save_copy`,
-  `presets_save` or an export. Two exceptions write at once: temporary presets,
+  `presets_save`, `editor_stop` (changed presets) or an export. Two exceptions write at once: temporary presets,
   and files copied in by `preset_file_import` and `preset_package_import`.
 
 ## Running it
@@ -63,6 +64,9 @@ Optional, and off until a person turns it on in the editor under Tools > Asset
 Library, where the address can also be changed to another library. While it is
 off, nothing is sent and the `library_` tools say so. No tool can turn it on.
 
+`library_find_packages` searches packages by words; `library_find_presets` and
+`library_find_files` look up presets and files by name, and files by SHA-256.
+
 `library_check_files` sends only SHA-256 values. `library_updates` asks about the
 packages that were installed in the open mod from the current library, and
 installs nothing.
@@ -77,9 +81,15 @@ for each preset, file and text what would happen; `library_update_apply` does it
 after a person's yes, with an answer for everything the person changed or that
 only has the same name. `library_update_undo` puts back the last update. What came
 from which package is in `library-packages.json` in the mod's folder; what an
-update replaced is in `.backups`. During a shared session a package can only be
-looked at: installing, updating and undoing are refused until the editor has left
-it, because the others could end up with only a part of the package.
+update replaced is in `.backups`.
+
+In a shared session all of this works too, and everybody in it gets the package's
+presets (with the same numbers), files and texts through the session, also those
+who join later or have the library turned off. The result has `shared_session`: whether
+everything was sent, and what somebody else changed at the same moment
+(`changed_by_others_first`: theirs stayed). One person at a time can work on a
+package, and only while the session is connected. Only the editor that made an
+update can undo it. Each person saves their own presets.
 
 ## Tools
 
@@ -93,17 +103,19 @@ it, because the others could end up with only a part of the package.
 | Object extras | `object_scripts`, `object_add_script`, `object_set_script`, `object_remove_script`, `objects_duplicate`, `objects_lock`, `objects_replace`, `objects_select_same`, `zone_set_size`, `building_points`, `building_add_point`, `building_move_point`, `building_remove_point`, `waypath_create` |
 | IDs and object files | `ids_check`, `ids_fix`, `ids_remap`, `ids_start`, `objects_export`, `objects_import`, `tiles_export` |
 | Preset files | `preset_files`, `presets_check_files`, `presets_missing_models`, `preset_file_import`, `preset_package_export`, `preset_package_import`, `presets_export`, `presets_import` |
-| Online asset library (optional) | `library_status`, `library_find_presets`, `library_resolve`, `library_package`, `library_install`, `library_connect`, `library_disconnect`, `library_find_files`, `library_find_textures`, `library_check_files`, `library_updates`, `library_update_plan`, `library_update_apply`, `library_update_undo`, `library_my_uploads` |
+| Online asset library (optional) | `library_status`, `library_find_packages`, `library_find_presets`, `library_resolve`, `library_package`, `library_install`, `library_connect`, `library_disconnect`, `library_find_files`, `library_find_textures`, `library_check_files`, `library_updates`, `library_update_plan`, `library_update_apply`, `library_update_undo`, `library_my_uploads` |
 | Level settings and light | `level_settings`, `level_background`, `level_lighting`, `light_solve`, `lights_export`, `lights_import` |
 | VIS, culling, pathfind | `vis_discard`, `vis_optimize`, `vis_stats`, `vis_point`, `vis_import`, `culling_rebuild`, `pathfind_raw_sectors`, `pathfind_discard`, `pathfind_import`, `pathfind_show_sectors`, `flight_data_generate`, `path_test` |
-| Views, strings | `render_view` (JPEG, or PNG), `strings_export`, `strings_import`, `strings_list`, `string_add`, `string_set`, `string_delete`, `string_category_add`, `string_ids_export`, `string_ids_import`, `strings_missing_translations` |
-| Package, Git, groups, camera | `report_file_usage`, `package_export`, `always_export`, `package_include`, `asset_checkin`, `level_autosave`, `git_remote`, `groups_list`, `group_create`, `group_select`, `group_delete`, `camera_settings` |
+| Views, strings | `render_view` (JPEG, or PNG), `strings_export`, `strings_import`, `strings_list`, `string_get`, `string_add`, `strings_add`, `string_set`, `string_delete`, `string_category_add`, `string_ids_export`, `string_ids_import`, `strings_missing_translations` |
+| Package, Git, groups, camera | `report_file_usage`, `package_export`, `always_export`, `package_include`, `level_include`, `asset_checkin`, `level_autosave`, `git_remote`, `groups_list`, `group_create`, `group_select`, `group_delete`, `camera_settings` |
 | Harvester | `harvester_check`, `harvester_setup` |
 | Find, lights and sounds, routes | `objects_find`, `camera_goto`, `object_sphere`, `object_settings`, `path_test_objects` |
 | VIS extras, asset paths | `vis_report`, `vis_run_job`, `vis_remap_export`, `vis_remap_import`, `asset_tree`, `asset_database` |
 | Batch and language export | `levels_batch_export`, `strings_export_language` |
 | Conversations | `conversations_list`, `conversation_get`, `conversation_create`, `conversation_update`, `conversation_delete` |
+| Terrain and models | `mesh_open`, `mesh_edit`, `mesh_batch`, `mesh_query`, `mesh_history`, `mesh_save` |
 | Missions | `scripts_list`, `mission_file`, `scripts_build`, `spawn_points`, `string_voice` |
+| Test runs in the game | `game_test`, `game_test_report`, `game_test_stop`, `game_test_setup` |
 
 ### Presets and their files
 
@@ -194,7 +206,7 @@ These work in `-run` scripts too: `status`, `presets [text] [limit]`,
 `harvester-check`, `harvester-setup`, `tiberium-signs`, `find`, `goto`,
 `sphere`, `instance-settings`, `test-goto`, `vis-report`, `run-vis-job`,
 `export-vis-remap`, `import-vis-remap`, `asset-tree`, `asset-database`,
-`batch-export`, `export-language`, `conversations`, `conversation`,
+`batch-export`, `export-options`, `export-language`, `conversations`, `conversation`,
 `conversation-add`, `conversation-set`, `conversation-delete`, `script-list`, `script-build`, `script-load`, `mission-files`,
 `mission-file-read`, `mission-file-search`, `mission-file-write`, `spawn-points`, `spawn-point-add`,
 `spawn-point-move`, `spawn-point-remove`, `string-voice`. A command without
@@ -213,6 +225,7 @@ python tests/test_stock_maps.py --exe <exe> --data <stock data> --package StockT
 python tests/test_harvester.py --exe <exe> --data <data with always2.dat> --package StockTest --out <scratch> --levels C&C_ISLANDS.LVL C&C_FIELD.LVL
 python tests/test_tools.py --exe <exe> --data <data with always2.dat> --package StockTest --out <scratch>
 python tests/test_more_tools.py --exe <exe> --data <data with always2.dat> --package StockTest --out <scratch>
+python tests/test_tool_parity.py --exe <exe> --data <data> --package StockTest --out <scratch>
 python tests/test_presets.py --exe <exe> --data <data with always2.dat> --package <StockTest folder> --out <scratch>
 python tests/test_missing_models.py --exe <exe> --data <data without always2.dat> --data2 <data with it> --package StockTest --out <scratch>
 ```
@@ -236,5 +249,4 @@ editor and changes only those. It leaves pictures of the test model in `--out`.
 - `asset_tree` and `asset_database` settings are saved for later editor sessions and need a restart.
 - Not exposed on purpose: window and display switches, sound playback (the Test menu's Play is a sound
   preview, not a game launch), debug menu items and the old EA Sourcesafe tools.
-- The game test (`game-test`) has no tool here: the editor's Assistant runs it, after asking.
 - MCP tasks (2025-11-25) are not used yet; long jobs block their tool call and report progress.

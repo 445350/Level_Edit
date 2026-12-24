@@ -124,7 +124,7 @@ class CameraMgr
 		void								Set_Camera_Mode (CAMERA_MODE new_mode);
 		void								Update_Camera (float deltax, float deltay);
 		void								Update_Camera_Animation (void);
-		void								On_Frame (void);
+		void								On_Frame (float steps = 1.0F);
 		Matrix3D							Get_Character_TM (void);
 
 		//
@@ -166,7 +166,7 @@ class CameraMgr
 		//	Protected methods
 		///////////////////////////////////////////////////
 		void								Init_Camera (void);
-		void								Auto_Level (bool ignore_buttons = false);
+		void								Auto_Level (bool ignore_buttons = false, float steps = 1.0F);
 		void								Update_Fly_To (void);
 
 		static void						Update_Camera_MOVE_ZOOM		(CameraClass &camera, float deltax, float deltay);

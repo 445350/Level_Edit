@@ -36,6 +36,7 @@
 
 
 #include "stdafx.h"
+#include "editorundosteps.h"
 #include "editormemoryfile.h"
 #include "leveleditdoc.h"
 #include "editorsaveload.h"
@@ -43,6 +44,7 @@
 #include "persistfactory.h"
 #include "preset.h"
 #include "utils.h"
+#include "leveledit.h"
 #include "definition.h"
 #include "editorchunkids.h"
 #include "physstaticsavesystem.h"
@@ -70,6 +72,8 @@
 #include "heightfieldmgr.h"
 #include "LoadTimer.h"
 #include "editorsafety.h"
+#include "leveledit.h"
+#include "editorlevelfile.h"
 
 
 ///////////////////////////////////////////////////////////////////////
@@ -497,51 +501,43 @@ void EditorSaveLoadClass::Save_Light_Solve(ChunkSaveClass & chunk_save)
 //	Load_Level
 //
 ///////////////////////////////////////////////////////////////////////
-void
+bool
 EditorSaveLoadClass::Load_Level (LPCTSTR filename)
 {
+	std::vector<char> level_bytes;
+	CString why;
+	bool ok = false;
+	{
+		LOAD_TIMER ("lvl.read_file");
+		ok = EditorLevelFileClass::Read (filename, level_bytes, why);
+	}
+	if (ok && !Load_Level_Bytes (&level_bytes[0], (int)level_bytes.size ())) {
+		why = "part of the level could not be loaded";
+		ok = false;
+	}
+	if (!ok) {
+		EditorLevelFileClass::Set_Last_Error (EditorLevelFileClass::Describe (filename, why));
+		::Output_Message (CString (EditorLevelFileClass::Get_Last_Error ()) + "\r\n");
+	}
+	return ok;
+}
+
+///////////////////////////////////////////////////////////////////////
+//
+//
+//
+///////////////////////////////////////////////////////////////////////
+bool
+EditorSaveLoadClass::Load_Level_Bytes (const char *bytes, int size)
+{
+	bool ok = true;
 	FileMgrClass::Begin_Load_Cache ();
 	InstancesPageClass::Begin_Deferred_Overlays ();
 
-	//
-	//	Create the file
-	//
-	HANDLE hfile = ::CreateFile (filename,
-										  GENERIC_READ,
-										  FILE_SHARE_READ,
-										  NULL,
-										  OPEN_EXISTING,
-										  0L,
-										  NULL);
-
-	ASSERT (hfile != INVALID_HANDLE_VALUE);
-	if (hfile != INVALID_HANDLE_VALUE) {
-
-		RawFileClass file_obj;
-		file_obj.Attach (hfile);
-
-		//
-		//
-		std::vector<char> level_bytes;
-		std::unique_ptr<RAMFileClass> ram_file;
-		FileClass *load_file = &file_obj;
-		if (!FileMgrClass::LegacyLookup) {
-			LOAD_TIMER ("lvl.read_file");
-			DWORD size_high = 0;
-			DWORD size = ::GetFileSize (hfile, &size_high);
-			if ((size != INVALID_FILE_SIZE) && (size_high == 0) && (size > 0)) {
-				level_bytes.resize (size);
-				DWORD read = 0;
-				if (::ReadFile (hfile, &level_bytes[0], size, &read, NULL) && (read == size)) {
-					ram_file.reset (new RAMFileClass (&level_bytes[0], (int)size));
-					ram_file->Open (FileClass::READ);
-					load_file = ram_file.get ();
-				} else {
-					::SetFilePointer (hfile, 0, NULL, FILE_BEGIN);
-				}
-			}
-		}
-		ChunkLoadClass chunk_load (load_file);
+	{
+		RAMFileClass ram_file ((void *)bytes, size);
+		ram_file.Open (FileClass::READ);
+		ChunkLoadClass chunk_load (&ram_file);
 
 		SoundSceneClass *sound_scene = WWAudioClass::Get_Instance ()->Get_Sound_Scene ();
 		if (sound_scene != NULL) {
@@ -563,8 +559,9 @@ EditorSaveLoadClass::Load_Level (LPCTSTR filename)
 		// one for the normal level data and one for the light solve data.  Here, we
 		// detect whether we are loading a file that was created before this change.
 		//
-		uint32 id,size;
-		if (chunk_load.Peek_Next_Chunk(&id,&size) && (id == CHUNKID_LVL_DATA)) {
+		try {
+		uint32 id,chunk_size;
+		if (chunk_load.Peek_Next_Chunk(&id,&chunk_size) && (id == CHUNKID_LVL_DATA)) {
 		
 			// Current file format, multiple saves embedded into this file
 			while (chunk_load.Open_Chunk()) {
@@ -572,7 +569,7 @@ EditorSaveLoadClass::Load_Level (LPCTSTR filename)
 				switch (chunk_load.Cur_Chunk_ID()) {
 					case CHUNKID_LVL_DATA:
 					case CHUNKID_LIGHT_SOLVE:
-						SaveLoadSystemClass::Load (chunk_load);
+						ok &= SaveLoadSystemClass::Load (chunk_load);
 						break;
 					default:
 						break;
@@ -584,8 +581,11 @@ EditorSaveLoadClass::Load_Level (LPCTSTR filename)
 		} else {
 
 			// Legacy file format support
-			SaveLoadSystemClass::Load (chunk_load);
+			ok &= SaveLoadSystemClass::Load (chunk_load);
 
+		}
+		} catch (...) {
+			ok = false;
 		}
 
 		//
@@ -614,6 +614,9 @@ EditorSaveLoadClass::Load_Level (LPCTSTR filename)
 		if (m_LoadedValidVis) {
 			::Get_Scene_Editor ()->Validate_Vis ();
 			::Get_Scene_Editor ()->Update_Culling_System_Bounding_Boxes ();
+		} else if (EditorToolRunClass::Is_Quiet ()) {
+			EditorSafetyClass::Report_Message ("Static geometry has changed since the last time this level was loaded. The VIS data was discarded.", "Vis Discarded", MB_OK);
+			::Get_Scene_Editor ()->Discard_Vis ();
 		} else {
 			::MessageBox (NULL, "Static geometry has changed since the last time this level was loaded.  All previously generated VIS data has been discarded.", "Vis Discarded", MB_ICONEXCLAMATION | MB_OK);
 			::Get_Scene_Editor ()->Discard_Vis ();
@@ -640,7 +643,7 @@ EditorSaveLoadClass::Load_Level (LPCTSTR filename)
 		LOAD_TIMER ("lvl.end_cache");
 		FileMgrClass::End_Load_Cache ();
 	}
-	return ;
+	return ok;
 }
 
 ///////////////////////////////////////////////////////////////////////
@@ -702,6 +705,8 @@ EditorSaveLoadClass::Import_Dynamic_Objects (LPCTSTR filename)
 		EditorMemoryFileClass memory_file (file_obj);
 		ChunkLoadClass chunk_load (memory_file.File ());
 
+		EditorUndoScopeClass undo ("Import dynamic objects", EditorUndoScopeClass::OBJECTS | EditorUndoScopeClass::IDS);
+
 		//
 		//	Find the largest used ID
 		//
@@ -755,12 +760,17 @@ EditorSaveLoadClass::Import_Dynamic_Objects (LPCTSTR filename)
 		//	Let the user know we had ID collision (if necessary)
 		//
 		if (show_msg) {
-			::MessageBox (NULL, id_collision_msg, "ID Collision", MB_ICONERROR | MB_OK);
+			bool ask = !EditorToolRunClass::Is_Quiet ();
+			if (!ask) {
+				EditorSafetyClass::Report_Message ("Some of the imported objects had IDs that were in use, and got new ones.", "ID Collision", MB_OK);
+			} else {
+				::MessageBox (NULL, id_collision_msg, "ID Collision", MB_ICONERROR | MB_OK);
+			}
 			
 			//
 			//	Ask the user if we should fix the collisions or not
 			//
-			if (::MessageBox (NULL, "Would you like to repair the newly imported objects with ambiguous IDs?", "ID Collision", MB_ICONQUESTION | MB_YESNO) == IDYES) {
+			if (!ask || ::MessageBox (NULL, "Would you like to repair the newly imported objects with ambiguous IDs?", "ID Collision", MB_ICONQUESTION | MB_YESNO) == IDYES) {
 				
 				//
 				//	Repair all collisions

@@ -686,3 +686,21 @@ LightNodeClass::Update_Cached_Vis_IDs (void)
 
 	return ;
 }
+
+
+//////////////////////////////////////////////////////////////////////
+//
+//
+//////////////////////////////////////////////////////////////////////
+void
+LightNodeClass::Settings_Restored (bool own_settings)
+{
+	m_UsePreset = !own_settings;
+	Update_Light ();
+	if (m_Sphere != NULL) {
+		m_Sphere->Set_Radius (Get_Attenuation_Radius ());
+		m_Sphere->Set_Color (m_InstanceSettings.Get_Ambient_Color ());
+	}
+	::Get_Scene_Editor ()->Update_Lighting ();
+	return ;
+}

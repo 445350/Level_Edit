@@ -131,18 +131,27 @@ class EditorLink:
     def status_text(self):
         return self.call("status")
 
-    def stop(self):
+    def stop(self, discard_presets=False, final=False):
+        """Closes the editor. It saves changed presets first; when that fails it stays open and this raises
+        (final: nobody is left to tell, so the editor is left with its own message)."""
+        result = None
         if self.is_running():
             try:
-                self.call("quit", timeout=30)
-            except ToolError:
-                pass
+                result = self.call("quit discard" if discard_presets else "quit", timeout=300)
+            except ToolError as error:
+                if self.is_running() and "could not save" in str(error):
+                    if not final:
+                        raise ToolError(str(error).replace('"quit discard" closes it', "editor_stop with discard_presets closes it"))
+                    log(str(error))
+                    self.close_pipe()
+                    return None
             try:
                 self.process.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 self.kill()
         self.close_pipe()
         self.process = None
+        return result
 
     def kill(self):
         if self.process is not None and self.process.poll() is None:
@@ -213,9 +222,14 @@ class EditorLink:
                         continue
                     if message.get("id") != request_id:
                         continue
+                    notes = message.get("notes") or []
                     if message.get("ok"):
-                        return message.get("result")
-                    raise ToolError("%s: %s" % (command.split(" ", 1)[0], message.get("error", "failed")))
+                        result = message.get("result")
+                        if notes:
+                            result = dict(result, notes=notes) if isinstance(result, dict) else {"result": result, "notes": notes}
+                        return result
+                    text = message.get("error", "failed")
+                    raise ToolError("\n".join(["%s: %s" % (command.split(" ", 1)[0], text)] + [n for n in notes if n not in text]))
             except (EOFError, OSError, ValueError) as error:
                 code = self.process.poll() if self.process else None
                 self.close_pipe()
@@ -243,6 +257,7 @@ IDS = {"type": "array", "items": {"type": ["integer", "string"]}, "minItems": 1,
        "description": "Object (node) IDs, or object names"}
 NUM = {"type": "number"}
 ID = {"type": ["integer", "string"], "description": "Node ID or name"}
+LOOK_IN = {"type": "string", "enum": ["names", "scripts", "models", "comments", "all"]}
 PAIR = {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}
 PATH = {"type": "string", "description": "File path. A relative path is relative to the open level's folder "
         "(or, with no level open, the server's work folder); level_open also looks in the mod package's "
@@ -309,10 +324,13 @@ class Tools:
             return {"already_running": True, "status": self.link.call("status")}
         return self.link.start(args.get("package"), args.get("threads"))
 
-    @tool("editor_stop", "Close the Level Editor without saving.", schema(), destructive=True)
+    @tool("editor_stop", "Close the Level Editor. Changed presets are saved first; changes to the level that were not "
+          "saved are lost, so call level_save before. When the presets cannot be saved the editor stays open. "
+          "discard_presets: close without saving them.",
+          schema({"discard_presets": {"type": "boolean"}}), destructive=True)
     def editor_stop(self, args, ctx):
-        self.link.stop()
-        return {"stopped": True}
+        result = self.link.stop(discard_presets=bool(args.get("discard_presets")))
+        return dict(result if isinstance(result, dict) else {}, stopped=True)
 
     @tool("editor_status", "Editor state: open level, modified flag, undo steps, preset changes.", schema(),
           read_only=True)
@@ -392,8 +410,9 @@ class Tools:
             info["bounds"] = bounds
         return info
 
-    @tool("level_check", "Run Check Level: missing presets, duplicate IDs and objects, bad positions, missing "
-          "pathfind or VIS data. Returns the problems (errors make no tool error here).",
+    @tool("level_check", "Run Check Level: missing presets, models, textures, sounds, scripts and include files, "
+          "script parameters with IDs of objects that are gone, duplicate IDs and objects, bad positions, start points, "
+          "buildings, purchase terminals, map settings, missing pathfind or missing or old VIS data. Returns the problems (errors make no tool error here).",
           schema({"report_path": PATH}), read_only=True)
     def level_check(self, args, ctx):
         command = "check"
@@ -423,8 +442,11 @@ class Tools:
         command = {"game": "export-game", "json": "export-json", "pathfind": "export-pathfind",
                    "vis": "export-vis"}[args["kind"]]
         path = self.full_path(args["path"])
-        self.run(command + " " + quote_token(path), ctx)
-        return {"exported": args["kind"], "path": path}
+        report = self.run(command + " " + quote_token(path), ctx)
+        result = {"exported": args["kind"], "path": path}
+        if isinstance(report, dict):
+            result["report"] = report
+        return result
 
 
     @tool("objects_list", "List objects in the level (id, name, type, preset, position). Filter by type "
@@ -534,10 +556,13 @@ class Tools:
         return {"redone": steps}
 
 
-    @tool("presets_list", "Find presets whose name or class contains text (id, name, class, parent).",
-          schema({"contains": {"type": "string"}, "limit": {"type": "integer", "minimum": 1}}), read_only=True)
+    @tool("presets_list", "Find presets whose name or class contains text (id, name, class, parent). With look_in "
+          "the text is looked for in their scripts and script parameters, models, comments or all of these.",
+          schema({"contains": {"type": "string"}, "limit": {"type": "integer", "minimum": 1}, "look_in": LOOK_IN}),
+          read_only=True)
     def presets_list(self, args, ctx):
-        command = "presets %s %d" % (quote_token(args.get("contains", "")), args.get("limit", 200))
+        command = "presets %s %d in=%s" % (quote_token(args.get("contains", "")), args.get("limit", 200),
+                                           args.get("look_in", "names"))
         return self.run(command, ctx)
 
     @tool("preset_get", "One preset with all its parameters (values, types, enum choices, scripts) and "
@@ -950,9 +975,19 @@ class Tools:
     def library_status(self, args, ctx):
         return self.library("library-status", [], ctx)
 
+    @tool("library_find_packages", "Search the packages of the online asset library by words, for example a unit, an author or "
+          "a kind of thing (25 a page). Start here when you do not have an exact file name: it looks in package names, authors, "
+          "descriptions, file names and preset names. No q lists every package. Each has id, version, type, author, rights and "
+          "bytes; library_package tells more, library_install installs it.",
+          schema({"q": {"type": "string"}, "type": {"type": "string", "enum": [
+              "Buildings", "Vehicles", "Weapons", "Props", "Textures", "Sounds", "Levels", "Characters", "Mods", "Demos", "Tools"]},
+                  "page": {"type": "integer", "minimum": 1}}), read_only=True)
+    def library_find_packages(self, args, ctx):
+        return self.library("library-find-packages", [(name, args[name]) for name in ("q", "type", "page") if name in args], ctx)
+
     @tool("library_find_presets", "Look up presets by name in the online asset library (50 a page). presets: what its "
           "packages have, with each package's id, version, author and rights. in_game: presets the unmodified game "
-          "already has, which need no download.",
+          "already has, which need no download. For packages by words use library_find_packages.",
           schema({"q": {"type": "string", "description": "words that must all be in the name"},
                   "class_id": {"type": "integer", "minimum": 0}, "page": {"type": "integer", "minimum": 1},
                   "source": {"type": "string", "enum": ["library", "game"], "description": "game: page through the "
@@ -979,7 +1014,7 @@ class Tools:
           "it, and imports its presets or files. It never replaces what the mod has. A person must say yes first: when the "
           "client cannot ask them itself, the first call returns a question and a confirm code; show the person the "
           "question, and call again with that code only after they say yes. files: only these files (not for preset "
-          "packages). Use the id and version from the other library tools.",
+          "packages). Use the id and version from the other library tools. In a shared session everybody gets it.",
           schema({"id": {"type": "string"}, "version": {"type": "integer", "minimum": 1},
                   "files": {"type": "array", "items": {"type": "string"}}, "confirm": {"type": "string"}}, ["id", "version"]),
           destructive=True, long_running=True)
@@ -1021,7 +1056,8 @@ class Tools:
                                       for name, value in options], ctx)
 
     @tool("library_find_files", "Who has a file, by its exact name, its SHA-256 or both: which packages of the online asset "
-          "library, and in_game: which of the unmodified game's archives (no download needed).",
+          "library, and in_game: which of the unmodified game's archives (no download needed). For words instead of an exact "
+          "name use library_find_packages.",
           schema({"name": {"type": "string"}, "sha256": {"type": "string"}, "kind": {"type": "string", "enum": [
               "model", "texture", "sound", "text", "source", "level", "picture"]}, "page": {"type": "integer", "minimum": 1}}), read_only=True)
     def library_find_files(self, args, ctx):
@@ -1059,7 +1095,8 @@ class Tools:
           "first: when the client cannot ask them itself, the first call returns a question and a confirm code; show the person "
           "the question, and call again with the same arguments and that code only after they say yes. plan: from "
           "library_update_plan. take, keep: the item codes of needs_an_answer, as the person chose; every one needs an answer, "
-          "or set rest_keep. Refused when the mod changed since the plan. Presets need presets_save afterwards.",
+          "or set rest_keep. Refused when the mod changed since the plan. Presets need presets_save afterwards. In a shared "
+          "session everybody gets the update; tell the person what changed_by_others_first lists.",
           schema({"plan": {"type": "string"}, "take": {"type": "array", "items": {"type": "string"}},
                   "keep": {"type": "array", "items": {"type": "string"}}, "rest_keep": {"type": "boolean"},
                   "confirm": {"type": "string"}}, ["plan"]), destructive=True, long_running=True)
@@ -1269,11 +1306,44 @@ class Tools:
         return self.run("string-add %s %s %s" % (quote_token(args["name"]), quote_token(args.get("category") or "-"),
                                                  quote_token(args["text"])), ctx)
 
-    @tool("string_set", "Change a string's English text (by name or ID).",
-          schema({"string": {"type": ["integer", "string"]}, "text": {"type": "string"}}, ["string", "text"]),
+    @tool("strings_add", "Add several strings at once: dialogue, objectives, names. Names look like "
+          "IDS_M99_LOGAN_01. sound is a sound preset that speaks the line, animation the speaker's gesture. "
+          "New categories are made.",
+          schema({"strings": {"type": "array", "minItems": 1, "maxItems": 200, "items": {
+              "type": "object", "properties": {"name": {"type": "string"}, "text": {"type": "string"},
+                                               "category": {"type": "string"}, "sound": {"type": "string"},
+                                               "animation": {"type": "string"}},
+              "required": ["name", "text"], "additionalProperties": False}}}, ["strings"]), destructive=True)
+    def strings_add(self, args, ctx):
+        added, problems = [], []
+        for entry in args["strings"]:
+            try:
+                category = entry.get("category") or "-"
+                if category != "-":
+                    self.run("string-category " + quote_token(category), ctx)
+                self.string_add({"name": entry["name"], "text": entry["text"], "category": category}, ctx)
+                added.append(entry["name"])
+                if "sound" in entry or "animation" in entry:
+                    self.string_voice(dict({k: entry[k] for k in ("sound", "animation") if k in entry},
+                                           string=entry["name"]), ctx)
+            except ToolError as error:
+                problems.append("%s: %s" % (entry["name"], error))
+        return {"added": added, "problems": problems}
+
+    @tool("string_get", "One string with its sound preset and animation.",
+          schema({"string": {"type": ["integer", "string"]}}, ["string"]), read_only=True)
+    def string_get(self, args, ctx):
+        return self.run("string-voice " + quote_token(args["string"]), ctx)
+
+    @tool("string_set", "Change a string (by name or ID): its English text, the sound preset that speaks it, or the "
+          "speaker's animation (none clears).",
+          schema({"string": {"type": ["integer", "string"]}, "text": {"type": "string"},
+                  "sound": {"type": "string"}, "animation": {"type": "string"}}, ["string"]),
           destructive=True)
     def string_set(self, args, ctx):
-        return self.run("string-set %s %s" % (quote_token(args["string"]), quote_token(args["text"])), ctx)
+        if "text" in args:
+            self.run("string-set %s %s" % (quote_token(args["string"]), quote_token(args["text"])), ctx)
+        return self.string_voice({k: v for k, v in args.items() if k != "text"}, ctx)
 
     @tool("string_delete", "Delete a string (by name or ID).",
           schema({"string": {"type": ["integer", "string"]}}, ["string"]), destructive=True)
@@ -1318,15 +1388,21 @@ class Tools:
           long_running=True)
     def package_export(self, args, ctx):
         path = self.full_path(args["path"])
-        self.run("export-package " + quote_token(path), ctx, timeout=6 * 3600)
-        return {"path": path}
+        report = self.run("export-package " + quote_token(path), ctx, timeout=6 * 3600)
+        return {"path": path, "report": report} if isinstance(report, dict) else {"path": path}
 
     @tool("always_export", "Export the always files (always.dat and friends) to a folder.",
           schema({"folder": PATH}, ["folder"]), long_running=True)
     def always_export(self, args, ctx):
         folder = self.full_path(args["folder"])
-        self.run("export-always %s local" % quote_token(folder), ctx, timeout=6 * 3600)
-        return {"folder": folder}
+        report = self.run("export-always %s local" % quote_token(folder), ctx, timeout=6 * 3600)
+        return {"folder": folder, "report": report} if isinstance(report, dict) else {"folder": folder}
+
+    @tool("level_include", "Add a file (or a mask such as Cinematics\\*.txt, relative to the package's data folder) to the "
+          "files packed into an exported .mix, for example cinematic scripts. Returns the include list.",
+          schema({"file": {"type": "string"}}), destructive=True)
+    def level_include(self, args, ctx):
+        return self.run("include" + ((" " + quote_token(args["file"])) if args.get("file") else ""), ctx)
 
     @tool("package_include", "List the extra files packed into an exported .mix, or add one (file name or mask).",
           schema({"file": {"type": "string"}}))
@@ -1446,11 +1522,14 @@ class Tools:
 
 
 
-    @tool("objects_find", "Find objects whose name, preset name or ID contains some text (Edit > Find).",
-          schema({"text": {"type": "string"}, "limit": {"type": "integer", "minimum": 1}}, ["text"]),
+    @tool("objects_find", "Find objects by some text (Edit > Find). look_in: names (name, preset name or ID, the "
+          "default), scripts (script names and their parameters, of the object or its preset), models, comments or "
+          "all. found_in says what matched.",
+          schema({"text": {"type": "string"}, "limit": {"type": "integer", "minimum": 1}, "look_in": LOOK_IN}, ["text"]),
           read_only=True)
     def objects_find(self, args, ctx):
-        return self.run("find %s %d" % (quote_token(args["text"]), args.get("limit", 100)), ctx)
+        return self.run("find %s %d in=%s" % (quote_token(args["text"]), args.get("limit", 100),
+                                              args.get("look_in", "names")), ctx)
 
     @tool("camera_goto", "Move the editor camera to an object (Goto Object) or to a position (Goto Location). "
           "Give id or position.", schema({"id": ID, "position": VEC}))
@@ -1654,9 +1733,10 @@ class Tools:
     @tool("mission_file", "The mod's script (.cpp, .h) and cinematic (.txt) files, and Westwood's mission script "
           "source to learn from (read only, names start with kit:, for example kit:Mission01.cpp). action: list; "
           "search (text; kit true for Westwood's source); read (name, first_line, line_count); write (name, text: "
-          "the whole file).",
-          schema({"action": {"type": "string", "enum": ["list", "search", "read", "write"]},
-                  "name": {"type": "string"}, "text": {"type": "string"}, "kit": {"type": "boolean"},
+          "the whole file); edit (old_text, found once, becomes new_text).",
+          schema({"action": {"type": "string", "enum": ["list", "read", "search", "write", "edit"]},
+                  "name": {"type": "string"}, "text": {"type": "string"}, "old_text": {"type": "string"},
+                  "new_text": {"type": "string"}, "kit": {"type": "boolean"},
                   "first_line": {"type": "integer", "minimum": 1}, "line_count": {"type": "integer", "minimum": 1}},
                  ["action"]), destructive=True)
     def mission_file(self, args, ctx):
@@ -1670,26 +1750,43 @@ class Tools:
         if action == "read":
             return self.run("mission-file-read %s %d %d" % (name, args.get("first_line", 1),
                                                             args.get("line_count", 0)), ctx)
-        if "text" not in args:
-            raise ToolError("text is missing")
-        try:
-            data = args["text"].replace("\r\n", "\n").replace("\n", "\r\n").encode("latin-1")
-        except UnicodeEncodeError as error:
-            raise ToolError("the file can only hold Latin-1 text: %s" % error)
+        keys = ["text"] if action == "write" else ["old_text", "new_text"]
+        texts = []
+        for key in keys:
+            if key not in args:
+                raise ToolError("%s is missing" % key)
+            try:
+                texts.append(args[key].replace("\r\n", "\n").replace("\n", "\r\n").encode("latin-1"))
+            except UnicodeEncodeError as error:
+                raise ToolError("the file can only hold Latin-1 text: %s" % error)
+        return self.run_with_files("mission-file-%s %s" % (action, name), texts, ctx)
+
+    def run_with_files(self, command, texts, ctx, timeout=None):
+        """Runs a command whose last arguments are files that hold these texts."""
         if not self.link.is_running():
             self.link.start()
-        path = os.path.join(self.link.serve_out, "mission-file.tmp")
-        with open(path, "wb") as f:
-            f.write(data)
+        paths = []
         try:
-            return self.run("mission-file-write %s %s" % (name, quote_token(path)), ctx)
+            for index, data in enumerate(texts):
+                path = os.path.join(self.link.serve_out, "argument-%d.tmp" % index)
+                with open(path, "wb") as f:
+                    f.write(data)
+                paths.append(path)
+                command += " " + quote_token(path)
+            return self.run(command, ctx, timeout=timeout)
         finally:
-            os.remove(path)
+            for path in paths:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
 
     @tool("spawn_points", "A spawner's extra spawn points: list them, add one, move one or remove one (index from "
-          "the list).",
+          "the list). points adds several at once.",
           schema({"spawner": ID, "action": {"type": "string", "enum": ["list", "add", "move", "remove"]},
-                  "index": {"type": "integer", "minimum": 0}, "position": VEC, "heading_deg": NUM},
+                  "index": {"type": "integer", "minimum": 0}, "position": VEC, "heading_deg": NUM,
+                  "points": {"type": "array", "items": {"type": "object", "properties": {
+                      "position": VEC, "heading": NUM}, "required": ["position"], "additionalProperties": False}}},
                  ["spawner", "action"]))
     def spawn_points(self, args, ctx):
         action = args["action"]
@@ -1699,7 +1796,14 @@ class Tools:
         if action in ("move", "remove") and "index" not in args:
             raise ToolError("index is missing")
         if action in ("add", "move") and "position" not in args:
-            raise ToolError("position is missing")
+            points = args.get("points") or []
+            if not points:
+                raise ToolError("position is missing")
+            result = None
+            for point in points[:1] if action == "move" else points:
+                one = dict(args, position=point["position"], heading_deg=point.get("heading", 0))
+                result = self.spawn_points(one, ctx)
+            return result
         command = "spawn-point-%s %s" % (action, spawner)
         if action != "add":
             command += " %d" % args["index"]
@@ -1816,11 +1920,98 @@ class Tools:
 
     @tool("mesh_save", "Write the open model to its .w3d (or to file). rename = a new model name (the file becomes "
           "<name>.w3d unless file is given). The first overwrite keeps the original as .orig. Regenerate "
-          "pathfind and VIS after terrain changes.",
-          schema({"file": {"type": "string"}, "rename": {"type": "string"}, "backup": {"type": "boolean"}}),
+          "pathfind and VIS after terrain changes. show = true also places a new model in the level (at 0,0,0, "
+          "with a temporary terrain preset).",
+          schema({"file": {"type": "string"}, "rename": {"type": "string"}, "backup": {"type": "boolean"},
+                  "show": {"type": "boolean"}}),
           destructive=True)
     def mesh_save(self, args, ctx):
         return self.run(self.mesh_line("save", args.items()), ctx)
+
+    MESH_REPEAT = {"type": "object", "properties": {
+        "along": {"type": "array", "minItems": 2, "items": VEC}, "every": {"type": "number", "exclusiveMinimum": 0},
+        "start": {"type": "number", "minimum": 0, "description": "metres before the first copy (default 0)"}},
+        "required": ["along", "every"], "additionalProperties": False}
+
+    @tool("mesh_batch", "Run many mesh edits (and queries) in one call, in order: much faster than one mesh_edit each, "
+          "one undo step, and the editor refreshes once at the end. Each edit is what mesh_edit takes. repeat makes "
+          "copies along a route, for frames, posts, fences or lamps: {along: [[x,y,z],...], every: <metres>}. It works "
+          "for add and import. Positions in the edit (center, from, to, points) are then relative to each stop: x = "
+          "forward along the route, y = left, z = up, and the copy turns with the route. Copies are named NAME_01, "
+          "NAME_02... Give repeat once for the whole batch, or on single edits. It stops at the first error; the edits "
+          "before it stay, so send only the rest again.",
+          schema({"edits": {"type": "array", "minItems": 1, "maxItems": 200, "items": {
+              "type": "object", "properties": {
+                  "command": {"type": "string", "description": "a mesh_edit or mesh_query command"},
+                  "meshes": {"type": "string"}, "region": {"type": "object"}, "args": {"type": "object"},
+                  "repeat": MESH_REPEAT}, "required": ["command"], "additionalProperties": False}},
+              "repeat": MESH_REPEAT}, ["edits"]), long_running=True)
+    def mesh_batch(self, args, ctx):
+        return self.run_with_files("mesh-batch", [json.dumps(args).encode("utf-8")], ctx, timeout=1800)
+
+
+    @tool("game_test", "Run the open level in a separate test copy of the game, minimised and muted, and watch for "
+          "faults: missing objects, scripts, presets, conversations and files, objects that fall through the ground, "
+          "crashes. Only when the user asked for a test. steps play the mission: go (to an object or zone), visit (a "
+          "position), poke, kill, custom (a custom event), wait. It returns at once; then call game_test_report with "
+          "wait.",
+          schema({"seconds": {"type": "integer", "minimum": 10, "maximum": 1800}, "immortal": {"type": "boolean"},
+                  "steps": {"type": "array", "maxItems": 200, "items": {"type": "object", "properties": {
+                      "do": {"type": "string", "enum": ["go", "visit", "poke", "kill", "custom", "wait"]},
+                      "id": {"type": "integer"}, "position": VEC, "type": {"type": "integer"},
+                      "param": {"type": "integer"},
+                      "wait": {"type": "number", "description": "seconds before the next step (default 2)"}},
+                      "required": ["do"], "additionalProperties": False}}}), destructive=True, long_running=True)
+    def game_test(self, args, ctx):
+        plan = ["immortal"] if args.get("immortal") else []
+        for step in args.get("steps", []):
+            kind = step.get("do")
+            line = kind
+            if kind == "visit":
+                if "position" not in step:
+                    raise ToolError("a visit step needs a position")
+                line += " " + self.vec(step["position"], "position")
+            elif kind == "custom":
+                line += " %d %d %d" % (step.get("id", 0), step.get("type", 0), step.get("param", 0))
+            elif kind in ("go", "poke", "kill"):
+                if "id" not in step:
+                    raise ToolError("a %s step needs an id" % kind)
+                line += " %d" % step["id"]
+            elif kind != "wait":
+                raise ToolError("unknown step %s" % kind)
+            plan.append(line + " " + number(step.get("wait", 2), "wait"))
+        data = "".join(line + "\r\n" for line in plan).encode("latin-1")
+        return self.run_with_files("game-test %d" % args.get("seconds", 60), [data], ctx, timeout=600)
+
+    @tool("game_test_report", "The faults and events of the running or last game test. wait: seconds to wait for its "
+          "end (up to 300).", schema({"wait": {"type": "integer", "minimum": 0, "maximum": 300}}), read_only=True)
+    def game_test_report(self, args, ctx):
+        end = time.time() + min(args.get("wait", 0), 300)
+        while True:
+            report = self.run("game-test-report", ctx)
+            if not isinstance(report, dict) or not report.get("running") or time.time() >= end:
+                return report
+            if ctx and ctx.cancel.wait(1):
+                raise ToolError("cancelled")
+            if not ctx:
+                time.sleep(1)
+
+    @tool("game_test_stop", "Stop the running game test.", schema())
+    def game_test_stop(self, args, ctx):
+        return self.run("game-test-stop", ctx)
+
+    @tool("game_test_setup", "Get or set the test game: the .exe of a separate copy of the game (never the installed "
+          "one), and its arguments with {map}. Ask the user for the path.",
+          schema({"exe": {"type": "string"}, "arguments": {"type": "string"}}), destructive=True)
+    def game_test_setup(self, args, ctx):
+        command = "game-test-setup"
+        if "exe" in args:
+            command += " " + quote_token(args["exe"])
+            if "arguments" in args:
+                command += " " + quote_token(args["arguments"])
+        elif "arguments" in args:
+            raise ToolError("give exe with arguments")
+        return self.run(command, ctx)
 
 
 class CallContext:
@@ -1951,7 +2142,9 @@ class Server:
                                 "are addressed by node ID. Object edits undo with undo, preset edits with "
                                 "preset_undo. Nothing is written to disk until level_save, level_save_copy, "
                                 "presets_save or an export (temporary presets and imported files are written "
-                                "at once). New permanent presets need presets_save as well as level_save."})
+                                "at once). New permanent presets need presets_save as well as level_save. "
+                                "Call presets_save when your preset changes are done; closing the editor also "
+                                "saves changed presets, but not the level."})
         elif method == "ping":
             self.reply(request_id, {})
         elif method == "tools/list":
@@ -1990,7 +2183,7 @@ class Server:
                     log(traceback.format_exc())
                     if isinstance(item, dict) and item.get("id") is not None:
                         self.reply(item["id"], error={"code": -32603, "message": "internal error"})
-        self.link.stop()
+        self.link.stop(final=True)
 
 
 def main(argv=None):

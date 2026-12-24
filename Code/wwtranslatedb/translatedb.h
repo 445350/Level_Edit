@@ -156,6 +156,7 @@ public:
 	//
 	//
 	static void						Set_New_ID_Lane (uint32 lane, uint32 lanes)	{ NewIDLane = lane; NewIDLanes = lanes; }
+	static bool						Is_New_ID_Allowed (uint32 id)						{ return Is_In_Lane (id); }
 	
 	//
 	//	Enumeration

@@ -143,7 +143,11 @@ void DynamicPhysClass::Internal_Update_Visibility_Status(void)
 	unsigned current_time=WW3D::Get_Sync_Time();
 	unsigned delta = current_time - VisStatusLastUpdated;
 
+#ifdef PARAM_EDITING_ON
+	if (!CheckLightingAtOnce && (VisStatusLastUpdated != 0) && (delta < MIN_VIS_UPDATE_TICK_DELAY)) return;
+#else
 	if (delta < MIN_VIS_UPDATE_TICK_DELAY) return;
+#endif
 	VisStatusLastUpdated=current_time;
 
 	/*
@@ -163,6 +167,10 @@ void DynamicPhysClass::Internal_Update_Visibility_Status(void)
 	** Clear the dirty bit
 	*/
 	DirtyVisObjectID = false;
+
+#ifdef PARAM_EDITING_ON
+	Invalidate_Static_Lighting_Cache();
+#endif
 
 	/*
 	** Update our Umbra Object

@@ -300,6 +300,7 @@ class Targa
 
 	private:
 		// Utility functions
+		long Check_Header(void);
 		long DecodeImage(void);
 		long EncodeImage(void);
 		void InvertImage(void);

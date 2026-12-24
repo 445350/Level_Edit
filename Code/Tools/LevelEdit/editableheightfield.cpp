@@ -56,6 +56,7 @@
 #include "filemgr.h"
 #include "editorcollab.h"
 #include "nodemgr.h"
+#include "heightfieldundo.h"
 
 ////////////////////////////////////////////////////////////////
 //	Local constants
@@ -836,6 +837,7 @@ EditableHeightfieldClass::Deform_Heightfield
 	min_y = WWMath::Clamp_Int (min_y, 0, GridPointsY - 1);
 	max_x = WWMath::Clamp_Int (max_x, 0, GridPointsX - 1);
 	max_y = WWMath::Clamp_Int (max_y, 0, GridPointsY - 1);
+	HeightfieldUndoClass::Before_Change (this, HeightfieldUndoClass::HEIGHTS, min_x, min_y, max_x, max_y);
 
 	float delta_radius = (outter_radius - inner_radius);
 
@@ -933,6 +935,7 @@ EditableHeightfieldClass::Smooth_Foundation_Heightfield
 	min_y = WWMath::Clamp_Int (min_y, 0, GridPointsY - 1);
 	max_x = WWMath::Clamp_Int (max_x, 0, GridPointsX - 1);
 	max_y = WWMath::Clamp_Int (max_y, 0, GridPointsY - 1);
+	HeightfieldUndoClass::Before_Change (this, HeightfieldUndoClass::HEIGHTS, min_x, min_y, max_x, max_y);
 
 	float delta_radius = (outter_radius - inner_radius);
 
@@ -1075,6 +1078,7 @@ EditableHeightfieldClass::Smooth_Heightfield
 	min_y = WWMath::Clamp_Int (min_y, 0, GridPointsY - 1);
 	max_x = WWMath::Clamp_Int (max_x, 0, GridPointsX - 1);
 	max_y = WWMath::Clamp_Int (max_y, 0, GridPointsY - 1);
+	HeightfieldUndoClass::Before_Change (this, HeightfieldUndoClass::HEIGHTS, min_x, min_y, max_x, max_y);
 
 	float delta_radius = (outter_radius - inner_radius);
 
@@ -1228,6 +1232,7 @@ EditableHeightfieldClass::Cutout_Heightfield
 	int min_y = Get_Quad_Index_Y (min_y_value);
 	int max_x = Get_Quad_Index_X (max_x_value);
 	int max_y = Get_Quad_Index_Y (max_y_value);
+	HeightfieldUndoClass::Before_Change (this, HeightfieldUndoClass::HOLES, min_x, min_y, max_x, max_y);
 
 	//
 	//	Loop over all the quads in this region...
@@ -1276,6 +1281,10 @@ EditableHeightfieldClass::Paint_Heightfield
 	float					outter_radius
 )
 {
+	if (texture_index < 0 || texture_index >= MAX_TEXTURE_PASSES || MaterialList[texture_index] == NULL) {
+		return ;
+	}
+
 	//
 	//	First, transform the center point into heightfield (object) space
 	//
@@ -1302,6 +1311,7 @@ EditableHeightfieldClass::Paint_Heightfield
 	min_y = WWMath::Clamp_Int (min_y, 0, GridPointsY - 1);
 	max_x = WWMath::Clamp_Int (max_x, 0, GridPointsX - 1);
 	max_y = WWMath::Clamp_Int (max_y, 0, GridPointsY - 1);
+	HeightfieldUndoClass::Before_Change (this, HeightfieldUndoClass::WEIGHTS, min_x, min_y, max_x, max_y);
 
 	float delta_radius = (outter_radius - inner_radius);
 

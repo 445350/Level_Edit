@@ -37,6 +37,7 @@
 
 #include "stdafx.h"
 #include "editorcollab.h"
+#include "editorrecovery.h"
 #include "presetmgr.h"
 #include "persist.h"
 #include "persistfactory.h"
@@ -57,6 +58,7 @@
 #include "regkeys.h"
 #include "assetdatabase.h"
 #include "editorbuild.h"
+#include "editorsafety.h"
 
 
 ///////////////////////////////////////////////////////////////////////
@@ -71,6 +73,7 @@ PresetMgrClass _ThePresetMgr;
 PresetClass *				PresetMgrClass::_PresetListHead			= NULL;
 DynamicVectorClass<int>	PresetMgrClass::_DirtyPresetList;
 bool							PresetMgrClass::_PresetsDirty				= false;
+bool							PresetMgrClass::_TempPresetsUnsaved		= false;
 bool							PresetMgrClass::_ImmediateCheckInMode	= false;
 
 
@@ -202,6 +205,9 @@ PresetMgrClass::Remove_Preset (PresetClass *preset)
 		 (preset->m_PrevPreset != NULL) ||
 		 (preset == _PresetListHead))
 	{
+		if (preset->Get_IsTemporary () == false) {
+			EditorRecoveryClass::Preset_Touched (preset->Get_ID ());
+		}
 		Unlink_Preset (preset);
 	}
 
@@ -844,7 +850,7 @@ PresetMgrClass::Check_Out_Database (LPCTSTR path, bool *should_undo_on_err)
 			::Get_Presets_Form ()->Reload_Presets ();
 			(*should_undo_on_err) = true;
 		} else {
-			::MessageBox (::AfxGetMainWnd ()->m_hWnd, "Unable to check out the preset library.", "VSS Error", MB_ICONERROR | MB_OK);
+			EditorSafetyClass::Report_Message ("The preset file could not be locked for you in the asset database, so presets cannot be changed now. See the output window for the reason.", "Preset File Not Locked", MB_ICONERROR | MB_OK);
 		}
 
 	} else if (status == AssetDatabaseClass::CHECKED_OUT) {
@@ -856,7 +862,7 @@ PresetMgrClass::Check_Out_Database (LPCTSTR path, bool *should_undo_on_err)
 		CString title;
 		message.Format (IDS_LIBRARY_CHECKED_OUT_TO_USER_MSG, user_name.Peek_Buffer ());
 		title.LoadString (IDS_CANT_CHECK_OUT_TITLE);
-		::MessageBox (::AfxGetMainWnd ()->m_hWnd, message, title, MB_ICONEXCLAMATION | MB_OK);
+		EditorSafetyClass::Report_Message (message, title, MB_ICONEXCLAMATION | MB_OK);
 	} else if (status == AssetDatabaseClass::CHECKED_OUT_TO_ME) {
 		retval = true;
 	}
@@ -889,8 +895,8 @@ PresetMgrClass::Check_In_Database (LPCTSTR path)
 		retval = asset_db.Retry_Check_In (full_path, 10, 250);
 		if (retval == false) {
 			CString message;
-			message.Format ("Unable to check in preset library: %s.", full_path);
-			::MessageBox (::AfxGetMainWnd ()->m_hWnd, message, "Database Error", MB_ICONERROR | MB_OK);
+			message.Format ("The preset file could not be stored in the asset database: %s. Your changes are still open in the editor. See the output window for the reason, then save again.", full_path);
+			EditorSafetyClass::Report_Message (message, "Presets Not Saved", MB_ICONERROR | MB_OK);
 		}
 
 	} else if (asset_db.Does_File_Exist (path) == false) {
@@ -1165,7 +1171,7 @@ PresetMgrClass::Remove_Non_Matching_Presets
 		if (	(preset->Get_IsTemporary () != is_temp) ||
 				(class_id_matters && (curr_class_id != class_id)))
 		{
-			Remove_Preset (preset);
+			Unlink_Preset (preset);
 			removed_preset_list.Add (preset);			
 		}
 	}	
@@ -1225,12 +1231,19 @@ PresetMgrClass::Discard_Preset_Changes (void)
 //	Check_In_Presets
 //
 ///////////////////////////////////////////////////////////////////////
-void
-PresetMgrClass::Check_In_Presets (void)
+bool
+PresetMgrClass::Check_In_Presets (bool with_temps)
 {
 	PresetsFormClass *presets_form = ::Get_Presets_Form ();
 	if (presets_form == NULL) {
-		return ;
+		return false;
+	}
+
+	//
+	//
+	bool saved = true;
+	if (with_temps || _TempPresetsUnsaved) {
+		saved = presets_form->Save_Temp_Presets ();
 	}
 
 #ifdef PUBLIC_EDITOR_VER
@@ -1239,7 +1252,7 @@ PresetMgrClass::Check_In_Presets (void)
 	//	Simply save the presets together in one file
 	//
 	CString path = ::Get_File_Mgr ()->Make_Full_Path (OBJECTS_DDB_PATH);
-	presets_form->Save_Presets (path, 0, false, false);		
+	saved &= presets_form->Save_Presets (path, 0, false, false);		
 
 #else
 
@@ -1274,7 +1287,23 @@ PresetMgrClass::Check_In_Presets (void)
 
 #endif //PUBLIC_EDITOR_VER
 	
-	_PresetsDirty = false;
+	_PresetsDirty = !saved;
+	return saved;
+}
+
+
+///////////////////////////////////////////////////////////////////////
+//
+//
+///////////////////////////////////////////////////////////////////////
+void
+PresetMgrClass::Set_Temp_Presets_Unsaved (bool unsaved)
+{
+	_TempPresetsUnsaved = unsaved;
+	if (unsaved) {
+		_PresetsDirty = true;
+	}
+
 	return ;
 }
 
@@ -1295,6 +1324,7 @@ PresetMgrClass::Add_Dirty_Preset (int preset_id)
 		_DirtyPresetList.Add (preset_id);
 	}
 
+	EditorRecoveryClass::Preset_Touched (preset_id);
 	_PresetsDirty = true;
 	EditorCollabClass::Preset_Changed (preset_id);
 

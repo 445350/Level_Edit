@@ -154,7 +154,10 @@ public:
 	static bool					Are_Presets_Dirty (void)						{ return _PresetsDirty; }
 	static void					Set_Presets_Dirty (bool dirty = true)		{ _PresetsDirty = dirty; }
 	static void					Add_Dirty_Preset (int preset_id);
-	static void					Check_In_Presets (void);
+
+	static bool					Check_In_Presets (bool with_temps = false);
+	static void					Set_Temp_Presets_Unsaved (bool unsaved);
+	static bool					Are_Temp_Presets_Unsaved (void)				{ return _TempPresetsUnsaved; }
 	static void					Discard_Preset_Changes (void);
 	static bool					Get_Immediate_Check_In_Mode (void)			{ return _ImmediateCheckInMode; }
 	static void					Set_Immediate_Check_In_Mode (bool onoff)	{ _ImmediateCheckInMode = onoff; }
@@ -209,6 +212,7 @@ public:
 private:
 	static DynamicVectorClass<int>	_DirtyPresetList;
 	static bool								_PresetsDirty;
+	static bool								_TempPresetsUnsaved;
 	static bool								_ImmediateCheckInMode;
 };
 

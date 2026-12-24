@@ -49,6 +49,7 @@
 #include "mover.h"
 #include "waypathnode.h"
 #include "heightfieldeditor.h"
+#include "heightfieldundo.h"
 
 
 ///////////////////////////////////////////////////////////////
@@ -842,6 +843,7 @@ MMWaypathEditClass::Handle_LButton_Up
 			//	Lock that point and start a new point
 			//
 			m_CurrentPoint = m_Waypath->Add_Point (last_pos);
+			::Set_Modified (true);
 			::Get_Main_View ()->SetCapture ();	
 		}
 	}
@@ -956,6 +958,7 @@ MMGrabHandleDragClass::Handle_LButton_Up
 	// Let the node know its done dragging
 	if (m_Node != NULL) {
 		m_Node->On_Vertex_Drag_End (m_Vertex);
+		::Set_Modified (true);
 	}
 
 	return ;
@@ -1023,6 +1026,7 @@ MMGrabHandleDragClass::Set_Node_Info
 void
 MMHeightfieldEditClass::Handle_LButton_Down (UINT flags, CPoint point)
 {
+	Button_Down ();
 	return ;
 }
 
@@ -1035,6 +1039,7 @@ MMHeightfieldEditClass::Handle_LButton_Down (UINT flags, CPoint point)
 void
 MMHeightfieldEditClass::Handle_LButton_Up (UINT flags, CPoint point)
 {
+	Button_Up ((flags & MK_RBUTTON) != 0);
 	return ;
 }
 
@@ -1047,6 +1052,7 @@ MMHeightfieldEditClass::Handle_LButton_Up (UINT flags, CPoint point)
 void
 MMHeightfieldEditClass::Handle_RButton_Down (UINT flags, CPoint point)
 {
+	Button_Down ();
 	return ;
 }
 
@@ -1059,6 +1065,7 @@ MMHeightfieldEditClass::Handle_RButton_Down (UINT flags, CPoint point)
 void
 MMHeightfieldEditClass::Handle_RButton_Up (UINT flags, CPoint point)
 {
+	Button_Up ((flags & MK_LBUTTON) != 0);
 	return ;
 }
 
@@ -1083,6 +1090,35 @@ MMHeightfieldEditClass::On_Mode_Set (void)
 void
 MMHeightfieldEditClass::On_Mode_Exit (void)
 {
+	Button_Up (false);
+	return ;
+}
+
+
+///////////////////////////////////////////////////////////////
+//
+//
+//
+///////////////////////////////////////////////////////////////
+void
+MMHeightfieldEditClass::Button_Down (void)
+{
+	if (::GetCapture () != ::Get_Main_View ()->m_hWnd) {
+		HeightfieldUndoClass::Begin_Stroke (HeightfieldUndoClass::Get_Brush_Name ());
+		::Get_Main_View ()->SetCapture ();
+	}
+	return ;
+}
+
+void
+MMHeightfieldEditClass::Button_Up (bool other_button_down)
+{
+	if (!other_button_down) {
+		HeightfieldUndoClass::End_Stroke ();
+		if (::GetCapture () == ::Get_Main_View ()->m_hWnd) {
+			::ReleaseCapture ();
+		}
+	}
 	return ;
 }
 

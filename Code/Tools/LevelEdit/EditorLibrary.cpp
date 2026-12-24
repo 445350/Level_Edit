@@ -6,8 +6,12 @@
 #include "EditorLibrary.h"
 #include "AssetLibrary.h"
 #include "EditorLibraryUpdate.h"
+#include "EditorLibraryShare.h"
+#include "EditorLibrarySearch.h"
 #include "AssistantAgent.h"
 #include "editorbatch.h"
+#include "preset.h"
+#include "presetmgr.h"
 #include "resource.h"
 #include <bcrypt.h>
 #include <shellapi.h>
@@ -73,11 +77,14 @@ Quote_Token (const std::string &text)
 }
 
 
+static bool	Not_Yet_Here (const AssetLibrary::PlanStruct &plan, std::string &error);
+
 static bool
 Import (const AssetLibrary::PlanStruct &plan, const AssetLibrary::FetchStruct &fetch, const std::vector<std::string> &names, AJson &result, std::string &error)
 {
 	std::string line;
-	if (!EditorLibraryUpdate_Is_Allowed (error)) {
+	LibraryShareClass share;
+	if (!share.Begin (plan.Address, plan.Id, error) || !Not_Yet_Here (plan, error)) {
 		return false;
 	}
 	if (plan.IsPresetPackage) {
@@ -120,6 +127,21 @@ Import (const AssetLibrary::PlanStruct &plan, const AssetLibrary::FetchStruct &f
 	} else if (!noted) {
 		result.Set ("not_noted", AJson::Make_String ("This install could not be noted on this PC; it is noted in the mod."));
 	}
+
+	std::vector<uint32> presets;
+	std::vector<std::string> files;
+	const AJson *list = import.Get ("presets_this_mod_already_had");
+	for (size_t index = 0; list != NULL && index < list->Items.size (); index ++) {
+		PresetClass *preset = PresetMgrClass::Find_Preset (Utf8_To_Ansi (list->Items[index].String).c_str ());
+		if (preset != NULL) {
+			presets.push_back (preset->Get_ID ());
+		}
+	}
+	list = import.Get ("files");
+	for (size_t index = 0; list != NULL && index < list->Items.size (); index ++) {
+		files.push_back (Utf8_To_Ansi (list->Items[index].Get_String ("path")));
+	}
+	share.Finish ("installed", presets, files, result);
 	return true;
 }
 
@@ -139,6 +161,20 @@ Not_Yet_Here (const AssetLibrary::PlanStruct &plan, std::string &error)
 		error += std::string (number) + " would change, also when some of it was deleted; Tools > Asset Library > Updates does the same.";
 	}
 	return version == 0;
+}
+
+
+bool
+EditorLibrary_Can_Install (const AssetLibrary::PlanStruct &plan, std::string &error)
+{
+	return Not_Yet_Here (plan, error);
+}
+
+
+bool
+EditorLibrary_Import (const AssetLibrary::PlanStruct &plan, const AssetLibrary::FetchStruct &fetch, AJson &result, std::string &error)
+{
+	return Import (plan, fetch, std::vector<std::string> (), result, error);
 }
 
 
@@ -234,7 +270,7 @@ Install_Command (const std::vector<std::string> &tokens, AJson &result, std::str
 		AskedEnds = ::GetTickCount64 () + 10 * 60 * 1000;
 		result = AJson::Make_Object ();
 		result.Set ("needs_a_yes", AJson::Make_Bool (true));
-		result.Set ("question", AJson::Make_String ("Install this package from the online library into the mod?\n\n" + plan.Question ()));
+		result.Set ("question", AJson::Make_String ("Install this package from the online library into the mod?\n\n" + plan.Question () + EditorLibraryShare_Question ()));
 		result.Set ("confirm", AJson::Make_String (AskedCode));
 		return true;
 	}
@@ -363,6 +399,24 @@ EditorLibrary_Run_Command (const std::vector<std::string> &tokens, std::string &
 			}
 		}
 		ok = AssetLibrary::Find_Presets (query, class_id.Is_Number () ? &class_id : NULL, page, stock, answer, why);
+	} else if (command == "library-find-packages") {
+		std::string query;
+		std::string type;
+		int page = 1;
+		int number = 0;
+		for (size_t index = 1; index < tokens.size (); index ++) {
+			if (Starts_With (tokens[index], "q=", rest)) {
+				query = Ansi_To_Utf8 (rest);
+			} else if (Starts_With (tokens[index], "type=", rest)) {
+				type = Ansi_To_Utf8 (rest);
+			} else if (Starts_With (tokens[index], "page=", rest) && Whole_Number (rest, number)) {
+				page = number;
+			} else {
+				error = "usage: library-find-packages [q=<words>] [type=<type>] [page=<n>]";
+				return false;
+			}
+		}
+		ok = AssetLibrary::Find_Packages (query, type, page, answer, why);
 	} else if (command == "library-resolve") {
 		std::vector<std::string> files;
 		std::vector<std::string> presets;
@@ -428,7 +482,7 @@ EditorLibrary_Run_Command (const std::vector<std::string> &tokens, std::string &
 	} else if (command == "library-disconnect") {
 		ok = Disconnect_Json (answer, why, NULL);
 	} else {
-		error = "unknown command " + tokens[0] + " (library-status, library-find-presets, library-find-files, library-find-textures, "
+		error = "unknown command " + tokens[0] + " (library-status, library-find-packages, library-find-presets, library-find-files, library-find-textures, "
 			"library-check-files, library-resolve, library-package, library-install, library-updates, library-update-plan, library-update-apply, library-update-undo, library-my-uploads, library-connect, library-disconnect)";
 		return false;
 	}
@@ -466,7 +520,7 @@ static bool								UpdateRestKeep	= false;
 bool
 EditorLibrary_Is_Tool (const std::string &name)
 {
-	return name == "library_status" || name == "library_find_presets" || name == "library_resolve" || name == "library_package" ||
+	return name == "library_status" || name == "library_find_packages" || name == "library_find_presets" || name == "library_resolve" || name == "library_package" ||
 		name == "library_install" || name == "library_connect" || name == "library_disconnect" || name == "library_find_files" ||
 		name == "library_find_textures" || name == "library_check_files" || name == "library_updates" || name == "library_my_uploads" ||
 		name == "library_update_plan" || name == "library_update_apply" || name == "library_update_undo";
@@ -512,6 +566,8 @@ EditorLibrary_Worker_Step (const AssistantToolCall &call, const volatile long &s
 
 	if (call.Name == "library_status") {
 		ok = AssetLibrary::Status (answer, error, &stop);
+	} else if (call.Name == "library_find_packages") {
+		ok = AssetLibrary::Find_Packages (args.Get_String ("q"), args.Get_String ("type"), (int)args.Get_Number ("page", 1), answer, error, &stop);
 	} else if (call.Name == "library_find_presets") {
 		ok = AssetLibrary::Find_Presets (args.Get_String ("q"), args.Get ("class_id"), (int)args.Get_Number ("page", 1),
 			args.Get_String ("source") == "game", answer, error, &stop);
@@ -587,7 +643,7 @@ EditorLibrary_Editor_Step (bool (*ask) (const std::string &question), std::strin
 	INSTALL_STAGE stage = InstallStage;
 	InstallStage = INSTALL_NONE;
 	if (stage == INSTALL_ASK) {
-		if (!ask ("The assistant wants to install this package from the online library into the mod:\n\n" + InstallPlan.Question () + "\n\nAllow it?")) {
+		if (!ask ("The assistant wants to install this package from the online library into the mod:\n\n" + InstallPlan.Question () + EditorLibraryShare_Question () + "\n\nAllow it?")) {
 			error = "the user said no to this; ask them what they want instead";
 			return false;
 		}
@@ -710,6 +766,18 @@ protected:
 		SetTimer (TIMER_CONNECT, connect.Interval * 1000, NULL);
 	}
 
+	void Search (void)
+	{
+		if (IsDlgButtonChecked (IDC_LIB_ENABLED) != BST_CHECKED) {
+			Complain ("Tick \"Use an online asset library\" first.");
+			return ;
+		}
+		if (Apply ()) {
+			Show_State ();
+			EditorLibrarySearch_Show (this);
+		}
+	}
+
 	void Ask_Again (void)
 	{
 		KillTimer (TIMER_CONNECT);
@@ -749,6 +817,10 @@ protected:
 			switch (LOWORD (wparam)) {
 				case IDC_LIB_DEFAULT:
 					SetDlgItemText (IDC_LIB_ADDRESS, AssetLibrary::DEFAULT_ADDRESS);
+					return TRUE;
+
+				case IDC_LIB_SEARCH:
+					Search ();
 					return TRUE;
 
 				case IDC_LIB_UPDATES:

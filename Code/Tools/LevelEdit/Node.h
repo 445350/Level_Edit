@@ -226,6 +226,10 @@ public:
 	virtual NodeClass *			Get_Sub_Node (int index)			{ return NULL; }
 
 	//
+	//
+	virtual void					Set_Sub_Nodes (const NODE_LIST &)	{ }
+
+	//
 	//	From PersistClass
 	//
 	virtual bool					Save (ChunkSaveClass &csave);

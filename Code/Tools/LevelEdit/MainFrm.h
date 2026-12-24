@@ -63,6 +63,7 @@ public:
 	public:
 	virtual BOOL PreCreateWindow(CREATESTRUCT& cs);
 	virtual void ActivateFrame (int cmd_show = -1);
+	virtual BOOL PreTranslateMessage (MSG *message);
 	virtual void OnFinalRelease();
 	protected:
 	virtual BOOL OnCreateClient(LPCREATESTRUCT lpcs, CCreateContext* pContext);
@@ -138,7 +139,7 @@ protected:
 	afx_msg void OnCamSpeedDecrease();
 	afx_msg void OnCamReset();
 	afx_msg void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags);
-	afx_msg void OnGenVis();
+	afx_msg void OnHelpShortcuts();
 	afx_msg void OnToggleVisWindow();
 	afx_msg void OnAniBackFrame();
 	afx_msg void OnAniFirstFrame();
@@ -325,6 +326,8 @@ protected:
 	afx_msg void OnImportTranslationData();
 	afx_msg void OnCompressTextures();
 	afx_msg void OnUpdateCompressTextures(CCmdUI* pCmdUI);
+	afx_msg void OnPackFromMaps(void);
+	afx_msg void OnUpdatePackFromMaps(CCmdUI* pCmdUI);
 	afx_msg void OnExportFileUsageReport();
 	afx_msg void OnExportMissingTranslationReport();
 	afx_msg void OnExportLanguage();

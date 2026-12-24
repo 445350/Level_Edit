@@ -37,6 +37,7 @@
 #include "stdafx.h"
 #include "heightfieldeditor.h"
 #include "sceneeditor.h"
+#include "leveleditview.h"
 #include "mover.h"
 #include "rendobj.h"
 #include "phys.h"
@@ -51,6 +52,7 @@
 #include "dx8wrapper.h"
 #include <d3dx8.h>
 #include "bitmaphandler.h"
+#include "heightfieldundo.h"
 
 
 //////////////////////////////////////////////////////////////////////
@@ -100,7 +102,7 @@ HeightfieldEditorClass::Shutdown (void)
 	}
 
 	MaterialList.Delete_All ();
-	CurrentHeightfield = NULL;
+	Set_Current_Heightfield (NULL);
 	return ;
 }
 
@@ -185,9 +187,10 @@ HeightfieldEditorClass::On_Frame_Update (void)
 		//	Check to see if this is a heightfield
 		//
 		RenderObjClass *model = phys_obj->Peek_Model ();
-		if (model != NULL && model->Class_ID () == RenderObjClass::CLASSID_RENEGADE_TERRAIN && CurrentHeightfield != NULL) {
+		if (model != NULL && model->Class_ID () == RenderObjClass::CLASSID_RENEGADE_TERRAIN && CurrentHeightfield != NULL &&
+			 CLevelEditView::Is_Step_Frame ()) {
 			
-			EditableHeightfieldClass *heightfield = CurrentHeightfield;
+			EditableHeightfieldClass *heightfield = HeightfieldUndoClass::Get_Brush_Target (phys_obj, v_start, v_end, res); if (heightfield == NULL) return ;
 
 			//
 			//	Is the left button or right button down?
@@ -432,25 +435,25 @@ HeightfieldEditorClass::Get_Material (int index)
 void
 HeightfieldEditorClass::Load_Materials (EditableHeightfieldClass *heightfield)
 {
-	if (heightfield == NULL) {
-		return ;
-	}
+	CurrentHeightfield = heightfield;
 
 	//
 	//	Simply loop over and store all the materials
 	//
 	for (int index = 0; index < MAX_HEIGHTFIELD_MATERIALS; index ++) {
-		TerrainMaterialClass *material = heightfield->Peek_Material (index);		
+		TerrainMaterialClass *material = (heightfield != NULL) ? heightfield->Peek_Material (index) : NULL;
 		Set_Material (index, material);
 
 		//
 		//	Update the UI
 		//
-		HeightfieldPageClass::Get_Instance ()->Update_Material_Button (index);
+		if (HeightfieldPageClass::Get_Instance () != NULL) {
+			HeightfieldPageClass::Get_Instance ()->Update_Material_Button (index);
+		}
 	}
-		
-	CurrentHeightfield = heightfield;
-	return ;	
+
+	HeightfieldPageClass::Update_Field_List ();
+	return ;
 }
 
 

@@ -18,6 +18,8 @@
 #include <commdlg.h>
 #include "dialogtemplate.h"
 
+extern bool Is_Unattended_Run (void);
+
 using namespace AssistantNet;
 
 
@@ -99,7 +101,7 @@ public:
 		dlg.Add (T::STATIC, SS_LEFT, 14, 176, 272, 10, -1,
 			L"Windows OpenSSH with a key or ssh-agent. Login is user@host or a Host from ~/.ssh/config.");
 		dlg.Add (T::BUTTON, BS_AUTOCHECKBOX | WS_TABSTOP, 7, 196, 286, 10, IDC_S_CONFIRM,
-			L"Ask before saving or exporting files and before long jobs (pathfind, VIS)");
+			L"Ask before exporting files and before long jobs (pathfind, VIS)");
 		dlg.Add (T::STATIC, SS_LEFT, 7, 213, 110, 8, -1, L"Tool rounds per message:");
 		dlg.Add (T::EDIT, ES_AUTOHSCROLL | ES_NUMBER | WS_BORDER | WS_TABSTOP, 115, 211, 30, 14, IDC_S_STEPS, L"");
 		dlg.Add (T::BUTTON, BS_PUSHBUTTON | WS_TABSTOP, 7, 230, 70, 14, IDC_S_TEST, L"Test connection");
@@ -327,6 +329,7 @@ enum
 {
 	IDC_A_CONNECTION = 3001, IDC_A_SETTINGS, IDC_A_TRANSCRIPT, IDC_A_CONTEXT, IDC_A_UNDO, IDC_A_NEW,
 	IDC_A_INPUT, IDC_A_SEND, IDC_A_STOP, IDC_A_STATUS, IDC_A_ATTACH,
+	IDC_A_HISTORY = 5850,
 	IDC_A_CHIP = 3050,
 	IDC_A_CHIP_LAST = IDC_A_CHIP + ASSISTANT_MAX_ATTACHMENTS - 1
 };
@@ -336,7 +339,9 @@ enum
 	WM_ASSIST_SHOW = WM_APP + 0x310,
 	WM_ASSIST_STATUS,
 	WM_ASSIST_RUN_TOOL,
-	WM_ASSIST_DONE
+	WM_ASSIST_DONE,
+	WM_ASSIST_PARTIAL,
+	WM_ASSIST_SAVE_FAILED
 };
 
 struct ToolJobStruct
@@ -355,6 +360,8 @@ END_MESSAGE_MAP ()
 
 AssistantPageClass::AssistantPageClass (CWnd *parent_wnd)
 	:	CDialog (),
+		KeepChats (false),
+		SaveFailed (false),
 		Worker (NULL),
 		Busy (0),
 		Closing (0),
@@ -367,7 +374,8 @@ AssistantPageClass::AssistantPageClass (CWnd *parent_wnd)
 		TestStarted (0),
 		TestUndoBeforeKeys (0),
 		TestMessage (1),
-		LastKind (0)
+		LastKind (0),
+		PartialStart (-1)
 {
 	for (int index = 1; index < __argc - 1; index ++) {
 		if (::lstrcmpiA (__argv[index], "-assistant-test") == 0) {
@@ -407,6 +415,7 @@ AssistantPageClass::OnInitDialog (void)
 		{ L"EDIT",		ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, IDC_A_INPUT, L"" },
 		{ L"BUTTON",	BS_PUSHBUTTON | WS_TABSTOP, 0, IDC_A_SEND, L"Send" },
 		{ L"BUTTON",	BS_PUSHBUTTON | WS_TABSTOP, 0, IDC_A_STOP, L"Stop" },
+		{ L"BUTTON",	BS_PUSHBUTTON | WS_TABSTOP, 0, IDC_A_HISTORY, L"History..." },
 		{ L"BUTTON",	BS_PUSHBUTTON | WS_TABSTOP, 0, IDC_A_ATTACH, L"Attach..." },
 		{ L"STATIC",	SS_LEFT | SS_ENDELLIPSIS | SS_NOPREFIX, 0, IDC_A_STATUS, L"" },
 	};
@@ -430,6 +439,18 @@ AssistantPageClass::OnInitDialog (void)
 		L"selected building\" or \"which spawners are below the terrain?\". The assistant edits the level with the "
 		L"editor's own commands; Ctrl+Z or Undo reply takes its changes back.\r\n\r\n"
 		L"To add pictures, Word, PDF or text files, models (.w3d) or sounds, use Attach, drop them here, or paste a screenshot into the message.\r\n\r\n");
+
+	char chats[8] = { 0 };
+	::GetEnvironmentVariableA ("LEVELEDIT_TEST_CHATS", chats, sizeof (chats));
+	KeepChats = ::Is_Hidden_Run () ? (chats[0] == '1') : (TestSpec.empty () && !::Is_Unattended_Run ());
+	Chat.Start_New (Settings.Current ());
+	if (KeepChats) {
+		std::vector<AssistantChatInfo> saved;
+		AssistantChatClass::List_Saved (saved);
+		if (!saved.empty ()) {
+			Open_Chat (saved[0].Id, true);
+		}
+	}
 	Update_Buttons ();
 	Update_Idle_Status ();
 	Layout ();
@@ -485,9 +506,12 @@ AssistantPageClass::Layout (void)
 	int bottom = height - margin;
 	::MoveWindow (Control (IDC_A_STATUS), margin, bottom - status, inner, status, TRUE);
 	bottom -= status + margin;
-	::MoveWindow (Control (IDC_A_SEND), margin, bottom - row, button, row, TRUE);
-	::MoveWindow (Control (IDC_A_STOP), margin * 2 + button, bottom - row, button, row, TRUE);
-	::MoveWindow (Control (IDC_A_ATTACH), width - margin - button, bottom - row, button, row, TRUE);
+	int narrow = (inner - margin * 3) / 4;
+	narrow = (narrow < button) ? narrow : button;
+	::MoveWindow (Control (IDC_A_SEND), margin, bottom - row, narrow, row, TRUE);
+	::MoveWindow (Control (IDC_A_STOP), margin * 2 + narrow, bottom - row, narrow, row, TRUE);
+	::MoveWindow (Control (IDC_A_HISTORY), width - margin * 2 - narrow * 2, bottom - row, narrow, row, TRUE);
+	::MoveWindow (Control (IDC_A_ATTACH), width - margin - narrow, bottom - row, narrow, row, TRUE);
 	bottom -= row + margin;
 	int input_height = Ui_Scale (70);
 	::MoveWindow (Control (IDC_A_INPUT), margin, bottom - input_height, inner, input_height, TRUE);
@@ -527,6 +551,7 @@ AssistantPageClass::Update_Buttons (void)
 	::EnableWindow (Control (IDC_A_CONNECTION), !busy);
 	::EnableWindow (Control (IDC_A_SETTINGS), !busy);
 	::EnableWindow (Control (IDC_A_NEW), !busy);
+	::EnableWindow (Control (IDC_A_HISTORY), !busy);
 	::EnableWindow (Control (IDC_A_UNDO), !busy && (UndoAfter > UndoBefore || PresetUndoAfter > PresetUndoBefore));
 	return ;
 }
@@ -578,6 +603,10 @@ void
 AssistantPageClass::Append_Utf8 (char kind, const std::string &utf8)
 {
 	std::wstring text = With_Crlf (Utf8_To_Wide (utf8));
+	PlaceStruct place;
+	Remember_Place (place);
+	place.Follow = place.Follow || kind == 'u';
+	End_Partial (kind == 'a');
 	if (LastKind == 't' && kind != 't') {
 		Append (L"\r\n");
 	}
@@ -589,6 +618,223 @@ AssistantPageClass::Append_Utf8 (char kind, const std::string &utf8)
 		case 'e':	Append (L"[Problem] " + text + L"\r\n\r\n");	break;
 		default:		Append (L"[" + text + L"]\r\n\r\n");			break;
 	}
+	Return_To_Place (place);
+	return ;
+}
+
+
+void
+AssistantPageClass::Remember_Place (PlaceStruct &place)
+{
+	HWND transcript = Control (IDC_A_TRANSCRIPT);
+	place.Start = place.End = 0;
+	::SendMessageW (transcript, EM_GETSEL, (WPARAM)&place.Start, (LPARAM)&place.End);
+	place.Top = (int)::SendMessage (transcript, EM_GETFIRSTVISIBLELINE, 0, 0);
+	RECT view = { 0 };
+	::SendMessage (transcript, EM_GETRECT, 0, (LPARAM)&view);
+	LRESULT below = ::SendMessage (transcript, EM_CHARFROMPOS, 0, MAKELPARAM (view.left + 1, view.bottom - 2));
+	int lines = (int)::SendMessage (transcript, EM_GETLINECOUNT, 0, 0);
+	place.Follow = (place.Start == place.End) && HIWORD (below) + 3 >= lines % 65536;
+	::SendMessage (transcript, WM_SETREDRAW, FALSE, 0);
+	return ;
+}
+
+
+void
+AssistantPageClass::Return_To_Place (const PlaceStruct &place)
+{
+	HWND transcript = Control (IDC_A_TRANSCRIPT);
+	if (place.Follow) {
+		::SendMessage (transcript, WM_VSCROLL, SB_BOTTOM, 0);
+	} else {
+		::SendMessageW (transcript, EM_SETSEL, place.Start, place.End);
+		::SendMessage (transcript, EM_LINESCROLL, 0, place.Top - (int)::SendMessage (transcript, EM_GETFIRSTVISIBLELINE, 0, 0));
+	}
+	::SendMessage (transcript, WM_SETREDRAW, TRUE, 0);
+	::InvalidateRect (transcript, NULL, TRUE);
+	return ;
+}
+
+
+void
+AssistantPageClass::Append_Partial (const std::string &utf8)
+{
+	PlaceStruct place;
+	Remember_Place (place);
+	std::wstring text = With_Crlf (Utf8_To_Wide (utf8));
+	if (PartialStart < 0) {
+		PartialStart = ::GetWindowTextLengthW (Control (IDC_A_TRANSCRIPT));
+		std::wstring head = (LastKind == 't') ? L"\r\n" : L"";
+		head += Utf8_To_Wide (TurnConnection.Title) + L":\r\n";
+		text = head + text;
+	}
+	Append (text);
+	Return_To_Place (place);
+	return ;
+}
+
+
+void
+AssistantPageClass::End_Partial (bool remove)
+{
+	if (PartialStart < 0) {
+		return ;
+	}
+	HWND transcript = Control (IDC_A_TRANSCRIPT);
+	if (remove) {
+		int length = ::GetWindowTextLengthW (transcript);
+		::SendMessageW (transcript, EM_SETSEL, PartialStart, length);
+		::SendMessageW (transcript, EM_REPLACESEL, FALSE, (LPARAM)L"");
+		PartialStart = -1;
+	} else {
+		PartialStart = -1;
+		LastKind = 'a';
+		Append (L"\r\n\r\n");
+	}
+	return ;
+}
+
+
+void
+AssistantPageClass::Say (char kind, const std::string &utf8)
+{
+	Chat.Add (kind, utf8);
+	Append_Utf8 (kind, utf8);
+	return ;
+}
+
+
+void
+AssistantPageClass::Save_Chat (void)
+{
+	std::string error;
+	if (KeepChats && !Chat.Save (Agent, TurnKey, error) && !SaveFailed) {
+		SaveFailed = true;
+		::PostMessage (m_hWnd, WM_ASSIST_SAVE_FAILED, 0, (LPARAM)new std::string (error));
+	}
+	return ;
+}
+
+
+void
+AssistantPageClass::Open_Chat (const std::string &id, bool at_start)
+{
+	AJson state;
+	std::string error;
+	if (!Chat.Load (id, state, error)) {
+		if (at_start) {
+			Append_Utf8 ('n', "The last chat could not be opened: " + error + ".");
+		} else {
+			Append_Utf8 ('e', "Could not open the chat: " + error);
+		}
+		return ;
+	}
+
+	::SetWindowTextW (Control (IDC_A_TRANSCRIPT), L"");
+	LastKind = 0;
+	PartialStart = -1;
+	UndoBefore = UndoAfter = 0;
+	PresetUndoBefore = PresetUndoAfter = 0;
+
+	int match = -1;
+	for (size_t index = 0; index < Settings.Connections.size (); index ++) {
+		if (AssistantAgentClass::Chat_Key (Settings.Connections[index]) == Chat.Info ().Key) {
+			match = (int)index;
+			TurnConnection = Settings.Connections[index];
+		}
+	}
+	if (match < 0) {
+		TurnConnection.Title = Chat.Info ().Service;
+	}
+	const std::vector<AssistantChatClass::EntryStruct> &entries = Chat.Entries ();
+	for (size_t index = 0; index < entries.size (); index ++) {
+		if (entries[index].Kind != 'r') {
+			Append_Utf8 (entries[index].Kind, entries[index].Text);
+		}
+	}
+
+	if (match >= 0) {
+		Agent.Set_State (Chat.Info ().Key, state);
+		if (Settings.CurrentIndex != match) {
+			Settings.CurrentIndex = match;
+			Settings.Save ();
+			::SendMessage (Control (IDC_A_CONNECTION), CB_SETCURSEL, match, 0);
+		}
+		Append_Utf8 ('n', at_start ? "This is your last chat. You can go on with it, or press New chat. The AI does not know what changed in the level since." :
+			"You can go on with this chat. The AI does not know what changed in the level since.");
+	} else {
+		Agent.Reset ();
+		Append_Utf8 ('n', "You can only read this chat: it was held with " + Chat.Info ().Service + ", which is no longer set up that way. A new message starts a new chat.");
+	}
+	Update_Buttons ();
+	Update_Idle_Status ();
+	return ;
+}
+
+
+void
+AssistantPageClass::On_History (void)
+{
+	if (Busy != 0) {
+		return ;
+	}
+	std::string open_id;
+	std::vector<std::string> deleted;
+	bool open = Assistant_Show_History (this, Chat.Info ().Id, open_id, deleted);
+	for (size_t index = 0; index < deleted.size (); index ++) {
+		if (deleted[index] == Chat.Info ().Id) {
+			On_New_Chat ();
+			break;
+		}
+	}
+	if (open && open_id != Chat.Info ().Id) {
+		Open_Chat (open_id, false);
+	}
+	return ;
+}
+
+
+void
+AssistantPageClass::Show_Partial (const std::string &utf8)
+{
+	if (Closing == 0) {
+		::PostMessage (m_hWnd, WM_ASSIST_PARTIAL, 0, (LPARAM)new std::string (utf8));
+	}
+	return ;
+}
+
+
+void
+AssistantPageClass::Drop_Partial (void)
+{
+	if (Closing == 0) {
+		::PostMessage (m_hWnd, WM_ASSIST_PARTIAL, 0, 0);
+	}
+	return ;
+}
+
+
+std::string
+AssistantPageClass::Digest (size_t limit)
+{
+	return Chat.Digest (limit);
+}
+
+
+void
+AssistantPageClass::Record_Result (const std::string &utf8)
+{
+	Chat.Add_Result (utf8);
+	return ;
+}
+
+
+void
+AssistantPageClass::Save_Point (void)
+{
+	if (Chat.Since_Save () >= 5000) {
+		Save_Chat ();
+	}
 	return ;
 }
 
@@ -596,6 +842,7 @@ AssistantPageClass::Append_Utf8 (char kind, const std::string &utf8)
 void
 AssistantPageClass::Show (char kind, const std::string &utf8)
 {
+	Chat.Add (kind, utf8);
 	if (Closing == 0) {
 		::PostMessage (m_hWnd, WM_ASSIST_SHOW, (WPARAM)kind, (LPARAM)new std::string (utf8));
 	}
@@ -654,6 +901,7 @@ AssistantPageClass::Worker_Proc (LPVOID param)
 	AssistantPageClass *page = (AssistantPageClass *)param;
 	page->Agent.Run_Turn (page->TurnConnection, page->TurnKey, page->TurnSteps, page->TurnText,
 		page->TurnAttachments, *page);
+	page->Save_Chat ();
 	if (page->Closing == 0) {
 		::PostMessage (page->m_hWnd, WM_ASSIST_DONE, 0, 0);
 	}
@@ -669,6 +917,29 @@ AssistantPageClass::WindowProc (UINT message, WPARAM wParam, LPARAM lParam)
 		{
 			std::string *text = (std::string *)lParam;
 			Append_Utf8 ((char)wParam, *text);
+			delete text;
+			return 0;
+		}
+
+		case WM_ASSIST_PARTIAL:
+		{
+			std::string *text = (std::string *)lParam;
+			if (text != NULL) {
+				Append_Partial (*text);
+				delete text;
+			} else {
+				PlaceStruct place;
+				Remember_Place (place);
+				End_Partial (true);
+				Return_To_Place (place);
+			}
+			return 0;
+		}
+
+		case WM_ASSIST_SAVE_FAILED:
+		{
+			std::string *text = (std::string *)lParam;
+			Append_Utf8 ('n', "This chat is not being saved: " + *text + ".");
 			delete text;
 			return 0;
 		}
@@ -760,6 +1031,7 @@ AssistantPageClass::OnCommand (WPARAM wParam, LPARAM lParam)
 		case IDC_A_STOP:		if (code == BN_CLICKED) { On_Stop (); }		return TRUE;
 		case IDC_A_UNDO:		if (code == BN_CLICKED) { On_Undo_Reply (); }	return TRUE;
 		case IDC_A_NEW:		if (code == BN_CLICKED) { On_New_Chat (); }	return TRUE;
+		case IDC_A_HISTORY:	if (code == BN_CLICKED) { On_History (); }	return TRUE;
 		case IDC_A_SETTINGS:	if (code == BN_CLICKED) { On_Settings (); }	return TRUE;
 
 		case IDC_A_CONTEXT:
@@ -906,6 +1178,16 @@ AssistantPageClass::On_Send (void)
 	}
 
 	TurnConnection = Settings.Current ();
+
+	if (AssistantAgentClass::Chat_Key (TurnConnection) != Chat.Info ().Key) {
+		bool started = Chat.Has_Messages ();
+		Agent.Reset ();
+		Chat.Start_New (TurnConnection);
+		if (started) {
+			Append_Utf8 ('n', KeepChats ? "The connection changed, so a new chat starts. The one above stays in History." :
+				"The connection changed, so a new chat starts.");
+		}
+	}
 	TurnKey.clear ();
 	if (TestKeyGiven) {
 		TurnKey = TestKey;
@@ -918,9 +1200,9 @@ AssistantPageClass::On_Send (void)
 	Take_Attachments (TurnAttachments);
 
 	::SetWindowTextW (Control (IDC_A_INPUT), L"");
-	Append_Utf8 ('u', shown);
+	Say ('u', shown);
 	if (!notes.empty ()) {
-		Append_Utf8 ('n', notes);
+		Say ('n', notes);
 	}
 
 	AssistantToolsClass::Undo_Counts (UndoBefore, PresetUndoBefore);
@@ -987,7 +1269,8 @@ AssistantPageClass::On_Undo_Reply (void)
 	}
 	UndoAfter = UndoBefore;
 	PresetUndoAfter = PresetUndoBefore;
-	Append_Utf8 ('n', text);
+	Say ('n', text);
+	Save_Chat ();
 	Update_Buttons ();
 	return ;
 }
@@ -1000,8 +1283,10 @@ AssistantPageClass::On_New_Chat (void)
 		return ;
 	}
 	Agent.Reset ();
+	Chat.Start_New (Settings.Current ());
 	::SetWindowTextW (Control (IDC_A_TRANSCRIPT), L"");
 	LastKind = 0;
+	PartialStart = -1;
 	UndoBefore = UndoAfter = 0;
 	PresetUndoBefore = PresetUndoAfter = 0;
 	Append (L"New conversation.\r\n\r\n");
@@ -1346,8 +1631,12 @@ AssistantPageClass::Test_Start (void)
 	}
 
 	{
-		int count = AssistantToolsClass::Count ();
-		bool ok = AssistantToolsClass::Anthropic_Tools ().Items.size () == (size_t)count &&
+		const AJson all = AssistantToolsClass::Describe_All ();
+		int count = 0;
+		for (size_t index = 0; index < all.Items.size (); index ++) {
+			count += all.Items[index].Get_Bool ("always_sent") ? 1 : 0;
+		}
+		bool ok = (int)all.Items.size () == AssistantToolsClass::Count () && count > 0 && AssistantToolsClass::Anthropic_Tools ().Items.size () == (size_t)count &&
 					 AssistantToolsClass::Responses_Tools ().Items.size () == (size_t)count &&
 					 AssistantToolsClass::Chat_Tools ().Items.size () == (size_t)count;
 		const AJson tools = AssistantToolsClass::Anthropic_Tools ();

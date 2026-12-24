@@ -24,6 +24,7 @@
 //
 
 #include "stdafx.h"
+#include "editorundosteps.h"
 #include "editorcommands.h"
 #include "groupmgr.h"
 #include "leveleditdoc.h"
@@ -471,7 +472,7 @@ SelectionMgrClass::Clone_Group (void)
 	//
 	//
 	{
-		EditorAddTrackerClass add_tracker;
+		EditorUndoScopeClass undo ("Clone", EditorUndoScopeClass::OBJECTS);
 		GroupMgrClass::Clone_Group ();
 	}
 

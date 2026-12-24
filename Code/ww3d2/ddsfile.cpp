@@ -40,9 +40,12 @@ DDSFileClass::DDSFileClass(const char* name,unsigned reduction_factor)
 	Format(WW3D_FORMAT_UNKNOWN),
 	DateTime(0)
 {
-	strncpy(Name,name,sizeof(Name));
+	SurfaceDesc.Size=0;
+	strncpy(Name,name,sizeof(Name)-1);
+	Name[sizeof(Name)-1]=0;
 	// The name could be given in .tga or .dds format, so ensure we're opening .dds...
 	int len=strlen(Name);
+	if (len<4) return;
 	Name[len-3]='d';
 	Name[len-2]='d';
 	Name[len-1]='s';
@@ -59,27 +62,40 @@ DDSFileClass::DDSFileClass(const char* name,unsigned reduction_factor)
 	// Now, we read DDSURFACEDESC2 defining the compressed data
 	unsigned read_bytes=file->Read(&SurfaceDesc,sizeof(LegacyDDSURFACEDESC2));
 	// Verify the structure size matches the read size
-	if (read_bytes!=SurfaceDesc.Size) {
+	if (read_bytes!=sizeof(LegacyDDSURFACEDESC2) || read_bytes!=SurfaceDesc.Size || memcmp(header,"DDS ",4)!=0) {
 		StringClass tmp(0,true);
 		tmp.Format("File %s loading failed.\nTried to read %d bytes, got %d. (SurfDesc.size=%d)\n",name,sizeof(LegacyDDSURFACEDESC2),read_bytes,SurfaceDesc.Size);
 		WWASSERT_PRINT(0,tmp);
 		return;
 	}
 
+	switch (SurfaceDesc.PixelFormat.FourCC) {
+	case D3DFMT_DXT1:
+	case D3DFMT_DXT2:
+	case D3DFMT_DXT3:
+	case D3DFMT_DXT4:
+	case D3DFMT_DXT5:
+		break;
+	default:
+		return;
+	}
 	Format=D3DFormat_To_WW3DFormat((D3DFORMAT)SurfaceDesc.PixelFormat.FourCC);
-	WWASSERT(
-		Format==WW3D_FORMAT_DXT1 ||
-		Format==WW3D_FORMAT_DXT2 ||
-		Format==WW3D_FORMAT_DXT3 ||
-		Format==WW3D_FORMAT_DXT4 ||
-		Format==WW3D_FORMAT_DXT5);
+
+	const unsigned MAX_SIDE=32768;
+	if (SurfaceDesc.Width==0 || SurfaceDesc.Height==0 || SurfaceDesc.Width>MAX_SIDE || SurfaceDesc.Height>MAX_SIDE) {
+		return;
+	}
+
+	unsigned most_levels=1;
+	for (unsigned side=max(SurfaceDesc.Width,SurfaceDesc.Height);side>1;side>>=1) most_levels++;
 
 	MipLevels=SurfaceDesc.MipMapCount;
 	if (MipLevels==0) MipLevels=1;
+	if (MipLevels>most_levels) MipLevels=most_levels;
 	if (MipLevels>ReductionFactor) MipLevels-=ReductionFactor;
 	else {
+		ReductionFactor=MipLevels-1;
 		MipLevels=1;
-		ReductionFactor=ReductionFactor-MipLevels;
 	}
 
 	// Drop the two lowest miplevels!
@@ -91,23 +107,29 @@ DDSFileClass::DDSFileClass(const char* name,unsigned reduction_factor)
 	Width=SurfaceDesc.Width>>ReductionFactor;
 	Height=SurfaceDesc.Height>>ReductionFactor;
 
-	unsigned level_size=Calculate_DXTC_Surface_Size(SurfaceDesc.Width,SurfaceDesc.Height,Format);
+	unsigned level_size;
 	unsigned level_offset=0;
+
+	double available=double(file->Size())-double(sizeof(LegacyDDSURFACEDESC2)+4);
+	unsigned level;
+	for (level=0;level<ReductionFactor;++level) {
+		available-=Calculate_DXTC_Surface_Size(SurfaceDesc.Width>>level,SurfaceDesc.Height>>level,Format);
+	}
+	if (available<Calculate_DXTC_Surface_Size(Width,Height,Format)) {
+		return;
+	}
 
 	LevelSizes=new unsigned[MipLevels];
 	LevelOffsets=new unsigned[MipLevels];
-	for (unsigned level=0;level<ReductionFactor;++level) {
-		if (level_size>16) {	// If surface is bigger than one block (8 or 16 bytes)...
-			level_size/=4;
-		}
-	}
 	for (level=0;level<MipLevels;++level) {
+		level_size=Calculate_DXTC_Surface_Size(Width>>level,Height>>level,Format);
+		if (double(level_offset)+level_size>available) {
+			MipLevels=level;
+			break;
+		}
 		LevelSizes[level]=level_size;
 		LevelOffsets[level]=level_offset;
 		level_offset+=level_size;
-		if (level_size>16) {	// If surface is bigger than one block (8 or 16 bytes)...
-			level_size/=4;
-		}
 	}
 	file->Close();
 }
@@ -152,7 +174,7 @@ unsigned DDSFileClass::Get_Level_Size(unsigned level) const
 // For some reason DX-Tex tool doesn't fill the surface size field, so we need to calculate it...
 unsigned DDSFileClass::Calculate_DXTC_Surface_Size(unsigned width, unsigned height, WW3DFormat format)
 {
-	unsigned level_size=(width/4)*(height/4);
+	unsigned level_size=(width<4 ? 1 : width/4)*(height<4 ? 1 : height/4);
 	switch (format) {
 	case WW3D_FORMAT_DXT1:
 		level_size*=8;
@@ -181,32 +203,35 @@ bool DDSFileClass::Load()
 
 	file->Open();
 	// Data size is file size minus the header and info block
-	unsigned size=file->Size()-SurfaceDesc.Size-4;
+	int data_size=file->Size()-int(SurfaceDesc.Size)-4;
+	unsigned size=(data_size>0) ? data_size : 0;
 	// Skip mip levels if reduction factor is not zero
-	unsigned level_size=Calculate_DXTC_Surface_Size(SurfaceDesc.Width,SurfaceDesc.Height,Format);
 	unsigned skipped_offset=0;
 	for (unsigned i=0;i<ReductionFactor;++i) {
+		unsigned level_size=Calculate_DXTC_Surface_Size(SurfaceDesc.Width>>i,SurfaceDesc.Height>>i,Format);
 		skipped_offset+=level_size;
-		size-=level_size;
-		if (level_size>16) {	// If surface is bigger than one block (8 or 16 bytes)...
-			level_size/=4;
-		}
+		size=(size>level_size) ? size-level_size : 0;
 	}
 
 	// Skip the header and info block and possible unused mip levels
 	unsigned seek_size=file->Seek(SurfaceDesc.Size+4+skipped_offset);
 	WWASSERT(seek_size==(SurfaceDesc.Size+4+skipped_offset));
 
+	if (size<LevelOffsets[MipLevels-1]+LevelSizes[MipLevels-1]) {
+		return false;
+	}
+	bool ok=(size!=0);
 	if (size) {
 		// Allocate memory for the data excluding the headers
+		size=LevelOffsets[MipLevels-1]+LevelSizes[MipLevels-1];
 		DDSMemory=new unsigned char[size];
 		// Read data
 		unsigned read_size=file->Read(DDSMemory,size);
 		// Verify we got all the data
-		WWASSERT(read_size==size);
+		ok=(read_size==size);
 	}
 	file->Close();
-	return true;
+	return ok;
 }
 
 // ----------------------------------------------------------------------------

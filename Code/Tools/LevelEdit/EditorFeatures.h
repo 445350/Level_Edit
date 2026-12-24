@@ -13,6 +13,7 @@ class AABoxClass;
 
 void		Editor_Features_On_Command (UINT id);
 bool		Editor_Features_On_Update_Command (CCmdUI *cmd_ui);
+void		Editor_Features_Update_Vis_Camera (CCmdUI *cmd_ui);
 
 bool		Editor_Features_Run_Command (const std::vector<std::string> &tokens, std::string &result, std::string &error, bool &handled);
 

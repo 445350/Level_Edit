@@ -580,13 +580,15 @@ Start (const std::vector<std::string> &tokens, std::string &result, std::string 
 
 	EditorJobsClass::Progress ("export for the game test", -1);
 	CString last_export = theApp.GetProfileString (CONFIG_KEY, LAST_EXPORT_DIR_VALUE);
+	std::string export_error;
 	{
 		ExporterClass exporter;
 		exporter.Export_Level (mix.c_str ());
+		export_error = exporter.Get_Report ().Get_Error ();
 	}
 	theApp.WriteProfileString (CONFIG_KEY, LAST_EXPORT_DIR_VALUE, last_export);
-	if (!Exists (mix)) {
-		error = "the level could not be exported to " + mix;
+	if (!export_error.empty ()) {
+		error = "the level could not be exported: " + export_error;
 		return false;
 	}
 

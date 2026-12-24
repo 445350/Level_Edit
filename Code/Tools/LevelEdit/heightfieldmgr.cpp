@@ -38,6 +38,8 @@
 
 #include "heightfieldmgr.h"
 #include "heightfieldeditor.h"
+#include "heightfieldpage.h"
+#include "heightfieldundo.h"
 #include "editableheightfield.h"
 #include "chunkio.h"
 #include "saveload.h"
@@ -100,6 +102,8 @@ HeightfieldMgrClass::Initialize (void)
 void
 HeightfieldMgrClass::Shutdown (void)
 {
+	HeightfieldUndoClass::Reset ();
+
 	//
 	//	Release each heightfield in our list
 	//
@@ -108,6 +112,7 @@ HeightfieldMgrClass::Shutdown (void)
 	}
 	
 	HeightfieldList.Delete_All ();
+	HeightfieldPageClass::Update_Field_List ();
 	return ;
 }
 
@@ -316,10 +321,41 @@ HeightfieldMgrClass::Create_Heightfield
 void
 HeightfieldMgrClass::Remove_Heightfield (EditableHeightfieldClass *heightfield)
 {
+	HeightfieldUndoClass::Forget_Field (heightfield);
+	Take_Heightfield (heightfield);
+	delete heightfield;
+	return ;
+}
+
+
+///////////////////////////////////////////////////////////////////////
+//
+//
+///////////////////////////////////////////////////////////////////////
+void
+HeightfieldMgrClass::Insert_Heightfield (EditableHeightfieldClass *heightfield, int index)
+{
+	if (index >= 0 && index < HeightfieldList.Count ()) {
+		HeightfieldList.Insert (index, heightfield);
+	} else {
+		HeightfieldList.Add (heightfield);
+	}
+	return ;
+}
+
+
+///////////////////////////////////////////////////////////////////////
+//
+//
+///////////////////////////////////////////////////////////////////////
+void
+HeightfieldMgrClass::Take_Heightfield (EditableHeightfieldClass *heightfield)
+{
 	HeightfieldList.Delete (heightfield);
 	if (HeightfieldEditorClass::Get_Current_Heightfield () == heightfield) {
 		HeightfieldEditorClass::Set_Current_Heightfield ((HeightfieldList.Count () > 0) ? HeightfieldList[0] : NULL);
+	} else {
+		HeightfieldPageClass::Update_Field_List ();
 	}
-	delete heightfield;
 	return ;
 }

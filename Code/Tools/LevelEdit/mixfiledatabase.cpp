@@ -39,6 +39,7 @@
 #include "registry.h"
 #include "utils.h"
 #include "mixfile.h"
+#include "textureloader.h"
 #include "rawfile.h"
 #include "filemgr.h"
 #include "shlwapi.h"
@@ -285,6 +286,81 @@ MixFileDatabaseClass::Read_From_Archives (LPCSTR filename, std::vector<unsigned 
 		factory->Return_File (file);
 	}
 	return ok;
+}
+
+
+bool
+MixFileDatabaseClass::Is_In_Archive (LPCSTR filename, LPCSTR archive)
+{
+	for (size_t entry = 0; entry < Archives.size (); entry ++) {
+		if (::lstrcmpi (ArchiveNames[entry], archive) == 0) {
+			FileClass *file = Archives[entry]->Get_File (filename);
+			if (file != NULL) {
+				Archives[entry]->Return_File (file);
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+
+//////////////////////////////////////////////////////////////////////
+//
+//
+//////////////////////////////////////////////////////////////////////
+bool
+MixFileDatabaseClass::Is_In_Archive (int index, LPCSTR filename)
+{
+	FileClass *file = Archives[index]->Get_File (filename);
+	if (file != NULL) {
+		Archives[index]->Return_File (file);
+	}
+	return file != NULL;
+}
+
+
+bool
+MixFileDatabaseClass::Read_From_Archive (int index, LPCSTR filename, std::vector<unsigned char> &data)
+{
+	data.clear ();
+	FileClass *file = Archives[index]->Get_File (filename);
+	bool ok = false;
+	if (file != NULL) {
+		if (file->Open ()) {
+			int size = file->Size ();
+			data.resize ((size > 0) ? size : 0);
+			ok = (size == 0) || (size > 0 && file->Read (&data[0], size) == size);
+			file->Close ();
+		}
+		Archives[index]->Return_File (file);
+	}
+	return ok;
+}
+
+
+int
+MixFileDatabaseClass::Hold_Archive (LPCTSTR path)
+{
+	char full_path[MAX_PATH] = { 0 };
+	::GetFullPathName (path, sizeof (full_path), full_path, NULL);
+	for (size_t index = 0; index < ArchiveNames.size (); index ++) {
+		char archive_path[MAX_PATH] = { 0 };
+		::GetFullPathName (::Make_Path (MixFilePath, ArchiveNames[index]), sizeof (archive_path), archive_path, NULL);
+		if (::lstrcmpi (full_path, archive_path) == 0) {
+			TextureLoader::Flush_Pending_Load_Tasks ();
+			return (int)index;
+		}
+	}
+	return -1;
+}
+
+
+void
+MixFileDatabaseClass::Reload_Archive (int index)
+{
+	((MixFileFactoryClass *)Archives[index])->Reload ();
+	return ;
 }
 
 

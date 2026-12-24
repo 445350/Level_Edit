@@ -105,7 +105,6 @@ add_executable(LevelEdit WIN32
     Code/Tools/ProcMap/ProcMap.cpp
     Code/ww3d2/meshmdlio.cpp
     Code/ww3d2/vertmaterial.cpp
-    Code/Tools/LevelEdit/ProcMapTGAToDXTStub.cpp
     Code/Tools/LevelEdit/ProcMapEditorStubs.cpp
     Code/Commando/datasafe.cpp)
 set_property(TARGET LevelEdit PROPERTY MFC_FLAG 1)

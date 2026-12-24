@@ -68,6 +68,7 @@ class EditableHeightfieldClass
 {
 	friend class EditorTerrainAccessClass;
 	friend class CollabGroundClass;
+	friend class HeightfieldAccessClass;
 
 public:
 

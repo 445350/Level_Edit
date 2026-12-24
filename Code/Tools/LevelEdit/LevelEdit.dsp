@@ -346,6 +346,82 @@ SOURCE=.\LibraryUpdate.cpp
 # End Source File
 # Begin Source File
 
+SOURCE=.\EditorLibrarySearch.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorTextures.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\AssistantChats.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\AssistantMoreTools.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\AssistantStream.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorAssistantCommands.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorEditHistory.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorFind.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorLevelCheck.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorLevelFile.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorLibraryShare.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorPathTest.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorRecovery.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorUndoSteps.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorWindow.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\ExportFiles.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\ExportReport.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\HeightfieldUndo.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\TextureCompress.cpp
+# End Source File
+# Begin Source File
+
 SOURCE=.\EditorKeptSettings.cpp
 # End Source File
 # Begin Source File
@@ -1229,6 +1305,78 @@ SOURCE=.\EditorChunkIDs.h
 # Begin Source File
 
 SOURCE=.\EditorINI.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorLibrarySearch.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorTextures.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\AssistantChats.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\AssistantMoreTools.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\AssistantStream.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorEditHistory.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorFind.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorLevelCheck.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorLevelFile.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorLibraryShare.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorPathTest.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorRecovery.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorUndoSteps.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorWindow.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\ExportFiles.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\ExportReport.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\HeightfieldUndo.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\TextureCompress.h
 # End Source File
 # Begin Source File
 

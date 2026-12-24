@@ -1174,10 +1174,7 @@ StringsMgrClass::Import_From_Translation_Csv (const char *filename, uint32 lang_
 	}
 
 	if (columns[COL_STRING_ID] < 0) {
-		::Output_Message ("The CSV file has no \"String ID\" column.\r\n");
-		if (!::Is_Silent_Mode () && !::Is_Unattended_Run ()) {
-			::MessageBox (::AfxGetMainWnd ()->m_hWnd, "The CSV file has no \"String ID\" column.", "String Import", MB_ICONERROR | MB_OK);
-		}
+		EditorSafetyClass::Report_Message ("The CSV file has no \"String ID\" column.", "String Import", MB_ICONERROR | MB_OK);
 		return ;
 	}
 
@@ -1252,11 +1249,7 @@ StringsMgrClass::Import_From_Translation_Csv (const char *filename, uint32 lang_
 
 	CString message;
 	message.Format ("Successfully imported %d strings.", imported);
-	if (::Is_Silent_Mode () || ::Is_Unattended_Run ()) {
-		::Output_Message (message + "\r\n");
-	} else {
-		::MessageBox (::AfxGetMainWnd ()->m_hWnd, message, "String Import", MB_ICONEXCLAMATION | MB_OK);
-	}
+	EditorSafetyClass::Report_Message (message, "String Import", MB_ICONEXCLAMATION | MB_OK);
 
 	Save_Translation_Database ();
 	Check_In ();

@@ -5,6 +5,9 @@
 #include "stdafx.h"
 #include "editorcollab.h"
 #include "editorpresetcommands.h"
+#include "editorundodata.h"
+#include "editoredithistory.h"
+#include "undomgr.h"
 #include "EditorLibraryUpdate.h"
 #include "editorcommands.h"
 #include "leveledit.h"
@@ -164,8 +167,11 @@ Mark_Changed (bool temporary, const std::vector<uint32> &ids)
 void
 Saved_Json (JsonWriterClass &json, bool temporary)
 {
-	json.Bool ("saved", temporary);
-	if (!temporary) {
+	bool failed = temporary && PresetMgrClass::Are_Temp_Presets_Unsaved ();
+	json.Bool ("saved", temporary && !failed);
+	if (failed) {
+		json.String ("note", "the temporary presets could not be written to disk; they are still marked as changed: try presets_save");
+	} else if (!temporary) {
 		json.String ("note", "not on disk yet: save the presets (presets_save) as well as the level, or it is lost when the editor closes");
 	}
 	return ;
@@ -178,33 +184,76 @@ struct RemovedStruct
 	uint32			ParentId;
 };
 
+struct PresetStateStruct
+{
+	PresetStateStruct (void) : Id (0) { ParentId[0] = ParentId[1] = 0; }
+
+	uint32			Id;
+	uint32			ParentId[2];
+	std::string		Data[2];
+};
+
 struct ChangeStruct
 {
-	enum KIND { VALUE = 0, MADE, DELETED, RENAMED, LIBRARY };
+	enum KIND { VALUE = 0, MADE, DELETED, RENAMED, LIBRARY, SNAPSHOT };
 
-	ChangeStruct (void) : Kind (VALUE), PresetId (0), DefinitionId (0), Index (0), ObjectSteps (0), Temporary (false) {}
+	ChangeStruct (void) : Kind (VALUE), PresetId (0), DefinitionId (0), Index (0), ObjectSteps (0), Sequence (0), UndoneAt (0), Temporary (false) {}
 
 	KIND								Kind;
 	uint32							PresetId;
 	uint32							DefinitionId;
 	int								Index;
 	int								ObjectSteps;
+	DWORD								Sequence;
+	DWORD								UndoneAt;
+	std::string						Title;
 	std::string						OldValue;
 	std::string						NewValue;
 	bool								Temporary;
 	std::string						Level;
 	std::vector<uint32>			Ids;
 	std::vector<RemovedStruct>	Removed;
+	std::vector<PresetStateStruct>	States;
 };
 
 std::vector<ChangeStruct>	UndoList;
 std::vector<ChangeStruct>	RedoList;
 
 
+std::string
+Make_Title (const ChangeStruct &change)
+{
+	const char *action = "Change preset ";
+	std::string name;
+	if (change.Kind == ChangeStruct::LIBRARY) {
+		return "Library update";
+	} else if (change.Kind == ChangeStruct::MADE || change.Kind == ChangeStruct::DELETED) {
+		bool made = (change.Kind == ChangeStruct::MADE);
+		action = made ? "Add preset " : "Delete preset ";
+		if (made) {
+			name = change.Ids.empty () ? std::string () : Name_Of (PresetMgrClass::Find_Preset (change.Ids[0]));
+		} else {
+			name = change.Removed.empty () ? std::string () : Name_Of (change.Removed[0].Preset);
+		}
+	} else {
+		action = (change.Kind == ChangeStruct::RENAMED) ? "Rename preset " : action;
+		name = Name_Of (PresetMgrClass::Find_Preset (change.PresetId));
+	}
+	if (name.size () > 40) {
+		name = name.substr (0, 40) + "...";
+	}
+	return action + name;
+}
+
+
 void
-Remember (const ChangeStruct &change)
+Remember (const ChangeStruct &change, DWORD linked_to = 0)
 {
 	UndoList.push_back (change);
+	UndoList.back ().Sequence = (linked_to != 0) ? linked_to : UndoMgrClass::Next_Change_Number ();
+	if (UndoList.back ().Title.empty ()) {
+		UndoList.back ().Title = Make_Title (change);
+	}
 	if (::Get_Scene_Editor () != NULL) {
 		UndoList.back ().ObjectSteps = ::Get_Scene_Editor ()->Get_Undo_Mgr ().Get_Possible_Undo_Count ();
 	}
@@ -535,6 +584,81 @@ Rename (PresetClass *preset, const std::string &name)
 }
 
 
+int
+Count_Objects (const std::set<PresetClass *> &presets)
+{
+	int objects = 0;
+	if (::Get_Scene_Editor () != NULL) {
+		for (NodeClass *node = NodeMgrClass::Get_First (); node != NULL; node = NodeMgrClass::Get_Next (node)) {
+			objects += (presets.count (node->Get_Preset ()) != 0) ? 1 : 0;
+		}
+	}
+	return objects;
+}
+
+
+bool
+Apply_States (ChangeStruct &change, int side, std::string &error)
+{
+	std::set<uint32> coming;
+	std::set<PresetClass *> going;
+	for (size_t index = 0; index < change.States.size (); index ++) {
+		const PresetStateStruct &state = change.States[index];
+		PresetClass *preset = PresetMgrClass::Find_Preset (state.Id);
+		bool should_exist = !state.Data[1 - side].empty ();
+		if (should_exist != (preset != NULL)) {
+			error = should_exist ? "the preset no longer exists" : "another preset now has its ID";
+			return false;
+		}
+		if (state.Data[side].empty ()) {
+			going.insert (preset);
+			continue;
+		}
+		if (state.ParentId[side] != 0 && coming.count (state.ParentId[side]) == 0 &&
+			 PresetMgrClass::Find_Preset (state.ParentId[side]) == NULL) {
+			error = "the preset it was under no longer exists";
+			return false;
+		}
+		coming.insert (state.Id);
+	}
+	int objects = going.empty () ? 0 : Count_Objects (going);
+	if (objects > 0) {
+		error = Count_Text (objects, "object placed from it is", "objects placed from it are") + " still in the level: undo placing or delete them first";
+		return false;
+	}
+
+	bool ok = true;
+	bool temporary = false;
+	for (size_t index = 0; index < change.States.size (); index ++) {
+		const PresetStateStruct &state = change.States[index];
+		if (state.Data[side].empty ()) {
+			continue;
+		}
+		ok = EditorUndoData_Load_Preset (state.Id, state.Data[side], error) && ok;
+	}
+	if (!going.empty ()) {
+		std::vector<uint32> ids;
+		for (size_t index = 0; index < change.States.size (); index ++) {
+			if (change.States[index].Data[side].empty ()) {
+				PresetClass *preset = PresetMgrClass::Find_Preset (change.States[index].Id);
+				temporary = temporary || (preset != NULL && preset->Get_IsTemporary ());
+				ids.push_back (change.States[index].Id);
+			}
+		}
+		std::vector<RemovedStruct> removed;
+		Take_Out (ids, removed);
+		Mark_Changed (temporary, ids);
+		if (temporary) {
+			PresetMgrClass::Set_Presets_Dirty ();
+		}
+		Refresh_Tree ();
+	}
+	EditorUndoData_Presets_Loaded ();
+	::Refresh_Main_View ();
+	return ok;
+}
+
+
 bool
 Undo_Or_Redo (bool undo, std::string &result, std::string &error)
 {
@@ -578,6 +702,19 @@ Undo_Or_Redo (bool undo, std::string &result, std::string &error)
 		json.Unsigned ("preset_id", change.PresetId);
 		json.String ("name", name.c_str ());
 
+	} else if (change.Kind == ChangeStruct::SNAPSHOT) {
+		if (!Apply_States (change, undo ? 0 : 1, error)) {
+			return false;
+		}
+		json.Begin_Array ("changed");
+		for (size_t index = 0; index < change.States.size (); index ++) {
+			PresetClass *preset = PresetMgrClass::Find_Preset (change.States[index].Id);
+			if (preset != NULL && index < 50) {
+				json.String (NULL, Name_Of (preset).c_str ());
+			}
+		}
+		json.End_Array ();
+
 	} else if ((change.Kind == ChangeStruct::MADE) == undo) {
 		std::set<PresetClass *> all;
 		for (size_t index = 0; index < change.Ids.size (); index ++) {
@@ -586,12 +723,7 @@ Undo_Or_Redo (bool undo, std::string &result, std::string &error)
 				all.insert (preset);
 			}
 		}
-		int objects = 0;
-		if (::Get_Scene_Editor () != NULL) {
-			for (NodeClass *node = NodeMgrClass::Get_First (); node != NULL; node = NodeMgrClass::Get_Next (node)) {
-				objects += (all.count (node->Get_Preset ()) != 0) ? 1 : 0;
-			}
-		}
+		int objects = Count_Objects (all);
 		if (objects > 0) {
 			error = Count_Text (objects, "object placed from it is", "objects placed from it are") + " still in the level: undo placing or delete them first";
 			return false;
@@ -628,6 +760,7 @@ Undo_Or_Redo (bool undo, std::string &result, std::string &error)
 	}
 	json.End_Object ();
 	from.pop_back ();
+	change.UndoneAt = undo ? UndoMgrClass::Next_Change_Number () : 0;
 	to.push_back (change);
 	result = json.Get_Text ();
 	return true;
@@ -951,6 +1084,39 @@ In_Use_Text (PresetClass *preset, UsesStruct &uses)
 }
 
 bool
+Delete_Family (UsesStruct &uses, bool temporary, std::string &error)
+{
+	DWORD object_step = 0;
+	if (uses.Objects.Count () > 0) {
+		CString why;
+		if (!EditorCommandsClass::Delete_Nodes (uses.Objects, why)) {
+			error = "its placed objects could not be deleted: " + std::string ((LPCTSTR)why);
+			return false;
+		}
+		::Set_Modified (true);
+		object_step = ::Get_Scene_Editor ()->Get_Undo_Mgr ().Get_Next_Undo_ID ();
+	}
+
+	ChangeStruct change;
+	change.Kind = ChangeStruct::DELETED;
+	change.Temporary = temporary;
+	change.Level = Level_Name ();
+	bool temporary_child = false;
+	for (size_t index = 0; index < uses.Family.size (); index ++) {
+		change.Ids.push_back (uses.Family[index]->Get_ID ());
+		temporary_child = temporary_child || uses.Family[index]->Get_IsTemporary ();
+	}
+	Take_Out (change.Ids, change.Removed);
+	Mark_Changed (temporary, change.Ids);
+	if (!temporary && temporary_child) {
+		Mark_Changed (true, change.Ids);
+	}
+	Remember (change, object_step);
+	return true;
+}
+
+
+bool
 Delete_Preset (const std::vector<std::string> &tokens, std::string &result, std::string &error)
 {
 	if (tokens.size () < 2 || tokens.size () > 3 || (tokens.size () == 3 && !Is (tokens[2], "force"))) {
@@ -975,31 +1141,10 @@ Delete_Preset (const std::vector<std::string> &tokens, std::string &result, std:
 		error = "could not check out the preset database for this class";
 		return false;
 	}
-	if (objects > 0) {
-		CString why;
-		if (!EditorCommandsClass::Delete_Nodes (uses.Objects, why)) {
-			error = "its placed objects could not be deleted: " + std::string ((LPCTSTR)why);
-			return false;
-		}
-		::Set_Modified (true);
-	}
-
-	ChangeStruct change;
-	change.Kind = ChangeStruct::DELETED;
-	change.Temporary = temporary;
-	change.Level = Level_Name ();
-	bool temporary_child = false;
-	for (size_t index = 0; index < uses.Family.size (); index ++) {
-		change.Ids.push_back (uses.Family[index]->Get_ID ());
-		temporary_child = temporary_child || uses.Family[index]->Get_IsTemporary ();
-	}
-	Take_Out (change.Ids, change.Removed);
-	Mark_Changed (temporary, change.Ids);
-	if (!temporary && temporary_child) {
-		Mark_Changed (true, change.Ids);
+	if (!Delete_Family (uses, temporary, error)) {
+		return false;
 	}
 	Refresh_Tree ();
-	Remember (change);
 
 	JsonWriterClass json;
 	json.Begin_Object ();
@@ -1105,6 +1250,284 @@ Preset_Redo_Count (void)
 }
 
 
+PresetSnapshotClass::PresetSnapshotClass (PresetClass *preset, const char *action)
+	:	Action (action),
+		All (preset == NULL)
+{
+	if (preset != NULL) {
+		Name = Name_Of (preset);
+		std::vector<PresetClass *> family;
+		Collect_Family (preset, family);
+		for (size_t index = 0; index < family.size (); index ++) {
+			Add (family[index]);
+		}
+	} else {
+		for (PresetClass *each = PresetMgrClass::Get_First (); each != NULL; each = PresetMgrClass::Get_Next (each)) {
+			Add (each);
+		}
+	}
+	return ;
+}
+
+
+void
+PresetSnapshotClass::Add (PresetClass *preset)
+{
+	if (preset->Get_Definition () == NULL) {
+		return ;
+	}
+	StateStruct state;
+	state.Id				= preset->Get_ID ();
+	state.ParentId		= (preset->Get_Parent () != NULL) ? preset->Get_Parent ()->Get_ID () : 0;
+	state.Temporary	= preset->Get_IsTemporary ();
+	state.Data			= EditorUndoData_Save_Preset (preset);
+	States.push_back (state);
+	return ;
+}
+
+
+bool
+PresetSnapshotClass::Finish (DWORD linked_to)
+{
+	ChangeStruct change;
+	change.Kind		= ChangeStruct::SNAPSHOT;
+	change.Level	= Level_Name ();
+
+	std::set<uint32> known;
+	for (size_t index = 0; index < States.size (); index ++) {
+		StateStruct &state = States[index];
+		known.insert (state.Id);
+		PresetClass *preset = PresetMgrClass::Find_Preset (state.Id);
+		std::string now = (preset != NULL && preset->Get_Definition () != NULL) ? EditorUndoData_Save_Preset (preset) : state.Data;
+		if (now != state.Data) {
+			PresetStateStruct entry;
+			entry.Id				= state.Id;
+			entry.ParentId[0]	= state.ParentId;
+			entry.ParentId[1]	= (preset->Get_Parent () != NULL) ? preset->Get_Parent ()->Get_ID () : 0;
+			entry.Data[0].swap (state.Data);
+			entry.Data[1].swap (now);
+			change.States.push_back (entry);
+			change.Temporary = change.Temporary || state.Temporary;
+		}
+	}
+	if (All) {
+		std::vector<PresetClass *> added;
+		for (PresetClass *each = PresetMgrClass::Get_First (); each != NULL; each = PresetMgrClass::Get_Next (each)) {
+			if (known.count (each->Get_ID ()) == 0 && each->Get_Definition () != NULL && each->Get_Parent () == NULL) {
+				Collect_Family (each, added);
+			}
+		}
+		for (PresetClass *each = PresetMgrClass::Get_First (); each != NULL; each = PresetMgrClass::Get_Next (each)) {
+			if (known.count (each->Get_ID ()) == 0 && each->Get_Definition () != NULL && each->Get_Parent () != NULL &&
+				 known.count (each->Get_Parent ()->Get_ID ()) != 0) {
+				Collect_Family (each, added);
+			}
+		}
+		for (size_t index = 0; index < added.size (); index ++) {
+			PresetStateStruct entry;
+			entry.Id				= added[index]->Get_ID ();
+			entry.ParentId[1]	= (added[index]->Get_Parent () != NULL) ? added[index]->Get_Parent ()->Get_ID () : 0;
+			entry.Data[1]		= EditorUndoData_Save_Preset (added[index]);
+			change.States.push_back (entry);
+			change.Temporary = change.Temporary || added[index]->Get_IsTemporary ();
+		}
+	}
+	States.clear ();
+	if (change.States.empty ()) {
+		return false;
+	}
+
+	change.PresetId = change.States[0].Id;
+	change.Title = Action + " presets";
+	if (!All) {
+		PresetClass *preset = PresetMgrClass::Find_Preset (change.States[0].Id);
+		std::string name = Name.size () > 40 ? Name.substr (0, 40) + "..." : Name;
+		change.Title = Action + " preset " + (name.empty () ? Name_Of (preset) : name);
+	}
+	Remember (change, linked_to);
+	return true;
+}
+
+
+void
+Preset_Made_By_Hand (const std::vector<uint32> &ids)
+{
+	PresetClass *first = ids.empty () ? NULL : PresetMgrClass::Find_Preset (ids[0]);
+	if (first == NULL) {
+		return ;
+	}
+	ChangeStruct change;
+	change.Kind			= ChangeStruct::MADE;
+	change.Temporary	= first->Get_IsTemporary ();
+	change.Level		= Level_Name ();
+	change.Ids			= ids;
+	if (ids.size () > 1) {
+		change.Title = "Add " + Count_Text ((int)ids.size (), "preset", "presets");
+	}
+	Remember (change);
+	return ;
+}
+
+
+std::string
+Preset_Delete_Question (PresetClass *preset)
+{
+	UsesStruct uses;
+	Find_Uses (preset, uses);
+	int children = (int)uses.Family.size () - 1;
+	int objects = uses.Objects.Count ();
+
+	std::string text = "Delete the preset " + Name_Of (preset);
+	if (children > 0) {
+		text += " and the " + Count_Text (children, "preset", "presets") + " under it";
+	}
+	text += "?\n\n";
+	if (objects > 0) {
+		text += Count_Text (objects, "object in this level was", "objects in this level were") + " made from " +
+			((children > 0) ? "them" : "it") + " and will be deleted too.";
+	} else {
+		text += std::string ("No object in this level was made from ") + ((children > 0) ? "them." : "it.");
+	}
+	text += " Other levels are not checked.";
+	if (!uses.Presets.empty ()) {
+		text += "\n\n" + Count_Text ((int)uses.Presets.size (), "other preset refers", "other presets refer") + " to " +
+			((children > 0) ? "them" : "it") + Short_List (uses.Presets) + ".";
+	}
+	text += "\n\nEdit > Undo brings everything back.";
+	return text;
+}
+
+
+bool
+Preset_Delete_By_Hand (PresetClass *preset, std::string &error)
+{
+	UsesStruct uses;
+	Collect_Family (preset, uses.Family);
+	std::set<PresetClass *> family (uses.Family.begin (), uses.Family.end ());
+	if (::Get_Scene_Editor () != NULL) {
+		for (NodeClass *node = NodeMgrClass::Get_First (); node != NULL; node = NodeMgrClass::Get_Next (node)) {
+			if (family.count (node->Get_Preset ()) != 0) {
+				uses.Objects.Add (node);
+			}
+		}
+	}
+	return Delete_Family (uses, preset->Get_IsTemporary (), error);
+}
+
+
+
+static const ChangeStruct *
+Find_Next (const std::vector<ChangeStruct> &list)
+{
+	for (size_t index = list.size (); index -- > 0; ) {
+		if (!list[index].Temporary || ::lstrcmpi (list[index].Level.c_str (), Level_Name ().c_str ()) == 0) {
+			return &list[index];
+		}
+	}
+	return NULL;
+}
+
+
+DWORD
+Preset_Undo_Sequence (void)
+{
+	const ChangeStruct *change = Find_Next (UndoList);
+	return (change != NULL) ? change->Sequence : 0;
+}
+
+
+void
+Preset_Undo_Objects_Lost (DWORD sequence)
+{
+	for (size_t index = 0; index < UndoList.size (); index ++) {
+		ChangeStruct &change = UndoList[index];
+		if (change.ObjectSteps > 0) {
+			change.ObjectSteps --;
+		}
+		if (change.Sequence == sequence && change.Kind == ChangeStruct::DELETED) {
+			change.Title += ", without its objects";
+		}
+	}
+	return ;
+}
+
+
+bool
+Preset_Undo_Is_Library (bool undo)
+{
+	const ChangeStruct *change = Find_Next (undo ? UndoList : RedoList);
+	return (change != NULL) && (change->Kind == ChangeStruct::LIBRARY);
+}
+
+
+DWORD
+Preset_Redo_Sequence (void)
+{
+	const ChangeStruct *change = Find_Next (RedoList);
+	return (change != NULL) ? change->Sequence : 0;
+}
+
+
+DWORD
+Preset_Redo_Time (void)
+{
+	const ChangeStruct *change = Find_Next (RedoList);
+	return (change != NULL) ? change->UndoneAt : 0;
+}
+
+
+std::string
+Preset_Undo_Name (bool undo)
+{
+	const ChangeStruct *change = Find_Next (undo ? UndoList : RedoList);
+	return (change != NULL) ? change->Title : std::string ();
+}
+
+
+bool
+Preset_Undo_Step (bool undo, std::string &error)
+{
+	std::vector<ChangeStruct> &list = undo ? UndoList : RedoList;
+	const ChangeStruct *next = Find_Next (list);
+	while (next != NULL && next != &list.back ()) {
+		list.pop_back ();
+	}
+	std::string result;
+	return Undo_Or_Redo (undo, result, error);
+}
+
+
+void
+Preset_Undo_Drop_Last (bool undo)
+{
+	std::vector<ChangeStruct> &list = undo ? UndoList : RedoList;
+	if (!list.empty ()) {
+		list.pop_back ();
+	}
+	return ;
+}
+
+
+void
+Preset_Undo_Forget (uint32 id, bool all)
+{
+	for (int side = 0; side < 2; side ++) {
+		std::vector<ChangeStruct> &list = (side == 0) ? UndoList : RedoList;
+		for (int index = (int)list.size () - 1; index >= 0; index --) {
+			const ChangeStruct &change = list[index];
+			bool found = all && (change.PresetId == id || std::find (change.Ids.begin (), change.Ids.end (), id) != change.Ids.end ());
+			for (size_t state = 0; state < change.States.size (); state ++) {
+				found = found || change.States[state].Id == id;
+			}
+			if (found) {
+				list.erase (list.begin () + index);
+			}
+		}
+	}
+	return ;
+}
+
+
 bool
 Preset_Is_Physics (DefinitionClass *definition)
 {
@@ -1136,6 +1559,11 @@ Preset_Id_Is_Free (uint32 id)
 	for (int list = 0; list < 2; list ++) {
 		const std::vector<ChangeStruct> &changes = (list == 0) ? UndoList : RedoList;
 		for (size_t index = 0; index < changes.size (); index ++) {
+			for (size_t state = 0; state < changes[index].States.size (); state ++) {
+				if (changes[index].States[state].Id == id) {
+					return false;
+				}
+			}
 			if (std::find (changes[index].Ids.begin (), changes[index].Ids.end (), id) != changes[index].Ids.end ()) {
 				return false;
 			}
@@ -1268,5 +1696,23 @@ EditorPreset_Run_Command (const std::vector<std::string> &tokens, std::string &r
 	} else if (command == "preset-redo") {
 		return Undo_Or_Redo (false, result, error);
 	}
-	return EditorPresetFiles_Run_Command (tokens, result, error, handled);
+	if (command == "preset-select" || command == "preset-move") {
+		bool move = (command == "preset-move");
+		PresetClass *preset = (tokens.size () >= 2) ? EditorCommandsClass::Find_Preset (tokens[1].c_str ()) : NULL;
+		PresetClass *parent = (tokens.size () >= 3) ? EditorCommandsClass::Find_Preset (tokens[2].c_str ()) : NULL;
+		PresetsFormClass *form = ::Get_Presets_Form ();
+		if (preset == NULL || (move && parent == NULL) || form == NULL) {
+			error = move ? "usage: preset-move <preset> <new parent>" : "usage: preset-select <preset>";
+			return false;
+		}
+		if (move ? !form->Drag_Preset (preset->Get_ID (), parent->Get_ID ()) : !form->Select_Preset (preset->Get_ID ())) {
+			error = move ? "this preset cannot be moved there" : "the preset is not in the Presets window";
+			return false;
+		}
+		result = "true";
+		return true;
+	}
+	bool history = true;
+	bool ok = EditorEditHistoryClass::Run_Command (tokens, result, error, history);
+	return history ? ok : EditorPresetFiles_Run_Command (tokens, result, error, handled);
 }

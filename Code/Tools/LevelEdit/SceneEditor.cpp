@@ -36,9 +36,11 @@
 
 
 #include "stdafx.h"
+#include "editorundosteps.h"
 #include "editorsafety.h"
 #include "editorcommands.h"
 #include "sceneeditor.h"
+#include "EditorWindow.h"
 #include "VisCheck.h"
 #include "nodemgr.h"
 #include "groupmgr.h"
@@ -113,6 +115,7 @@
 #include "editableheightfield.h"
 #include "heightfieldeditor.h"
 #include "heightfieldmgr.h"
+#include "heightfieldundo.h"
 #include "pathmgr.h"
 #include "LoadTimer.h"
 #include "rawfile.h"
@@ -1134,10 +1137,19 @@ SceneEditorClass::On_Frame (void)
 	}
 
 	//
-	//	If we are the current process, then move the nodes
 	//
-	if (process_id == ::GetCurrentProcessId ()) {
+	if (process_id == ::GetCurrentProcessId () && !EditorWindow_Is_Text_Box (current_focus_wnd) && CLevelEditView::Is_Step_Frame ()) {
 		Move_Selected_Nodes ();
+	}
+
+	//
+	//
+	if (m_MovingObject != NULL) {
+		NodeClass *node = NodeMgrClass::Get_First (NODE_TYPE_OBJECT);
+		while (node != NULL && node != m_MovingObject) {
+			node = NodeMgrClass::Get_Next (node, NODE_TYPE_OBJECT);
+		}
+		m_MovingObject = node;
 	}
 
 	if (m_MovingObject != NULL) {
@@ -1179,7 +1191,7 @@ SceneEditorClass::Record_Vis_Info (const Matrix3D &view_transform, const Vector3
 	PresetClass *preset = PresetMgrClass::Get_First (CLASSID_VIS_POINT_DEF, PresetMgrClass::ID_CLASS);
 	if (preset == NULL) {
 		CString message = "Missing 'Manual Vis Point' preset.  Please create a default preset under the 'Manual Vis Point' folder in the preset library.";
-		::MessageBox (::AfxGetMainWnd ()->m_hWnd, message, "Missing Preset", MB_OK | MB_ICONEXCLAMATION);
+		EditorSafetyClass::Report_Message (message, "Missing Preset", MB_OK | MB_ICONEXCLAMATION);
 	} else {
 
 		//
@@ -1307,6 +1319,7 @@ SceneEditorClass::End_Operation (void)
 bool
 SceneEditorClass::Undo (void)
 {
+	HeightfieldUndoClass::Interrupt_Stroke ();
 	m_UndoMgr.Perform_Undo ();
 	Update_Toolbars ();
 	return true;
@@ -1320,6 +1333,7 @@ SceneEditorClass::Undo (void)
 bool
 SceneEditorClass::Redo (void)
 {
+	HeightfieldUndoClass::Interrupt_Stroke ();
 	m_UndoMgr.Perform_Redo ();
 	Update_Toolbars ();
 	return true;
@@ -1430,6 +1444,9 @@ SceneEditorClass::Paste_Objects (void)
 	// Turn painting back on
 	CLevelEditView::Allow_Repaint (true);
 	Update_Toolbars ();
+	if (retval) {
+		Set_Modified (true);
+	}
 	
 	// Return the true/false result code
 	return retval;
@@ -1617,6 +1634,15 @@ SceneEditorClass::Turn_Lights_On (bool onoff)
 void
 SceneEditorClass::Lock_Nodes (bool lock)
 {
+	NODE_LIST list;
+	for (int item = 0; item < m_SelectionMgr->Get_Count (); item ++) {
+		list.Add (m_SelectionMgr->Get_At (item));
+	}
+	if (list.Count () == 0) {
+		return ;
+	}
+	m_UndoMgr.Begin_Operation (OPERATION_PROPERTIES, list, lock ? "Lock" : "Unlock");
+
 	//
 	// Loop through all the nodes in the current selection
 	//
@@ -1632,6 +1658,8 @@ SceneEditorClass::Lock_Nodes (bool lock)
 		}
 	}
 	
+	m_UndoMgr.Discard_Last_If_No_Op ();
+	Set_Modified (true);
 	return ;
 }
 
@@ -2214,10 +2242,10 @@ SceneEditorClass::DoObjectGoto (NodeClass *node1, NodeClass *node2)
 	//
 	PathfindClass::Get_Instance ()->Generate_Waypath_Sectors_And_Portals ();
 
-	m_MovingObject					= node1;
-	PhysicalGameObj *game_obj	= ((ObjectNodeClass *)m_MovingObject)->Peek_Game_Obj ();
+	PhysicalGameObj *game_obj	= ((ObjectNodeClass *)node1)->Peek_Game_Obj ();
 
 	if (game_obj != NULL && game_obj->As_SmartGameObj () != NULL) {
+		m_MovingObject = node1;
 		ActionClass	*action = ((SmartGameObj *)game_obj)->Get_Action ();
 		
 		ActionParamsStruct parameters;
@@ -2590,6 +2618,7 @@ SceneEditorClass::Display_Light_Spheres (bool onoff)
 void
 SceneEditorClass::Import_Sunlight (LPCTSTR filename)
 {
+	EditorUndoScopeClass undo ("Import sunlight", EditorUndoScopeClass::SETTINGS);
 	DynamicVectorClass<LightClass *> light_list;
 	
 	//
@@ -2646,9 +2675,10 @@ SceneEditorClass::Import_Sunlight (LPCTSTR filename)
 	if (more_than_one) {
 
 		//
-		//	Ask the user if they wish to make these changes
 		//
-		if (::MessageBox (	::AfxGetMainWnd ()->m_hWnd,
+		if (EditorToolRunClass::Is_Quiet ()) {
+			EditorSafetyClass::Report_Message ("The file has several sunlight definitions with different settings; the first one was used.", "Ambiguous Lights", MB_OK);
+		} else if (::MessageBox (	::AfxGetMainWnd ()->m_hWnd,
 									"There are multiple sunlight definitions in this file which have different settings.  Do you wish to continue?",
 									"Ambiguous Lights",
 									MB_ICONQUESTION | MB_YESNO) == IDNO)
@@ -2782,6 +2812,7 @@ SceneEditorClass::Replace_Selection (void)
 
 			PresetClass *preset = dialog.Get_Selection ();
 			DynamicVectorClass<NodeClass *> new_nodes;
+			EditorUndoScopeClass undo ("Replace", EditorUndoScopeClass::OBJECTS | EditorUndoScopeClass::IDS);
 			CWaitCursor wait_cursor;
 
 			//

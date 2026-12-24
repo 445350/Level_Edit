@@ -23,6 +23,7 @@
 #include "leveledit.h"
 #include "newheightfielddialog.h"
 #include "heightfieldmgr.h"
+#include "heightfieldundo.h"
 #include "utils.h"
 #include "refcount.h"
 #include "wwstring.h"
@@ -82,20 +83,17 @@ NewHeightfieldDialogClass::OnOK (void)
 	//
 	CString bmp_filename;
 	GetDlgItemText (IDC_BMP_FILENAME_EDIT, bmp_filename);
-	if (bmp_filename.GetLength () >= 0 && ::GetFileAttributes (bmp_filename) != 0xFFFFFFFF) {		
+	bmp_filename.TrimLeft ();
+	bmp_filename.TrimRight ();
+	float scale = ::GetDlgItemFloat (m_hWnd, IDC_HEIGHT_SCALE_EDIT, false);
 
-		//
-		//	Create the initial heightfield from these values
-		//
-		float scale = ::GetDlgItemFloat (m_hWnd, IDC_HEIGHT_SCALE_EDIT, false);
-		HeightfieldMgrClass::Create_Heightfield (bmp_filename, width, height, density, scale);		
-
-	} else {
-
-		//
-		//	Create the initial heightfield from these values
-		//
-		HeightfieldMgrClass::Create_Heightfield (width, height, density);
+	//
+	//	Create the initial heightfield from these values
+	//
+	CString error;
+	if (HeightfieldUndoClass::Create (bmp_filename, width, height, density, scale, error) == NULL) {
+		::MessageBox (m_hWnd, error, "New Heightfield", MB_ICONERROR | MB_OK);
+		return ;
 	}
 
 	CDialog::OnOK ();

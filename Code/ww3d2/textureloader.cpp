@@ -33,6 +33,7 @@
 #include "targa.h"
 #include <D3dx8tex.h>
 #include <cstdio>
+#include <new>
 #include "wwmemlog.h"
 #include "texture.h"
 #include "formconv.h"
@@ -241,6 +242,16 @@ IDirect3DTexture8* Load_Compressed_Texture(
 		height,
 		dest_format,
 		(TextureClass::MipCountType)mips);
+	if (!d3d_texture) return NULL;
+
+	D3DSURFACE_DESC desc;
+	::ZeroMemory(&desc, sizeof(desc));
+	DX8_ErrorCode(d3d_texture->GetLevelDesc(0,&desc));
+	if (desc.Width!=width || desc.Height!=height) {
+		d3d_texture->Release();
+		return NULL;
+	}
+	if (mips>d3d_texture->GetLevelCount()) mips=d3d_texture->GetLevelCount();
 
 	for (unsigned level=0;level<mips;++level) {
 		IDirect3DSurface8* d3d_surface=NULL;
@@ -378,6 +389,9 @@ IDirect3DTexture8* TextureLoader::Load_Thumbnail(const StringClass& filename)//,
 	}
 
 	WWASSERT(thumb->Get_Format()==WW3D_FORMAT_A4R4G4B4);
+	if (thumb->Get_Width()>2048 || thumb->Get_Height()>2048) {
+		return MissingTexture::_Get_Missing_Texture();
+	}
 	unsigned src_pitch=thumb->Get_Width()*2;	// Thumbs are always 16 bits
 	WW3DFormat dest_format;
 	WW3DFormat texture_format=WW3D_FORMAT_UNKNOWN;
@@ -399,6 +413,10 @@ IDirect3DTexture8* TextureLoader::Load_Thumbnail(const StringClass& filename)//,
 #else
 		D3DPOOL_SYSTEMMEM);
 #endif
+
+	if (!sysmem_texture) {
+		return MissingTexture::_Get_Missing_Texture();
+	}
 
 	unsigned level=0;
 	D3DLOCKED_RECT locked_rects[12];
@@ -489,7 +507,10 @@ IDirect3DSurface8* TextureLoader::Load_Surface_Immediate(
 
 	// Make sure the file can be opened. If not, return missing texture.
 	Targa targa;
-	if (TARGA_ERROR_HANDLER(targa.Open(filename, TGA_READMODE),filename)) return MissingTexture::_Create_Missing_Surface();
+	if (TARGA_ERROR_HANDLER(targa.Open(filename, TGA_READMODE),filename)) {
+		Report_Problem(filename);
+		return MissingTexture::_Create_Missing_Surface();
+	}
 
 	// DX8 uses image upside down compared to TGA
 	targa.Header.ImageDescriptor ^= TGAIDF_YORIGIN;
@@ -497,6 +518,10 @@ IDirect3DSurface8* TextureLoader::Load_Surface_Immediate(
 	WW3DFormat src_format,dest_format;
 	unsigned src_bpp=0;
 	Get_WW3D_Format(dest_format,src_format,src_bpp,targa);
+	if (src_format==WW3D_FORMAT_UNKNOWN) {
+		Report_Problem(filename);
+		return MissingTexture::_Create_Missing_Surface();
+	}
 
 	if (texture_format!=WW3D_FORMAT_UNKNOWN) {
 		dest_format=texture_format;
@@ -511,8 +536,12 @@ IDirect3DSurface8* TextureLoader::Load_Surface_Immediate(
 
 	// NOTE: We load the palette but we do not yet support paletted textures!
 	char palette[256*4];
+	memset(palette, 0, sizeof(palette));
 	targa.SetPalette(palette);
-	if (TARGA_ERROR_HANDLER(targa.Load(filename, TGAF_IMAGE, false),filename)) return MissingTexture::_Create_Missing_Surface();
+	if (TARGA_ERROR_HANDLER(targa.Load(filename, TGAF_IMAGE, false),filename) || targa.GetImage()==NULL) {
+		Report_Problem(filename);
+		return MissingTexture::_Create_Missing_Surface();
+	}
 
 	unsigned char* src_surface=(unsigned char*)targa.GetImage();
 
@@ -520,7 +549,11 @@ IDirect3DSurface8* TextureLoader::Load_Surface_Immediate(
 	unsigned char* converted_surface=NULL;
 	if (src_format==WW3D_FORMAT_A1R5G5B5 || src_format==WW3D_FORMAT_R5G6B5 || src_format==WW3D_FORMAT_A4R4G4B4 ||
 		src_format==WW3D_FORMAT_P8 || src_format==WW3D_FORMAT_L8 || src_width!=width || src_height!=height) {
-		converted_surface=new unsigned char[width*height*4];
+		converted_surface=new(std::nothrow) unsigned char[width*height*4];
+		if (!converted_surface) {
+			Report_Problem(filename);
+			return MissingTexture::_Create_Missing_Surface();
+		}
 		dest_format=Get_Valid_Texture_Format(WW3D_FORMAT_A8R8G8B8,false);
 		BitmapHandlerClass::Copy_Image(
 			converted_surface,
@@ -546,7 +579,11 @@ IDirect3DSurface8* TextureLoader::Load_Surface_Immediate(
 	unsigned src_pitch=src_width*src_bpp;
 
 	IDirect3DSurface8* d3d_surface = DX8Wrapper::_Create_DX8_Surface(width,height,dest_format);
-	WWASSERT(d3d_surface);
+	if (!d3d_surface) {
+		delete[] converted_surface;
+		Report_Problem(filename);
+		return MissingTexture::_Create_Missing_Surface();
+	}
 	D3DLOCKED_RECT locked_rect;
 	DX8_ErrorCode(
 		d3d_surface->LockRect(
@@ -958,7 +995,9 @@ TextureLoadTaskClass::TextureLoadTaskClass()
 	Reduction		(0),
 	Type				(TASK_NONE),
 	Priority			(PRIORITY_LOW),
-	State				(STATE_NONE)
+	State				(STATE_NONE),
+	Compressed		(false),
+	Failed			(false)
 {
 	// because texture load tasks are pooled, the constructor and destructor
 	// don't need to do much. The work of attaching a task to a texture is
@@ -1034,7 +1073,8 @@ void TextureLoadTaskClass::Init(TextureClass* tc, TaskType type, PriorityType pr
 	Height			= 0;
 	MipLevelCount	= Texture->MipLevelCount;
 	Reduction		= Texture->Get_Reduction();
-
+	Compressed		= false;
+	Failed			= false;
 
 	for (int i = 0; i < TextureClass::MIP_LEVELS_MAX; ++i) {
 		LockedSurfacePtr[i]		= NULL;
@@ -1097,6 +1137,7 @@ bool TextureLoadTaskClass::Begin_Load(void)
 	if (Texture->Is_Compression_Allowed()) {
 		loaded = Begin_Compressed_Load();
 	}
+	Compressed = loaded;
 
 	// otherwise, begin an uncompressed load
 	if (!loaded) {
@@ -1109,7 +1150,11 @@ bool TextureLoadTaskClass::Begin_Load(void)
 	}
 
 	// lock surfaces in preparation for copy
-	Lock_Surfaces();
+	if (!Lock_Surfaces()) {
+		D3DTexture->Release();
+		D3DTexture = NULL;
+		return false;
+	}
 
 	State = STATE_LOAD_BEGUN;
 
@@ -1131,15 +1176,13 @@ bool TextureLoadTaskClass::Load(void)
 
 	bool loaded = false;
 
-	// if allowed, try to load compressed mipmaps
-	if (Texture->Is_Compression_Allowed()) {
+	if (Compressed) {
 		loaded = Load_Compressed_Mipmap();
-	}
-
-	// otherwise, load uncompressed mipmaps
-	if (!loaded) {
+	} else {
 		loaded = Load_Uncompressed_Mipmap();
 	}
+
+	Failed = !loaded;
 
 	State = STATE_LOAD_MIPMAP;
 
@@ -1152,7 +1195,13 @@ void TextureLoadTaskClass::End_Load(void)
 	WWASSERT(TextureLoader::Is_DX8_Thread());
 
 	Unlock_Surfaces();
-	Apply(true);
+	if (Failed) {
+		D3DTexture->Release();
+		D3DTexture = NULL;
+		Apply_Missing_Texture();
+	} else {
+		Apply(true);
+	}
 
 	State = STATE_LOAD_COMPLETE;
 }
@@ -1194,6 +1243,9 @@ void TextureLoadTaskClass::Apply_Missing_Texture(void)
 			fclose(log);
 		}
 	}
+	if (Texture) {
+		TextureLoader::Report_Problem(Texture->Get_Full_Path());
+	}
 	D3DTexture = MissingTexture::_Get_Missing_Texture();
 	Apply(true);
 }
@@ -1213,6 +1265,101 @@ void TextureLoadTaskClass::Apply(bool initialize)
 	D3DTexture->Release();
 	D3DTexture = NULL;
 }
+
+
+// ----------------------------------------------------------------------------
+//
+//
+// ----------------------------------------------------------------------------
+
+static TextureLoader::ProblemHandlerType _ProblemHandler = NULL;
+
+void TextureLoader::Set_Problem_Handler(ProblemHandlerType handler)
+{
+	_ProblemHandler = handler;
+}
+
+
+void TextureLoader::Report_Problem(const char *filename)
+{
+	if (_ProblemHandler) {
+		bool there = false;
+		const char *problem = Find_Problem(filename, &there);
+		if (there) {
+			_ProblemHandler(filename, problem ? problem : "there is not enough memory for it, or the graphics card does not take it");
+		}
+	}
+}
+
+
+const char * TextureLoader::Find_Problem(const char *filename, bool *is_there)
+{
+	bool there = false;
+	bool &found = is_there ? *is_there : there;
+	found = false;
+
+	StringClass name(filename,true);
+	int len = name.Get_Length();
+	if (len < 5) {
+		return NULL;
+	}
+
+	bool has_dds = false;
+	{
+		DDSFileClass dds_file(name, 0);
+		if (dds_file.Is_Available()) {
+			found = true;
+			for (unsigned level = 0; level < dds_file.Get_Mip_Level_Count(); ++level) {
+				unsigned width = dds_file.Get_Full_Width() >> level;
+				unsigned height = dds_file.Get_Full_Height() >> level;
+				if (width < 4) width = 4;
+				if (height < 4) height = 4;
+				unsigned wanted_width = width;
+				unsigned wanted_height = height;
+				Validate_Texture_Size(wanted_width, wanted_height);
+				if (width == wanted_width && height == wanted_height) {
+					return NULL;
+				}
+			}
+		}
+		StringClass dds_name(name);
+		dds_name[len-3] = 'd';
+		dds_name[len-2] = 'd';
+		dds_name[len-1] = 's';
+		file_auto_ptr file(_TheFileFactory,dds_name);
+		has_dds = file->Is_Available() != 0;
+		found = has_dds;
+	}
+	name[len-3] = 't';
+	name[len-2] = 'g';
+	name[len-1] = 'a';
+	{
+		file_auto_ptr file(_TheFileFactory,name);
+		if (!file->Is_Available()) {
+			return !has_dds ? NULL :
+				"the .dds file is damaged, or not a DXT1 to DXT5 picture whose sides are powers of two and at most 8 times as long as each other";
+		}
+		found = true;
+	}
+
+	Targa targa;
+	long error = targa.Open(name, TGA_READMODE);
+	if (!error) {
+		WW3DFormat format;
+		unsigned bpp;
+		Get_WW3D_Format(format, bpp, targa);
+		char palette[256*4];
+		targa.SetPalette(palette);
+		error = (format == WW3D_FORMAT_UNKNOWN) ? TGAERR_NOTSUPPORTED : targa.Load(name, TGAF_IMAGE, false);
+	}
+	switch (error) {
+	case 0:						return NULL;
+	case TGAERR_NOMEM:		return "there is not enough memory for it";
+	case TGAERR_NOTSUPPORTED:	return "it is a kind of .tga picture that cannot be used; save it with 24 or 32 bits per pixel";
+	default:						return "the .tga file is damaged or cut short";
+	}
+}
+
 
 static bool	Get_Texture_Information(
 	const char* filename,
@@ -1251,6 +1398,9 @@ static bool	Get_Texture_Information(
 		unsigned int bpp;
 		WW3DFormat dest_format;
 		Get_WW3D_Format(dest_format,format,bpp,targa);
+		if (format==WW3D_FORMAT_UNKNOWN) {
+			return false;
+		}
 
 		// Destination size will be the next power of two square from the larger width and height...
 		w = targa.Header.Width  >> reduction;
@@ -1270,6 +1420,10 @@ static bool	Get_Texture_Information(
 
 	w=thumb->Get_Original_Texture_Width() >> reduction;
 	h=thumb->Get_Original_Texture_Height() >> reduction;
+	if (compressed) {
+		if (w<4) w=4;
+		if (h<4) h=4;
+	}
 	mip_count=thumb->Get_Original_Texture_Mip_Level_Count();
 	format=thumb->Get_Original_Texture_Format();
 	return true;
@@ -1279,6 +1433,7 @@ bool TextureLoadTaskClass::Begin_Compressed_Load(void)
 {
 	unsigned orig_w,orig_h,orig_mip_count;
 	WW3DFormat orig_format;
+	const unsigned int reduction_before = Reduction;
 	if (!Get_Texture_Information(Texture->Get_Full_Path(),Get_Reduction(),orig_w,orig_h,orig_format,orig_mip_count,true)) {
 		return false;
 	}
@@ -1303,10 +1458,15 @@ bool TextureLoadTaskClass::Begin_Compressed_Load(void)
 
 			if (w == tmp_w && h == tmp_h) {
 				Reduction	+= i;
+				orig_mip_count	-= i;
 				width			=	w;
 				height		=	h;
 				break;
 			}
+		}
+
+		if (Reduction == reduction_before) {
+			return false;
 		}
 	}
 
@@ -1351,7 +1511,7 @@ bool TextureLoadTaskClass::Begin_Compressed_Load(void)
 		D3DPOOL_SYSTEMMEM);
 #endif
 	MipLevelCount = mip_level_count;
-	return true;
+	return D3DTexture != NULL;
 }
 
 bool TextureLoadTaskClass::Begin_Uncompressed_Load(void)
@@ -1399,24 +1559,34 @@ bool TextureLoadTaskClass::Begin_Uncompressed_Load(void)
 #else
 		D3DPOOL_SYSTEMMEM);
 #endif
-	return true;
+	return D3DTexture != NULL;
 }
 
 
-void TextureLoadTaskClass::Lock_Surfaces(void)
+bool TextureLoadTaskClass::Lock_Surfaces(void)
 {
+	D3DSURFACE_DESC desc;
+	::ZeroMemory(&desc, sizeof(desc));
+	DX8_ErrorCode(D3DTexture->GetLevelDesc(0, &desc));
 	MipLevelCount = D3DTexture->GetLevelCount();
+	if (desc.Width != Width || desc.Height != Height || MipLevelCount > TextureClass::MIP_LEVELS_MAX) {
+		MipLevelCount = 0;
+		return false;
+	}
+
 	for (unsigned int i = 0; i < MipLevelCount; ++i) {
 		D3DLOCKED_RECT locked_rect;
-		DX8_ErrorCode(
-			D3DTexture->LockRect(
-				i,
-				&locked_rect,
-				NULL,
-				0));
+		HRESULT result = D3DTexture->LockRect(i, &locked_rect, NULL, 0);
+		DX8_ErrorCode(result);
+		if (FAILED(result)) {
+			Unlock_Surfaces();
+			MipLevelCount = 0;
+			return false;
+		}
 		LockedSurfacePtr[i]		= (unsigned char *)locked_rect.pBits;
 		LockedSurfacePitch[i]	= locked_rect.Pitch;
 	}
+	return true;
 }
 
 
@@ -1452,6 +1622,9 @@ bool TextureLoadTaskClass::Load_Compressed_Mipmap(void)
 
 	unsigned int width	= Get_Width();
 	unsigned int height	= Get_Height();
+	if (dds_file.Get_Mip_Level_Count() < Get_Mip_Level_Count() || dds_file.Get_Width(0) != width || dds_file.Get_Height(0) != height) {
+		return false;
+	}
 
 	for (unsigned int level = 0; level < Get_Mip_Level_Count(); ++level) {
 		WWASSERT(width && height);
@@ -1494,6 +1667,7 @@ bool TextureLoadTaskClass::Load_Uncompressed_Mipmap(void)
 	dest_format = Get_Format();	// Texture can be requested in different format than the most obvious from the TGA
 
 	char palette[256*4];
+	memset(palette, 0, sizeof(palette));
 	targa.SetPalette(palette);
 
 	unsigned int src_width	= targa.Header.Width;
@@ -1508,6 +1682,9 @@ bool TextureLoadTaskClass::Load_Uncompressed_Mipmap(void)
 
 	unsigned char * src_surface			= (unsigned char*)targa.GetImage();
 	unsigned char * converted_surface	= NULL;
+	if (src_surface == NULL) {
+		return false;
+	}
 
 	// No paletted format allowed when generating mipmaps
 	if (	src_format	== WW3D_FORMAT_A1R5G5B5 
@@ -1518,7 +1695,10 @@ bool TextureLoadTaskClass::Load_Uncompressed_Mipmap(void)
 		|| src_width	!= width 
 		|| src_height	!= height) {
 
-		converted_surface = new unsigned char[width*height*4];
+		converted_surface = new(std::nothrow) unsigned char[width*height*4];
+		if (!converted_surface) {
+			return false;
+		}
 		dest_format = Get_Valid_Texture_Format(WW3D_FORMAT_A8R8G8B8, false);
 
 		BitmapHandlerClass::Copy_Image(

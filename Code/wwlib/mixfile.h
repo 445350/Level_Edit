@@ -84,6 +84,10 @@ public:
 	void		Flush_Changes (void);
 
 	//
+	//
+	void		Reload (void);
+
+	//
 	//	Information
 	//
 	bool		Is_Valid (void) const	{ return IsValid; }
@@ -133,12 +137,20 @@ class	MixFileCreator {
 
 public:
 	MixFileCreator( const char * filename );
+
+	MixFileCreator( FileClass * file );
 	~MixFileCreator( void );
 
-	void	Add_File( const char * source_filename, const char * saved_filename = NULL );
-	void	Add_File( const char * filename, FileClass *file );
+	bool	Add_File( const char * source_filename, const char * saved_filename = NULL );
+	bool	Add_File( const char * filename, FileClass *file );
+
+	bool	Finish( void );
 
 private:
+
+	void	Write_Header( void );
+	void	Write_Data( const void * data, int size );
+	bool	Copy_Data( const char * saved_filename, FileClass * file );
 
 	static int File_Info_Compare(const void * a, const void * b);
 
@@ -154,6 +166,8 @@ private:
 
 	DynamicVectorClass<FileInfoStruct>	FileInfo;
 	FileClass								*	MixFile;
+	bool											OwnsFile;
+	bool											WriteFailed;
 };
 
 /*

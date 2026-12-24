@@ -56,6 +56,7 @@
 #include "presetremapdialog.h"
 #include "heightfieldmgr.h"
 #include "LoadTimer.h"
+#include "editorsafety.h"
 
 
 ///////////////////////////////////////////////////////////////////////
@@ -886,10 +887,13 @@ NodeMgrClass::Load_Nodes (ChunkLoadClass &cload)
 	// to other presets...
 	//
 	if (removed_node_list.Count () > 0) {
-		if (::Is_Silent_Mode ()) {
+		if (::Is_Silent_Mode () || ::Is_Unattended_Run ()) {
 
 			//
 			//
+			CString message;
+			message.Format ("%d objects were left out of the level, because their presets do not exist any more. Saving the level now loses them.", removed_node_list.Count ());
+			EditorSafetyClass::Report_Message (message, "Missing Presets", MB_OK);
 			for (int index = 0; index < removed_node_list.Count (); index ++) {
 				NodeClass *node = removed_node_list[index];
 				REF_PTR_RELEASE (node);

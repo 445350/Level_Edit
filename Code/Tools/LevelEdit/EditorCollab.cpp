@@ -9,11 +9,15 @@
 #include <algorithm>
 #include <stdio.h>
 #include "editorcollab.h"
+#include "editorundodata.h"
+#include "editorpresetcommands.h"
+#include "physstaticsavesystem.h"
 #include "editorcollabnet.h"
 #include "editorcollabdata.h"
 #include "editorcommands.h"
 #include "leveledit.h"
 #include "leveleditdoc.h"
+#include "editorlevelfile.h"
 #include "leveleditview.h"
 #include "sceneeditor.h"
 #include "nodemgr.h"
@@ -48,8 +52,11 @@
 #include "stringtwiddler.h"
 #include "tdbcategory.h"
 #include "parameter.h"
+#include "phys.h"
+#include "editorpresetcommands.h"
 #include "heightfieldmgr.h"
 #include "editableheightfield.h"
+#include "heightfieldundo.h"
 #include "conversationpage.h"
 #include "backgroundmgr.h"
 #include "weathermgr.h"
@@ -60,6 +67,7 @@
 #include "light.h"
 #include "lightambientform.h"
 #include "editormeshcommands.h"
+#include "editorlibraryshare.h"
 
 bool	EditorPresetFiles_Write (const std::string &path, const std::string &data, std::string &error);
 void	EditorPresetFiles_Show (const std::vector<std::string> &paths, const std::set<std::string> &replaced, int &rebuilt, bool &restart_needed);
@@ -132,6 +140,7 @@ struct LoadedPresetStruct
 	bool									Ok;
 };
 static LoadedPresetStruct *	LoadingPreset	= NULL;
+static bool							SkipPresetNodes	= false;
 static void							Load_Preset (ChunkLoadClass &cload, LoadedPresetStruct &preset);
 
 class CollabLoadClass : public SaveLoadSubSystemClass
@@ -195,6 +204,8 @@ struct ObjectStruct
 	std::string	Name;
 	Vector3		Place;
 	std::string	Turn;
+	std::string	Before;
+	std::string	SentDetail;
 	std::string	SentHeader;
 	std::string	SentBody;
 };
@@ -270,6 +281,7 @@ static std::map<KEY, WantedFileStruct>			WantedFiles;
 static std::set<std::string>				AskedFiles;
 static std::set<std::string>				ReplacedFiles;
 static std::vector<std::string>			ArrivedFiles;
+static std::vector<std::string>			ArrivedNotes;
 static HANDLE								FileNotice		= INVALID_HANDLE_VALUE;
 static bool									FilesUnsettled	= false;
 static bool									ShareAllFiles	= false;
@@ -286,6 +298,7 @@ static bool									BlockAsked[KIND_COUNT];
 static unsigned							SentCount		= 0;
 static unsigned							AppliedCount	= 0;
 static unsigned							ConflictCount	= 0;
+static std::vector<std::string>			ConflictNames;
 static unsigned							FailedCount		= 0;
 static unsigned							DuplicateCount	= 0;
 static unsigned							ConnectCount	= 0;
@@ -1238,7 +1251,11 @@ Apply_File (KEY key, bool exists, const std::string &body)
 	WantedFiles.erase (key);
 
 	if (!exists) {
-		if (item != Files.end ()) {
+		if (item != Files.end () && EditorLibraryShare_Is_Note (item->second.Path)) {
+			::DeleteFile (Mod_Path (item->second.Path).c_str ());
+			ArrivedNotes.push_back (item->second.Path);
+			Files.erase (item);
+		} else if (item != Files.end ()) {
 			std::string kept = Keep_File (item->second.Path, true);
 			if (kept.empty ()) {
 				return false;
@@ -1288,7 +1305,8 @@ Put_File (KEY key, const WantedFileStruct &wanted, const std::string &data)
 	SharedFileStruct &file = Files[(uint32)key];
 	unsigned size = 0;
 	unsigned __int64 time = 0;
-	if (error.empty () && File_Facts (Mod_Path (wanted.Path), size, time) &&
+	bool note = EditorLibraryShare_Is_Note (wanted.Path);
+	if (error.empty () && !note && File_Facts (Mod_Path (wanted.Path), size, time) &&
 		(file.Path.empty () || file.Own || file.Keep || size != file.Size || time != file.Time))
 	{
 		std::string kept = Keep_File (wanted.Path, false);
@@ -1301,7 +1319,7 @@ Put_File (KEY key, const WantedFileStruct &wanted, const std::string &data)
 
 	bool here = (::GetFileAttributes (Mod_Path (wanted.Path).c_str ()) != INVALID_FILE_ATTRIBUTES);
 	if (error.empty () && EditorPresetFiles_Write (wanted.Path, data, error)) {
-		if (here) {
+		if (here && !note) {
 			ReplacedFiles.insert (wanted.Path);
 		}
 		file.Path = wanted.Path;
@@ -1316,7 +1334,7 @@ Put_File (KEY key, const WantedFileStruct &wanted, const std::string &data)
 		object.Dirty = false;
 		object.Last = File_State (file);
 		Note_Thing (true, "file", wanted.Path, object);
-		ArrivedFiles.push_back (wanted.Path);
+		(note ? ArrivedNotes : ArrivedFiles).push_back (wanted.Path);
 		if (!EditorMesh_File ().empty () && Lower_Path (EditorMesh_File ()) == Lower_Path (Mod_Path (wanted.Path))) {
 			::Output_Message (("Shared session: somebody else saved a new " + wanted.Path + " while you have it open for mesh editing. Open it again before you go on; saving now would replace theirs.\r\n").c_str ());
 		}
@@ -1738,6 +1756,7 @@ static std::map<EditableHeightfieldClass *, std::set<int> >	TouchedGround;
 static std::map<EditableHeightfieldClass *, RefreshStruct>	StaleGround;
 static std::map<KEY, HeldGroundStruct>								HeldGround;
 static bool																	GroundConflict	= false;
+static std::map<uint32, EditableHeightfieldClass *>				DeletedGround;
 
 
 static KEY
@@ -1854,6 +1873,25 @@ New_Ground_Number (int index, bool first)
 }
 
 
+static bool			Save_Ground (KEY key, std::string &data);
+
+
+static void
+Hold_Ground (const GroundStruct &ground)
+{
+	HeldGround[Ground_Key (ground.Number, PART_TEXTURE)].Exists = false;
+	for (int part = PART_TEXTURE; part < PART_SQUARE + (int)ground.Squares.size (); part ++) {
+		std::string data;
+		if (Save_Ground (Ground_Key (ground.Number, part), data)) {
+			HeldGroundStruct &held = HeldGround[Ground_Key (ground.Number, part)];
+			held.Exists = true;
+			held.Body.swap (data);
+		}
+	}
+	return ;
+}
+
+
 static void
 Scan_Ground (bool first)
 {
@@ -1863,6 +1901,13 @@ Scan_Ground (bool first)
 	}
 	for (size_t index = Grounds.size (); index -- > 0; ) {
 		if (first || here.count (Grounds[index].Field) == 0) {
+			if (!first) {
+				if (HeightfieldUndoClass::Is_Kept (Grounds[index].Field)) {
+					Hold_Ground (Grounds[index]);
+					DeletedGround[Grounds[index].Number] = Grounds[index].Field;
+				}
+				Thing_Changed (Ground_Key (Grounds[index].Number, PART_SIZE), false, true, "heightfield", Ground_Name (Grounds[index].Number));
+			}
 			Grounds.erase (Grounds.begin () + index);
 		}
 	}
@@ -1963,6 +2008,7 @@ Apply_Ground_Part (GroundStruct &ground, int part, const std::string *body)
 		}
 		Note_Texture (ground, slot);
 		StaleGround[ground.Field].Textures = true;
+		HeightfieldUndoClass::Forget_Material (ground.Field, slot);
 		return true;
 	}
 	int square = part - PART_SQUARE;
@@ -1971,6 +2017,7 @@ Apply_Ground_Part (GroundStruct &ground, int part, const std::string *body)
 	}
 	ground.Squares[square] = Square_Crc (ground.Field, square);
 	StaleGround[ground.Field].Squares.insert (square);
+	HeightfieldUndoClass::Forget_Square (ground.Field, square);
 	return true;
 }
 
@@ -1996,14 +2043,7 @@ Apply_Ground (KEY key, bool exists, const std::string &body)
 			return true;
 		}
 
-		for (int index = PART_TEXTURE; index < PART_SQUARE + (int)ground->Squares.size (); index ++) {
-			std::string data;
-			if (Save_Ground (Ground_Key (number, index), data)) {
-				HeldGroundStruct &held = HeldGround[Ground_Key (number, index)];
-				held.Exists = true;
-				held.Body.swap (data);
-			}
-		}
+		Hold_Ground (*ground);
 		EditableHeightfieldClass *field = ground->Field;
 		StaleGround.erase (field);
 		TouchedGround.erase (field);
@@ -2014,6 +2054,10 @@ Apply_Ground (KEY key, bool exists, const std::string &body)
 
 	if (ground != NULL) {
 		return CollabGroundClass::Same_Size (ground->Field, body);
+	}
+	if (DeletedGround.count (number) != 0) {
+		HeightfieldUndoClass::Forget_Kept (DeletedGround[number]);
+		DeletedGround.erase (number);
 	}
 	GroundStruct made;
 	made.Field = CollabGroundClass::Create (body);
@@ -2168,8 +2212,10 @@ Apply_Thing (KEY key, bool exists, std::string &body)
 	bool ok = false;
 	if (Kind_Of (key) == THING_SETTING) {
 		ok = exists && Apply_Setting ((int)key, body);
+		::Get_Scene_Editor ()->Get_Undo_Mgr ().Forget_Setting (UNDO_DATA_SETTING, (uint32)key);
 	} else if (Kind_Of (key) == THING_CONVERSATION) {
 		ok = Apply_Conversation ((uint32)key, exists, body);
+		::Get_Scene_Editor ()->Get_Undo_Mgr ().Forget_Setting (UNDO_DATA_CONVERSATION, (uint32)key);
 	} else if (Kind_Of (key) == THING_PRESET) {
 		if (OwnPresets.erase ((uint32)key) != 0) {
 			CString message;
@@ -2177,6 +2223,7 @@ Apply_Thing (KEY key, bool exists, std::string &body)
 			::Output_Message (message);
 		}
 		ok = Apply_Preset ((uint32)key, exists, body);
+		Preset_Undo_Forget ((uint32)key);
 	} else if (Kind_Of (key) == THING_FILE) {
 		ok = Apply_File (key, exists, body);
 	} else if (Kind_Of (key) == THING_TEXT || Kind_Of (key) == THING_CATEGORY) {
@@ -2195,6 +2242,7 @@ Apply_Thing (KEY key, bool exists, std::string &body)
 	ObjectStruct &object = Objects[key];
 	std::string type, name;
 	object.Last.erase ();
+	object.Before.erase ();
 	object.Exists = Save_Thing (key, true, object.Last, type, name);
 	if (Kind_Of (key) >= THING_TEXT) {
 		object.Last.erase ();
@@ -2215,6 +2263,9 @@ Look_At (KEY key, bool first)
 	ObjectStruct &object = Objects[key];
 	object.Scan = ScanNumber;
 	if (!object.Exists || now != object.Last) {
+		if (Kind_Of (key) == THING_PRESET && object.Exists && !first && !object.Dirty) {
+			object.Before = object.Last;
+		}
 		object.Exists = true;
 		object.Last.swap (now);
 		if (first) {
@@ -2350,13 +2401,145 @@ Load_Preset (ChunkLoadClass &cload, LoadedPresetStruct &preset)
 			}
 			preset.Ok = preset.Ok && (definition != NULL);
 
-		} else if (cload.Cur_Chunk_ID () == CHUNKID_PRESET_NODES) {
+		} else if (cload.Cur_Chunk_ID () == CHUNKID_PRESET_NODES && !SkipPresetNodes) {
 			NodeMgrClass::Load_Node_List (cload, preset.Nodes);
 		}
 		cload.Close_Chunk ();
 	}
 	preset.Ok = preset.Ok && have_info;
 	return ;
+}
+
+
+static std::string
+Number_Text (int number)
+{
+	char text[16];
+	::sprintf (text, "%d", number);
+	return text;
+}
+
+
+static std::string
+Parameter_Words (ParameterClass *parameter)
+{
+	std::string text;
+	int id = 0;
+	ParameterClass::Type type = parameter->Get_Type ();
+	if (type == ParameterClass::TYPE_ENUM) {
+		EnumParameterClass *list = (EnumParameterClass *)parameter;
+		for (int index = 0; index < list->Get_Count (); index ++) {
+			if (list->Get_Entry_Value (index) == list->Get_Selected_Value ()) {
+				return list->Get_Entry_Name (index);
+			}
+		}
+	} else if (type == ParameterClass::TYPE_STRINGSDB_ID) {
+		id = ((StringsDBEntryParameterClass *)parameter)->Get_Value ();
+		TDBObjClass *entry = CollabText::Find (id);
+		return (id == 0) ? std::string ("none") : (entry != NULL) ? CollabText::Name (entry) : "text " + Number_Text (id);
+	} else if (type == ParameterClass::TYPE_SCRIPT) {
+		ScriptParameterClass *script = (ScriptParameterClass *)parameter;
+		return std::string (script->Get_Script_Name ()) + " (" + script->Get_Params () + ")";
+	} else if (type == ParameterClass::TYPE_SCRIPTLIST) {
+		ScriptListParameterClass *list = (ScriptListParameterClass *)parameter;
+		for (int index = 0; index < list->Get_Name_List ().Count (); index ++) {
+			text += (index > 0) ? ", " : "";
+			text += (const char *)list->Get_Name_List ()[index];
+			if (index < list->Get_Param_List ().Count ()) {
+				text += std::string (" (") + (const char *)list->Get_Param_List ()[index] + ")";
+			}
+		}
+		return text;
+	} else if (type == ParameterClass::TYPE_FILENAMELIST) {
+		DynamicVectorClass<StringClass> &list = ((FilenameListParameterClass *)parameter)->Get_List ();
+		for (int index = 0; index < list.Count (); index ++) {
+			text += (index > 0) ? ", " : "";
+			text += (const char *)list[index];
+		}
+		return text;
+	} else if (type == ParameterClass::TYPE_DEFINITIONIDLIST) {
+		DynamicVectorClass<int> &list = ((DefIDListParameterClass *)parameter)->Get_List ();
+		for (int index = 0; index < list.Count (); index ++) {
+			DefinitionClass *definition = DefinitionMgrClass::Find_Definition (list[index], false);
+			text += (index > 0) ? ", " : "";
+			text += (definition != NULL) ? std::string (definition->Get_Name ()) : Number_Text (list[index]);
+		}
+		return text;
+	} else if (Preset_Get_Definition_Id (parameter, id)) {
+		DefinitionClass *definition = (id != 0) ? DefinitionMgrClass::Find_Definition (id, false) : NULL;
+		return (id == 0) ? std::string ("none") : (definition != NULL) ? std::string (definition->Get_Name ()) : "number " + Number_Text (id);
+	}
+	Preset_Parameter_To_Text (parameter, text);
+	return text;
+}
+
+
+static void
+Load_Preset_Settings (std::string &data, LoadedPresetStruct &loaded)
+{
+	loaded.Ok = true;
+	RAMFileClass file (&data[0], (int)data.size ());
+	file.Open (RAMFileClass::READ);
+	ChunkLoadClass cload (&file);
+	LoadingPreset = &loaded;
+	SkipPresetNodes = true;
+	SaveLoadSystemClass::Load (cload);
+	SkipPresetNodes = false;
+	LoadingPreset = NULL;
+	return ;
+}
+
+
+static std::string
+Preset_Differences (std::string &before, std::string &after)
+{
+	std::string lines;
+	LoadedPresetStruct loaded[2];
+	Load_Preset_Settings (before, loaded[0]);
+	Load_Preset_Settings (after, loaded[1]);
+	std::set<std::string> names;
+	size_t count = min (loaded[0].Definitions.size (), loaded[1].Definitions.size ());
+	for (size_t which = 0; which < count && loaded[0].Ok && loaded[1].Ok; which ++) {
+		DefinitionClass *old = loaded[0].Definitions[which];
+		DefinitionClass *now = loaded[1].Definitions[which];
+		if (old->Get_Class_ID () != now->Get_Class_ID () || old->Get_Parameter_Count () != now->Get_Parameter_Count ()) {
+			continue;
+		}
+		for (int index = 0; index < now->Get_Parameter_Count () && names.size () < 300; index ++) {
+
+			std::string part[3];
+			ParameterClass *parameter = old->Lock_Parameter (index);
+			part[1] = Parameter_Words (parameter);
+			old->Unlock_Parameter (index);
+			parameter = now->Lock_Parameter (index);
+			part[0] = std::string ((which > 0) ? "Physics: " : "") + parameter->Get_Name ();
+			part[2] = Parameter_Words (parameter);
+			ParameterClass::Type type = parameter->Get_Type ();
+			now->Unlock_Parameter (index);
+			if (part[1] == part[2] || type == ParameterClass::TYPE_SEPARATOR || type == ParameterClass::TYPE_MODELDEFINITIONID) {
+				continue;
+			}
+			if (!names.insert (part[0]).second) {
+				part[0] += " (" + Number_Text (index) + ")";
+				names.insert (part[0]);
+			}
+			for (int column = 0; column < 3; column ++) {
+				part[column].resize (min (part[column].size (), (size_t)200));
+				for (size_t letter = 0; letter < part[column].size (); letter ++) {
+					if ((unsigned char)part[column][letter] < 32) {
+						part[column][letter] = ' ';
+					}
+				}
+				lines += part[column] + ((column < 2) ? "\t" : "\n");
+			}
+		}
+	}
+	for (int side = 0; side < 2; side ++) {
+		for (size_t index = 0; index < loaded[side].Definitions.size (); index ++) {
+			delete loaded[side].Definitions[index];
+		}
+	}
+	return lines;
 }
 
 
@@ -2624,12 +2807,26 @@ Add_Everything (std::string &all)
 
 
 static void
+Send_Change (KEY id, const ObjectStruct &object)
+{
+	if (!object.SentDetail.empty ()) {
+		char header[64];
+		::sprintf (header, "detail %I64u %u", id, object.InFlight);
+		Send_Frame (header, object.SentDetail);
+	}
+	Send_Frame (object.SentHeader, object.SentBody);
+	return ;
+}
+
+
+static void
 Send_Object (KEY id, ObjectStruct &object)
 {
 	char header[128];
 	object.InFlight = NextChange ++;
 	object.Dirty = false;
 	object.SentBody.erase ();
+	object.SentDetail.erase ();
 
 	const char *what = NULL;
 	if (Kind_Of (id) != THING_OBJECT) {
@@ -2637,12 +2834,16 @@ Send_Object (KEY id, ObjectStruct &object)
 		bool exists = object.Exists && Save_Thing (id, false, object.SentBody, type, name);
 		if (exists) {
 			::sprintf (header, "put %I64u %u %u 0", id, object.Version, object.InFlight);
+			if (Kind_Of (id) == THING_PRESET && !object.Before.empty ()) {
+				object.SentDetail = Preset_Differences (object.Before, object.SentBody);
+			}
 		} else {
 			::sprintf (header, "del %I64u %u %u", id, object.Version, object.InFlight);
 			if (Kind_Of (id) == THING_PRESET) {
 				object.SentBody.swap (object.Last);
 			}
 		}
+		object.Before.erase ();
 		what = Note_Thing (exists, type, name, object);
 		if (Kind_Of (id) == THING_FILE && ShareAllFiles && exists && object.Version == 0 && SessionFiles.erase ((uint32)id) != 0) {
 			what = "start";
@@ -2669,7 +2870,7 @@ Send_Object (KEY id, ObjectStruct &object)
 	::sprintf (place, " %.2f %.2f %.2f", object.Place.X, object.Place.Y, object.Place.Z);
 	object.SentHeader = std::string (header) + " " + what + " " + Encode (object.Type) + " " + Encode (object.Name.substr (0, 70)) + place;
 	SentCount ++;
-	Send_Frame (object.SentHeader, object.SentBody);
+	Send_Change (id, object);
 	return ;
 }
 
@@ -3073,6 +3274,177 @@ Number (const std::vector<std::string> &words, size_t index)
 }
 
 
+struct AuthorColorStruct
+{
+	const char *	Name;
+	float				Red, Green, Blue;
+};
+static const AuthorColorStruct	AUTHOR_COLORS[] = {
+	{ "red", 1.0F, 0.15F, 0.1F }, { "blue", 0.15F, 0.35F, 1.0F }, { "yellow", 1.0F, 0.9F, 0.1F }, { "green", 0.1F, 0.85F, 0.2F },
+	{ "purple", 0.65F, 0.2F, 0.95F }, { "orange", 1.0F, 0.5F, 0.05F }, { "cyan", 0.1F, 0.9F, 0.95F }, { "white", 1.0F, 1.0F, 1.0F } };
+static const int			AUTHOR_COLOR_COUNT	= sizeof (AUTHOR_COLORS) / sizeof (AUTHOR_COLORS[0]);
+static const DWORD		COLORS_INTERVAL		= 1500;
+
+static bool									Coloring			= false;
+static bool									ColorsKnown		= false;
+static bool									ColorsAsked		= false;
+static DWORD								ColorsAskedAt	= 0;
+static unsigned							ColorsSeq		= 0;
+static std::vector<std::string>		Authors;
+static std::map<uint32, int>			LastAuthor;
+static std::vector<AABoxClass>		AuthorBoxes[AUTHOR_COLOR_COUNT];
+static DWORD								AuthorBoxesAt	= 0;
+
+
+static void
+Set_Coloring (bool on)
+{
+	Coloring = on;
+	ColorsKnown = ColorsAsked = false;
+	ColorsSeq = 0;
+	Authors.clear ();
+	LastAuthor.clear ();
+	AuthorBoxesAt = 0;
+	for (int color = 0; color < AUTHOR_COLOR_COUNT; color ++) {
+		AuthorBoxes[color].clear ();
+	}
+	return ;
+}
+
+
+static std::string
+Author_Colors (void)
+{
+	std::string text;
+	for (size_t index = 0; index < Authors.size (); index ++) {
+		text += (index > 0 ? ", " : "") + Authors[index] + " is " + AUTHOR_COLORS[index % AUTHOR_COLOR_COUNT].Name;
+	}
+	return text;
+}
+
+
+static void
+Take_Last_Changes (unsigned seq, const std::string &lines)
+{
+	if (!Coloring) {
+		return ;
+	}
+	size_t people = Authors.size ();
+	for (size_t start = 0; start < lines.size (); ) {
+		size_t end = min (lines.find ('\n', start), lines.size ());
+		std::string line = lines.substr (start, end - start);
+		size_t name = line.rfind ('\t');
+		if (name != std::string::npos) {
+			std::string who = line.substr (name + 1);
+			size_t index = std::find (Authors.begin (), Authors.end (), who) - Authors.begin ();
+			if (index == Authors.size ()) {
+				Authors.push_back (who);
+			}
+			LastAuthor[(uint32)::strtoul (line.c_str (), NULL, 10)] = (int)index;
+		}
+		start = end + 1;
+	}
+	if (Authors.size () != people) {
+		::Output_Message (("Shared session, last changes: " + Author_Colors () + ".\r\n").c_str ());
+	} else if (!ColorsKnown && people == 0) {
+		::Output_Message ("Shared session: nobody changed an object in this session yet.\r\n");
+	}
+	ColorsSeq = seq;
+	ColorsAsked = false;
+	ColorsKnown = true;
+	AuthorBoxesAt = 0;
+	return ;
+}
+
+
+static void
+Ask_Last_Changes (void)
+{
+	if (!Coloring || !Live) {
+		return ;
+	}
+	DWORD waited = ::GetTickCount () - ColorsAskedAt;
+	if (ColorsAsked) {
+		if (!ColorsKnown && waited > 15000) {
+			Set_Coloring (false);
+			::Output_Message ("Shared session: the server of this session cannot say yet who changed an object last.\r\n");
+		}
+	} else if (!ColorsKnown || (LastSeq > ColorsSeq && waited > COLORS_INTERVAL)) {
+		char header[32];
+		::sprintf (header, "last %u", ColorsSeq);
+		ColorsAsked = Send_Frame (header, "");
+		ColorsAskedAt = ::GetTickCount ();
+	}
+	return ;
+}
+
+
+static void
+Make_Author_Boxes (void)
+{
+	AuthorBoxesAt = max (::GetTickCount (), (DWORD)1);
+	for (int color = 0; color < AUTHOR_COLOR_COUNT; color ++) {
+		AuthorBoxes[color].clear ();
+	}
+	for (std::map<uint32, int>::iterator item = LastAuthor.begin (); item != LastAuthor.end (); ++ item) {
+		NodeClass *node = NodeMgrClass::Find_Node (item->first);
+		if (node == NULL) {
+			continue;
+		}
+
+		AABoxClass box (node->Get_Position (), Vector3 (0.5F, 0.5F, 0.5F));
+		PhysClass *physics = node->Peek_Physics_Obj ();
+		if (physics != NULL) {
+			const AABoxClass &whole = physics->Get_Cull_Box ();
+			if (whole.Extent.Length () > 40.0F) {
+				box = AABoxClass (whole.Center, Vector3 (2.0F, 2.0F, 2.0F));
+			} else if (whole.Extent.Length () > 0.2F) {
+				box = AABoxClass (whole.Center, whole.Extent + Vector3 (0.05F, 0.05F, 0.05F));
+			}
+		}
+		AuthorBoxes[item->second % AUTHOR_COLOR_COUNT].push_back (box);
+	}
+	return ;
+}
+
+
+bool
+EditorCollabClass::Is_Coloring (void)
+{
+	return Joined && Coloring;
+}
+
+
+void
+EditorCollabClass::Color_By_Author (bool on)
+{
+	Set_Coloring (Joined && on);
+	::Refresh_Main_View ();
+	return ;
+}
+
+
+std::string
+EditorCollabClass::Color_Text (void)
+{
+	return Author_Colors ();
+}
+
+
+const std::vector<AABoxClass> *
+EditorCollabClass::Author_Boxes (int index, Vector3 &color)
+{
+	if (!Joined || !Coloring || index >= AUTHOR_COLOR_COUNT) {
+		return NULL;
+	}
+	if (index == 0 && (AuthorBoxesAt == 0 || ::GetTickCount () - AuthorBoxesAt > 500)) {
+		Make_Author_Boxes ();
+	}
+	color.Set (AUTHOR_COLORS[index].Red, AUTHOR_COLORS[index].Green, AUTHOR_COLORS[index].Blue);
+	return &AuthorBoxes[index];
+}
+
+
 static void
 Say_Who_Moved (std::vector<std::string> from, const std::vector<std::string> &other, const char *what)
 {
@@ -3105,6 +3477,10 @@ Say_Conflict (KEY id)
 		message.Format ("Shared session: somebody else changed object %u first; your change to it was replaced by theirs.\r\n", (uint32)id);
 	} else {
 		const ObjectStruct &object = Objects[id];
+		ConflictNames.push_back (object.Name);
+		if (Kind_Of (id) == THING_FILE && EditorLibraryShare_Is_Note (object.Name)) {
+			return ;
+		}
 		message.Format ("Shared session: somebody else changed the %s '%s' first; your change to it was replaced by theirs.\r\n", object.Type.c_str (), object.Name.c_str ());
 	}
 	::Output_Message (message);
@@ -3183,15 +3559,21 @@ Handle_Frame (FrameStruct &frame)
 		return ;
 	}
 
+	if (verb == "last") {
+		Take_Last_Changes (Number (words, 1), frame.Body);
+		return ;
+	}
+
 	if (verb == "live") {
 		AskedFiles.clear ();
 		LastSeq = max (LastSeq, Number (words, 1));
 		Live = true;
+		ColorsAsked = false;
 
 		std::map<KEY, ObjectStruct>::iterator item;
 		for (item = Objects.begin (); item != Objects.end (); ++ item) {
 			if (item->second.InFlight != 0) {
-				Send_Frame (item->second.SentHeader, item->second.SentBody);
+				Send_Change (item->first, item->second);
 			}
 		}
 		return ;
@@ -3285,7 +3667,23 @@ Handle_Incoming (void)
 		Finish_Ground ();
 		::Refresh_Main_View ();
 	}
+	if (!ArrivedNotes.empty ()) {
+		std::vector<std::string> notes;
+		notes.swap (ArrivedNotes);
+		EditorLibraryShare_Take (notes);
+	}
 	return ;
+}
+
+
+static unsigned
+Count_Waiting (void)
+{
+	unsigned waiting = (unsigned)(WantedFiles.size () + ArrivedFiles.size ());
+	for (std::map<KEY, ObjectStruct>::iterator item = Objects.begin (); item != Objects.end (); ++ item) {
+		waiting += (item->second.Dirty || item->second.InFlight != 0) ? 1 : 0;
+	}
+	return waiting;
 }
 
 
@@ -3304,6 +3702,7 @@ Leave (void)
 	TranslateDBClass::Set_New_ID_Lane (0, 0);
 	Joined = false;
 	Live = false;
+	Set_Coloring (false);
 	WantOnline = 0;
 	::SetEvent (StopEvent);
 	::EnterCriticalSection (&Lock);
@@ -3332,7 +3731,9 @@ Leave (void)
 	TouchedGround.clear ();
 	StaleGround.clear ();
 	HeldGround.clear ();
+	DeletedGround.clear ();
 	Watch_Files (false);
+	EditorLibraryShare_Clean ();
 	People.clear ();
 	PeopleKnown = false;
 	for (int kind = 0; kind < KIND_COUNT; kind ++) {
@@ -3485,10 +3886,13 @@ Join (const std::string &server, const std::string &session_id, const std::strin
 	WantedFiles.clear ();
 	AskedFiles.clear ();
 	ArrivedFiles.clear ();
+	ArrivedNotes.clear ();
+	ConflictNames.clear ();
 	ReplacedFiles.clear ();
 	TouchedGround.clear ();
 	StaleGround.clear ();
 	HeldGround.clear ();
+	DeletedGround.clear ();
 	SessionFolder = Mod_Path (std::string (LEVELS_ASSET_DIR) + "\\Shared");
 	::CreateDirectory (SessionFolder.c_str (), NULL);
 	SessionFolder += "\\" + Safe_File_Name (SessionName);
@@ -3604,6 +4008,7 @@ EditorCollabClass::Start_Session (const std::string &server, const std::string &
 	TextsTouched = false;
 	ShareAllFiles = true;
 	SessionFiles.clear ();
+	EditorLibraryShare_Start ();
 	return Join (server, id, name, name_here, error);
 }
 
@@ -3906,17 +4311,23 @@ EditorCollabClass::Join_Session (const std::string &server, const std::string &u
 
 	CLevelEditDoc *doc = ::Get_Current_Document ();
 	SessionFolder = folder;
+	EditorLibraryShare_Clean ();
 	if (!Take_Session_Files (server, session.Id, error) || !Take_Session_Texts (server, session.Id, error) || !Take_Session_Presets (server, session.Id, folder, error)) {
 		return false;
 	}
 	if (!doc->OnOpenDocument (path.c_str ())) {
-		error = "the editor could not open " + path;
+		error = EditorLevelFileClass::Get_Last_Error ();
 		return false;
 	}
 	doc->SetPathName (path.c_str (), FALSE);
+	EditorLevelFileClass::Show_Title ();
 	::Output_Message (("Shared session: your copy of the level is " + path + "\r\n").c_str ());
 	ShareAllFiles = false;
-	return Join (server, session.Id, session.Name, name_here, error);
+	if (!Join (server, session.Id, session.Name, name_here, error)) {
+		return false;
+	}
+	EditorLibraryShare_Joined ();
+	return true;
 }
 
 
@@ -3958,12 +4369,176 @@ EditorCollabClass::Is_Joined (void)
 }
 
 
+bool
+EditorCollabClass::Is_Connected (void)
+{
+	return Joined && Live;
+}
+
+
+bool
+EditorCollabClass::Shares_Texts (void)
+{
+	return Joined && ServerKinds >= THING_END;
+}
+
+
+std::string
+EditorCollabClass::Get_Session_Name (void)
+{
+	return SessionName;
+}
+
+
+std::string
+EditorCollabClass::Get_User_Name (void)
+{
+	return UserName;
+}
+
+
+std::vector<std::string>
+EditorCollabClass::Get_People (void)
+{
+	return People;
+}
+
+
+bool
+EditorCollabClass::Catch_Up (unsigned milliseconds)
+{
+	DWORD start = ::GetTickCount ();
+	DWORD connected = start;
+	int quiet = 0;
+	while (Joined && LastError.empty ()) {
+		Write_Texts (false);
+		Scan_Level (false);
+		Send_Changes ();
+		Handle_Incoming ();
+		Send_Changes ();
+		::EnterCriticalSection (&Lock);
+		bool have_incoming = !Incoming.empty ();
+		::LeaveCriticalSection (&Lock);
+		quiet = (Live && !have_incoming && !FilesUnsettled && Count_Waiting () == 0) ? quiet + 1 : 0;
+		if (quiet == 2) {
+			return true;
+		}
+		connected = Live ? ::GetTickCount () : connected;
+		if (::GetTickCount () - start >= milliseconds || ::GetTickCount () - connected > 5000) {
+			break;
+		}
+		::Sleep (40);
+	}
+	return false;
+}
+
+
+void
+EditorCollabClass::Share_File (const std::string &path)
+{
+	if (!Joined || !Is_Shared_File (path)) {
+		return ;
+	}
+	uint32 number = File_Number (path);
+	std::map<uint32, SharedFileStruct>::iterator item = Files.find (number);
+	if (::GetFileAttributes (Mod_Path (path).c_str ()) != INVALID_FILE_ATTRIBUTES) {
+		SharedFileStruct &file = Files[number];
+		if (file.Path.empty ()) {
+			file.Path = path;
+		}
+		if (Check_File (file)) {
+			file.Own = false;
+			file.Gone = 0;
+			Look_At (Make_Key (THING_FILE, number), false);
+		} else {
+			FilesUnsettled = true;
+		}
+	} else if (item != Files.end ()) {
+		std::map<KEY, ObjectStruct>::iterator object = Objects.find (Make_Key (THING_FILE, number));
+		if (object != Objects.end () && object->second.Exists) {
+			object->second.Exists = false;
+			object->second.Last.erase ();
+			object->second.Dirty = true;
+		}
+		Files.erase (item);
+	}
+	return ;
+}
+
+
+void
+EditorCollabClass::Share_Things (const std::vector<uint32> &presets, const std::vector<std::string> &files, const std::vector<uint32> &texts)
+{
+	if (!Joined) {
+		return ;
+	}
+	AllTexts = true;
+	Scan_Level (false);
+	for (size_t index = 0; index < files.size (); index ++) {
+		Share_File (files[index]);
+	}
+	for (size_t index = 0; index < texts.size (); index ++) {
+		Share_Text ((int)texts[index], 0);
+	}
+	for (size_t index = 0; index < presets.size (); index ++) {
+		Share_Preset (presets[index]);
+		ChangedPresets.insert (presets[index]);
+	}
+	return ;
+}
+
+
+void
+EditorCollabClass::Take_Conflicts (std::vector<std::string> &names)
+{
+	names.clear ();
+	names.swap (ConflictNames);
+	return ;
+}
+
+
+bool
+EditorCollabClass::May_Take_Preset_ID (uint32 id)
+{
+	return !Joined || Lane < 0 || (int)(id % LANES) == Lane;
+}
+
+
 void
 EditorCollabClass::Preset_Changed (uint32 id)
 {
 	if (Joined) {
 		ChangedPresets.insert (id);
 	}
+	return ;
+}
+
+
+bool
+EditorCollabClass::Get_Preset_Data (uint32 id, std::string &data)
+{
+	PresetClass *preset = PresetMgrClass::Find_Preset (id);
+	data = (preset != NULL) ? Save_Preset (preset, false) : std::string ();
+	return preset != NULL;
+}
+
+
+bool
+EditorCollabClass::Set_Preset_Data (uint32 id, bool exists, std::string &data)
+{
+	if (exists && data.empty ()) {
+		return false;
+	}
+
+	Preset_Undo_Forget (id, true);
+	return Apply_Preset (id, exists, data);
+}
+
+
+void
+EditorCollabClass::Preset_Data_Done (void)
+{
+	Finish_Presets ();
 	return ;
 }
 
@@ -4046,7 +4621,130 @@ EditorCollabClass::On_Idle (void)
 		Handle_Incoming ();
 		Send_Changes ();
 	}
+	Ask_Last_Changes ();
 	return ;
+}
+
+
+
+static bool
+Finish_Sending (std::string &error)
+{
+	for (DWORD start = ::GetTickCount (); ::GetTickCount () - start < 20000; ::Sleep (20)) {
+		Handle_Incoming ();
+		Scan_Level (false);
+		Send_Changes ();
+		bool waiting = !Live;
+		for (std::map<KEY, ObjectStruct>::iterator item = Objects.begin (); item != Objects.end () && !waiting; ++ item) {
+			waiting = item->second.InFlight != 0 || item->second.Dirty;
+		}
+		if (!waiting) {
+			return true;
+		}
+	}
+	error = Live ? "your last changes are still on their way to the server; try again in a moment" : "there is no connection to the session now";
+	return false;
+}
+
+
+bool
+EditorCollabClass::Ask_History (const std::string &verb, const std::string &rest, HistoryRows &rows, std::string &error)
+{
+	rows.clear ();
+	if (!Joined) {
+		error = "not in a shared session";
+		return false;
+	}
+	bool changes = (verb == "commit" || verb == "back" || verb == "revert");
+	if (changes && !Finish_Sending (error)) {
+		return false;
+	}
+	std::string header = verb + " " + SessionId + (changes ? " " + Encode (UserName) : std::string ()) + (rest.empty () ? "" : " ") + rest;
+	std::vector<FrameStruct> answer;
+	if (!Ask_Server (Server, header, "", verb.c_str (), answer, error)) {
+		if (error.find ("did not answer") != std::string::npos) {
+			error += ", or it does not know revisions yet";
+		}
+		return false;
+	}
+	const std::string &body = answer[0].Body;
+	for (size_t start = 0; start < body.size (); ) {
+		size_t end = min (body.find ('\n', start), body.size ());
+		rows.push_back (std::vector<std::string> ());
+		for (size_t part = start; part <= end; ) {
+			size_t stop = min (body.find ('\t', part), end);
+			rows.back ().push_back (body.substr (part, stop - part));
+			part = stop + 1;
+		}
+		rows.back ().resize (max (rows.back ().size (), (size_t)7));
+		start = end + 1;
+	}
+	return true;
+}
+
+
+std::string
+EditorCollabClass::Word (const std::string &text)
+{
+	return Encode (text);
+}
+
+
+std::string
+EditorCollabClass::Object_Number (int kind, unsigned id)
+{
+	char number[32];
+	::sprintf (number, "%I64u", (kind == THING_GROUND) ? Ground_Key (id, PART_SIZE) : Make_Key (kind, id));
+	return number;
+}
+
+
+std::string
+EditorCollabClass::Time_Text (const std::string &seconds)
+{
+	time_t when = (time_t)::_strtoi64 (seconds.c_str (), NULL, 10);
+	struct tm *local = (when > 0) ? ::localtime (&when) : NULL;
+	char text[64] = { 0 };
+	if (local != NULL) {
+		::strftime (text, sizeof (text), "%d %b %Y %H:%M", local);
+	}
+	return text;
+}
+
+
+std::string
+EditorCollabClass::History_Text (const HistoryRows &rows)
+{
+	std::string text;
+	for (size_t index = 0; index < rows.size (); index ++) {
+		const std::vector<std::string> &row = rows[index];
+		if (row[0] == "C") {
+			text += (text.empty () ? "" : "\r\n") + Time_Text (row[2]) + "   " + row[3] + " " + row[4] +
+				((row[5] == "0") ? std::string ("   (not in a revision yet)") : "   (revision " + row[5] + ")") + "\r\n";
+		} else if (row[0] == "T") {
+			text += (text.empty () ? "" : "\r\n") + row[2] + " " + row[1] + (row[3].empty () ? std::string () : " by " + row[3]) + "\r\n";
+		} else if (row[0] == "V") {
+			if (row[1] == "Other settings") {
+				text += "        Other settings are different; their values are not known\r\n";
+			} else {
+				text += "        " + row[1] + ": " + (row[2].empty () ? std::string ("empty") : row[2]) + "  ->  " + (row[3].empty () ? std::string ("empty") : row[3]) + "\r\n";
+			}
+		} else if (row[0] == "M") {
+			text += row[1] + "\r\n";
+		}
+	}
+	return text;
+}
+
+
+std::vector<std::pair<uint32, std::string> >
+EditorCollabClass::Ground_List (void)
+{
+	std::vector<std::pair<uint32, std::string> > list;
+	for (size_t index = 0; Joined && index < Grounds.size (); index ++) {
+		list.push_back (std::pair<uint32, std::string> (Grounds[index].Number, Ground_Name (Grounds[index].Number)));
+	}
+	return list;
 }
 
 
@@ -4117,9 +4815,88 @@ EditorCollabClass::Run_Command (const std::vector<std::string> &tokens, std::str
 	handled = true;
 	const std::string &command = tokens[0];
 
+	if (command == "collab-blame" || command == "collab-log" || command == "collab-diff" || command == "collab-commit" ||
+		command == "collab-back" || command == "collab-revert")
+	{
+		size_t least = (command == "collab-log") ? 1 : (command == "collab-diff") ? 3 : 2;
+		if (tokens.size () < least) {
+			error = "usage: collab-blame <object | preset:id | heightfield:number>, collab-log, collab-diff <revision> <revision | now>, "
+				"collab-commit <message>, collab-back <revision>, collab-revert <revision> [anyway]";
+			return false;
+		}
+		std::string rest;
+		if (command == "collab-blame") {
+			size_t colon = tokens[1].find (':');
+			std::string kind = (colon != std::string::npos) ? tokens[1].substr (0, colon) : "";
+			unsigned id = (unsigned)::strtoul (tokens[1].c_str () + (kind.empty () ? 0 : colon + 1), NULL, 10);
+			rest = Object_Number ((kind == "preset") ? THING_PRESET : (kind == "heightfield") ? THING_GROUND : THING_OBJECT, id);
+		} else if (command == "collab-commit") {
+			rest = Encode (tokens[1]);
+		} else if (command != "collab-log") {
+			for (size_t index = 1; index < least; index ++) {
+				bool now = (command == "collab-diff" && tokens[index] == "now");
+				if (!now && (tokens[index].empty () || tokens[index].find_first_not_of ("0123456789") != std::string::npos)) {
+					error = "a revision is a number: " + tokens[index];
+					return false;
+				}
+				rest += ((index > 1) ? " " : "") + (now ? std::string ("-1") : tokens[index]);
+			}
+			if (command == "collab-revert") {
+				rest += (tokens.size () > 2 && tokens[2] == "anyway") ? " 1" : " 0";
+			}
+		}
+		HistoryRows rows;
+		if (!Ask_History (command.substr (7), rest, rows, error)) {
+			return false;
+		}
+		JsonWriterClass json;
+		json.Begin_Object ();
+		if (command == "collab-log") {
+			json.Begin_Array ("revisions");
+			for (size_t index = 0; index < rows.size (); index ++) {
+				if (rows[index][0] == "R") {
+					json.Begin_Object ();
+					json.Integer ("number", ::atoi (rows[index][1].c_str ()));
+					json.String ("time", Time_Text (rows[index][2]).c_str ());
+					json.String ("who", rows[index][3].c_str ());
+					json.String ("message", rows[index][4].c_str ());
+					json.Integer ("changes", ::atoi (rows[index][5].c_str ()));
+					json.String ("people", rows[index][6].c_str ());
+					json.End_Object ();
+				}
+			}
+			json.End_Array ();
+			json.Integer ("not_in_a_revision", (rows.empty () || rows[0][0] != "U") ? 0 : ::atoi (rows[0][1].c_str ()));
+		} else {
+			json.String ("text", History_Text (rows).c_str ());
+		}
+		json.End_Object ();
+		result = json.Get_Text ();
+		return true;
+	}
+
+	if (command == "collab-colors") {
+		if (!Joined || tokens.size () < 2) {
+			error = Joined ? "usage: collab-colors on | off | show" : "not in a shared session";
+			return false;
+		}
+		if (tokens[1] != "show") {
+			Color_By_Author (tokens[1] == "on");
+		}
+		JsonWriterClass json;
+		json.Begin_Object ();
+		json.Bool ("on", Is_Coloring ());
+		json.Bool ("known", ColorsKnown);
+		json.Unsigned ("objects", (unsigned)LastAuthor.size ());
+		json.String ("colors", Author_Colors ().c_str ());
+		json.End_Object ();
+		result = json.Get_Text ();
+		return true;
+	}
+
 	if (command == "collab-window") {
-		if (tokens.size () < 2 || !Open_Unseen (tokens[1] == "start")) {
-			error = "only for a hidden editor: collab-window start | join";
+		if (tokens.size () < 2 || !Open_Unseen (tokens[1])) {
+			error = "only for a hidden editor: collab-window start | join | revisions | blame (with an object selected)";
 			return false;
 		}
 		return true;
@@ -4327,4 +5104,122 @@ EditorCollabClass::Run_Command (const std::vector<std::string> &tokens, std::str
 
 	handled = false;
 	return false;
+}
+
+
+int
+EditorUndoData_Setting_Count (void)
+{
+	return SETTING_END - 1;
+}
+
+
+void
+EditorUndoData_Conversations (std::vector<uint32> &ids)
+{
+	const int category = ConversationMgrClass::CATEGORY_LEVEL;
+	for (int index = 0; index < ConversationMgrClass::Get_Conversation_Count (category); index ++) {
+		ConversationClass *conversation = ConversationMgrClass::Peek_Conversation (category, index);
+		if (conversation != NULL) {
+			ids.push_back (conversation->Get_ID ());
+		}
+	}
+	return ;
+}
+
+
+std::string
+EditorUndoData_Save (int kind, uint32 id, bool comparing)
+{
+	if (kind == UNDO_DATA_SETTING) {
+		return Save_Setting ((int)id, comparing);
+	}
+	ConversationClass *conversation = Find_Level_Conversation (id);
+	return (conversation != NULL) ? Save_Conversation (conversation) : std::string ();
+}
+
+
+bool
+EditorUndoData_Load (int kind, uint32 id, bool exists, const std::string &data)
+{
+	std::string copy = data;
+	if (kind == UNDO_DATA_SETTING) {
+		return exists && Apply_Setting ((int)id, copy);
+	}
+	return Apply_Conversation (id, exists, copy);
+}
+
+
+std::string
+EditorUndoData_Save_Preset (PresetClass *preset)
+{
+	return Save_Preset (preset, false);
+}
+
+
+bool
+EditorUndoData_Load_Preset (uint32 id, const std::string &data, std::string &error)
+{
+	std::string copy = data;
+	if (!Apply_Preset (id, true, copy)) {
+		error = "its old settings could not be read";
+		return false;
+	}
+	EditorCollabClass::Preset_Changed (id);
+	return true;
+}
+
+
+void
+EditorUndoData_Presets_Loaded (void)
+{
+	Finish_Presets ();
+	return ;
+}
+
+
+std::string
+EditorUndoData_Save_Definition (DefinitionClass *definition)
+{
+	CollabMemoryFileClass file;
+	ChunkSaveClass csave (&file);
+	definition->Save (csave);
+	return file.Data;
+}
+
+
+bool
+EditorUndoData_Load_Definition (DefinitionClass *definition, const std::string &data)
+{
+	std::string copy = data;
+	if (copy.empty ()) {
+		return false;
+	}
+	RAMFileClass file (&copy[0], (int)copy.size ());
+	file.Open (RAMFileClass::READ);
+	ChunkLoadClass cload (&file);
+	return definition->Load (cload);
+}
+
+
+std::string
+EditorUndoData_Save_Static (void)
+{
+	CollabMemoryFileClass file;
+	ChunkSaveClass csave (&file);
+	SaveLoadSystemClass::Save (csave, _PhysStaticDataSaveSystem);
+	return file.Data;
+}
+
+
+bool
+EditorUndoData_Load_Static (const std::string &data)
+{
+	std::string copy = data;
+	RAMFileClass file (&copy[0], (int)copy.size ());
+	file.Open (RAMFileClass::READ);
+	ChunkLoadClass cload (&file);
+	bool ok = SaveLoadSystemClass::Load (cload);
+	::Get_Scene_Editor ()->Validate_Vis ();
+	return ok;
 }

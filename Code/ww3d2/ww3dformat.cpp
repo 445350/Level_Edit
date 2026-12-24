@@ -265,7 +265,9 @@ void Get_WW3D_Format(WW3DFormat& src_format,unsigned& src_bpp,const Targa& targa
 		case 16:	src_format = WW3D_FORMAT_A1R5G5B5; src_bpp=2; break;
 		case 8:
 			src_bpp=1;
-			if (targa.Header.ColorMapType == 1) src_format = WW3D_FORMAT_P8;
+			if (targa.Header.ColorMapType == 1) {
+				if (targa.Header.CMapDepth == 24 || targa.Header.CMapDepth == 32) src_format = WW3D_FORMAT_P8;
+			}
 			else if (targa.Header.ImageType == TGA_MONO) src_format = WW3D_FORMAT_L8;
 			else src_format = WW3D_FORMAT_A8;
 			break;

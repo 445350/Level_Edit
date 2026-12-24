@@ -46,6 +46,7 @@
 #include "listtypes.h"
 #include "wwstring.h"
 #include "editormixfile.h"
+#include "exportreport.h"
 
 
 //////////////////////////////////////////////////////////////////////
@@ -67,12 +68,15 @@ class ExporterClass
 		//////////////////////////////////////////////////////////
 		//	Public Methods
 		//////////////////////////////////////////////////////////
-		void		Export_Level (LPCTSTR filename);
-		void		Export_Always_Files (LPCTSTR path);
-		void		Export_Database_Mix (LPCTSTR path);
+		//
+		bool		Export_Level (LPCTSTR filename);
+		bool		Export_Always_Files (LPCTSTR path);
+		bool		Export_Database_Mix (LPCTSTR path);
 		
-		void		Export_Package (LPCTSTR path);
-		void		Export_Level_Only (LPCTSTR path);
+		bool		Export_Package (LPCTSTR path);
+		bool		Export_Level_Only (LPCTSTR path);
+
+		const ExportReportClass &	Get_Report (void) const	{ return Report; }
 
 		//
 		//	VSS Support
@@ -87,7 +91,7 @@ class ExporterClass
 		void		Process_Include_Files (const STRING_LIST &search_list);
 		bool		Build_File_List (const STRING_LIST &search_list, STRING_LIST &file_list);
 		bool		Export_Include_Files (const STRING_LIST &file_list);
-		bool		Export_Definition_Databases (bool use_temp_strings_library);
+		bool		Export_Definition_Databases (bool use_temp_strings_library, EditorMixFileCreator &mix_creator);
 		bool		Export_Level_File (void);
 		bool		Export_Level_Data (void);
 		void		Export_Dependency_File (void);
@@ -96,7 +100,7 @@ class ExporterClass
 		bool		Clean_Directory (LPCTSTR local_dir);
 
 		void		Delete_Temp_Directory (void);
-		void		Make_Temp_Directory (void);
+		bool		Make_Temp_Directory (void);
 
 		void		Pre_Level_Export (DynamicVectorClass<NodeClass *> &node_list);
 		void		Post_Level_Export (DynamicVectorClass<NodeClass *> &node_list);
@@ -105,6 +109,12 @@ class ExporterClass
 
 		void		Add_Files_To_Mod_Package (LPCTSTR full_path);
 		
+		bool		Can_Write (LPCTSTR path);
+		bool		Check_Level_Files (const FILETIME &started);
+		bool		Check_Temp_File (LPCTSTR path);
+		void		Add_Database (LPCTSTR filename, EditorMixFileCreator &mix_creator);
+		CString	Get_Entry_Name (int file_index);
+
 	private:
 
 		//////////////////////////////////////////////////////////
@@ -113,10 +123,14 @@ class ExporterClass
 		CString									Path;
 		CString									FilenameBase;
 		CString									TempDirectory;
+		CString									PackagePath;
 
 		DynamicVectorClass<StringClass>	m_AssetList;
 
 		EditorMixFileCreator					MixFileCreator;
+
+		ExportReportClass						Report;
+		std::vector<std::string>			NeededFiles;
 
 		bool										DontGetVersionsFromVSS;
 };

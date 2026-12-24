@@ -291,7 +291,7 @@ BEGIN
         MENUITEM "&Save\tCtrl+S",               ID_FILE_SAVE
         MENUITEM "Save &As...",                 ID_FILE_SAVE_AS
         MENUITEM SEPARATOR
-        MENUITEM "&Save Presets...",            IDM_SAVE_PRESETS
+        MENUITEM "Save P&resets",                IDM_SAVE_PRESETS
         MENUITEM SEPARATOR
         MENUITEM "&Export...",                  IDM_LEVEL_EXPORT
         MENUITEM "Ex&port Always...",           IDM_ALWAYS_EXPORT
@@ -309,9 +309,9 @@ BEGIN
     END
     POPUP "&Edit"
     BEGIN
-        MENUITEM "&Undo\tAlt+Backspace",        ID_EDIT_UNDO
+        MENUITEM "&Undo\tCtrl+Z",               ID_EDIT_UNDO
         MENUITEM SEPARATOR
-        MENUITEM "Cu&t\tShift+Del",             ID_EDIT_CUT
+        MENUITEM "Cu&t\tCtrl+X",                ID_EDIT_CUT
         MENUITEM "&Copy\tCtrl+C",               ID_EDIT_COPY
         MENUITEM "&Paste\tCtrl+V",              ID_EDIT_PASTE
         MENUITEM SEPARATOR
@@ -391,7 +391,7 @@ BEGIN
         MENUITEM "&Toggle Manual Vis Points\tF3", IDM_TOGGLE_MAN_VIS_POINTS
         MENUITEM "&Make Manual Vis Point\tCtrl+`", IDM_MAKE_VIS_POINT
         MENUITEM SEPARATOR
-        MENUITEM "&Discard Vis Data",           IDM_DISCARD_VIS
+        MENUITEM "&Discard Vis Data...",        IDM_DISCARD_VIS
         MENUITEM "Reset D&ynamic Culling System", IDM_RESET_DYNA_CULL_SYSTEM
         MENUITEM SEPARATOR
         MENUITEM "Import &Farm Data...",        IDM_IMPORT_VIS
@@ -425,7 +425,7 @@ BEGIN
 
         MENUITEM "Display &Web",                IDM_DISPLAY_WEB
         MENUITEM SEPARATOR
-        MENUITEM "&Discard Data",               IDM_DISCARD_PATHFIND
+        MENUITEM "&Discard Data...",            IDM_DISCARD_PATHFIND
         MENUITEM SEPARATOR
         MENUITEM "&Import Data...",             IDM_IMPORT_PATHFIND
         MENUITEM "&Export Data...",             IDM_EXPORT_PATHFIND
@@ -525,7 +525,7 @@ BEGIN
     BEGIN
         MENUITEM "&Play...",                    IDC_PLAY
         MENUITEM "&Convert Temp...",            IDC_CONVERT
-        MENUITEM "&Update VSS...",              IDC_UPDATE_VSS
+        MENUITEM "&Update Asset Database...",   IDC_UPDATE_VSS
         MENUITEM "Batch Import Terrain...",     IDM_BATCH_IMPORT_TERRAIN
         MENUITEM "Embedd Nodes...",             IDM_UPDATE_EMBEDDED_NODE_LIST
 
@@ -558,7 +558,7 @@ BEGIN
         MENUITEM "&Save Current Level\tCtrl+S", ID_FILE_SAVE
         MENUITEM "Save Current Level &As...",   ID_FILE_SAVE_AS
         MENUITEM SEPARATOR
-        MENUITEM "&Save Presets...",            IDM_SAVE_PRESETS
+        MENUITEM "Save P&resets",                IDM_SAVE_PRESETS
         MENUITEM SEPARATOR
         MENUITEM "&Export Mod Package...",      IDM_MOD_EXPORT
         MENUITEM SEPARATOR
@@ -566,6 +566,8 @@ BEGIN
         MENUITEM "&Batch Export...",            IDM_EX_BATCH_EXPORT
         MENUITEM "Export &Always...",           IDM_ALWAYS_EXPORT
         MENUITEM "Export Local Al&ways...",     IDM_ALWAYS_LOCAL_EXPORT
+        MENUITEM "&Pack Files From Other Maps", IDM_PACK_FROM_MAPS
+        MENUITEM "&Compress Textures",          IDM_COMPRESS_TEXTURES
         MENUITEM SEPARATOR
         MENUITEM "Export Lan&guage Version...", IDM_EXPORT_LANGUAGE
         MENUITEM "Export &Installer Language Version...", 
@@ -577,10 +579,10 @@ BEGIN
     END
     POPUP "&Edit"
     BEGIN
-        MENUITEM "&Undo\tAlt+Backspace",        ID_EDIT_UNDO
-        MENUITEM "&Redo\tCtrl+Shift+Z",         ID_EDIT_REDO
+        MENUITEM "&Undo\tCtrl+Z",               ID_EDIT_UNDO
+        MENUITEM "&Redo\tCtrl+Y",               ID_EDIT_REDO
         MENUITEM SEPARATOR
-        MENUITEM "Cu&t\tShift+Del",             ID_EDIT_CUT
+        MENUITEM "Cu&t\tCtrl+X",                ID_EDIT_CUT
         MENUITEM "&Copy\tCtrl+C",               ID_EDIT_COPY
         MENUITEM "&Paste\tCtrl+V",              ID_EDIT_PASTE
         MENUITEM SEPARATOR
@@ -668,7 +670,7 @@ BEGIN
         MENUITEM "&Toggle Manual Vis Points\tF3", IDM_TOGGLE_MAN_VIS_POINTS
         MENUITEM "&Make Manual Vis Point\tCtrl+`", IDM_MAKE_VIS_POINT
         MENUITEM SEPARATOR
-        MENUITEM "&Discard Vis Data",           IDM_DISCARD_VIS
+        MENUITEM "&Discard Vis Data...",        IDM_DISCARD_VIS
         MENUITEM "Reset D&ynamic Culling System", IDM_RESET_DYNA_CULL_SYSTEM
         MENUITEM SEPARATOR
         MENUITEM "Import &Farm Data...",        IDM_IMPORT_VIS
@@ -702,7 +704,7 @@ BEGIN
 
         MENUITEM "Display &Web",                IDM_DISPLAY_WEB
         MENUITEM SEPARATOR
-        MENUITEM "&Discard Data",               IDM_DISCARD_PATHFIND
+        MENUITEM "&Discard Data...",            IDM_DISCARD_PATHFIND
         MENUITEM SEPARATOR
         MENUITEM "&Import Data...",             IDM_IMPORT_PATHFIND
         MENUITEM "&Export Data...",             IDM_EXPORT_PATHFIND
@@ -798,12 +800,19 @@ BEGIN
         END
         MENUITEM SEPARATOR
         MENUITEM "Save Recovery Copy &Now",     IDM_EX_AUTOSAVE_NOW
+        MENUITEM "R&ecover Level...",           IDM_RECOVER_LEVEL
         MENUITEM "Open Crash &Reports Folder",  IDM_EX_OPEN_CRASH_FOLDER
         MENUITEM "View &Memory Log...",         IDM_CHECK_MEMLOG
         MENUITEM SEPARATOR
         MENUITEM "Asset &Library...",           IDM_EX_LIBRARY
         MENUITEM "Check for &Updates...",       IDM_EX_CHECK_UPDATES
         MENUITEM "Editor &Settings...",         IDM_EX_SETTINGS
+    END
+    POPUP "&Help"
+    BEGIN
+        MENUITEM "&Keyboard Shortcuts...",      IDM_HELP_SHORTCUTS
+        MENUITEM SEPARATOR
+        MENUITEM "&About Level Editor...",      ID_APP_ABOUT
     END
 END
 
@@ -875,12 +884,14 @@ BEGIN
     VK_NUMPAD8,     IDM_CAM_FWD,            VIRTKEY, NOINVERT
     VK_NUMPAD9,     IDM_CAM_LOOK_UP,        VIRTKEY, NOINVERT
     VK_RETURN,      IDM_LOCK_OBJECTS,       VIRTKEY, NOINVERT
-    VK_SPACE,       IDM_GEN_VIS,            VIRTKEY, NOINVERT
     VK_SUBTRACT,    IDM_CAM_SPEED_DECREASE, VIRTKEY, CONTROL, NOINVERT
     "W",            IDM_VOL_INC,            VIRTKEY, CONTROL, NOINVERT
-    "X",            IDM_RESTRICT_X,         VIRTKEY, CONTROL, NOINVERT
-    "Y",            IDM_RESTRICT_Y,         VIRTKEY, CONTROL, NOINVERT
-    "Z",            IDM_RESTRICT_Z,         VIRTKEY, CONTROL, NOINVERT
+    "X",            IDM_RESTRICT_X,         VIRTKEY, CONTROL, ALT, NOINVERT
+    "Y",            IDM_RESTRICT_Y,         VIRTKEY, CONTROL, ALT, NOINVERT
+    "Z",            IDM_RESTRICT_Z,         VIRTKEY, CONTROL, ALT, NOINVERT
+    "X",            ID_EDIT_CUT,            VIRTKEY, CONTROL, NOINVERT
+    "Y",            ID_EDIT_REDO,           VIRTKEY, CONTROL, NOINVERT
+    "Z",            ID_EDIT_UNDO,           VIRTKEY, CONTROL, NOINVERT
 END
 
 IDR_MAINFRAME2 ACCELERATORS PRELOAD MOVEABLE PURE 
@@ -945,12 +956,14 @@ BEGIN
     VK_NUMPAD8,     IDM_CAM_FWD,            VIRTKEY, NOINVERT
     VK_NUMPAD9,     IDM_CAM_LOOK_UP,        VIRTKEY, NOINVERT
     VK_RETURN,      IDM_LOCK_OBJECTS,       VIRTKEY, NOINVERT
-    VK_SPACE,       IDM_GEN_VIS,            VIRTKEY, NOINVERT
     VK_SUBTRACT,    IDM_CAM_SPEED_DECREASE, VIRTKEY, CONTROL, NOINVERT
     "W",            IDM_VOL_INC,            VIRTKEY, CONTROL, NOINVERT
-    "X",            IDM_RESTRICT_X,         VIRTKEY, CONTROL, NOINVERT
-    "Y",            IDM_RESTRICT_Y,         VIRTKEY, CONTROL, NOINVERT
-    "Z",            IDM_RESTRICT_Z,         VIRTKEY, CONTROL, NOINVERT
+    "X",            IDM_RESTRICT_X,         VIRTKEY, CONTROL, ALT, NOINVERT
+    "Y",            IDM_RESTRICT_Y,         VIRTKEY, CONTROL, ALT, NOINVERT
+    "Z",            IDM_RESTRICT_Z,         VIRTKEY, CONTROL, ALT, NOINVERT
+    "X",            ID_EDIT_CUT,            VIRTKEY, CONTROL, NOINVERT
+    "Y",            ID_EDIT_REDO,           VIRTKEY, CONTROL, NOINVERT
+    "Z",            ID_EDIT_UNDO,           VIRTKEY, CONTROL, NOINVERT
     "Z",            ID_EDIT_REDO,           VIRTKEY, SHIFT, CONTROL, NOINVERT
     VK_BACK,        ID_EDIT_REDO,           VIRTKEY, SHIFT, ALT, NOINVERT
     "K",            IDM_EX_FIND,            VIRTKEY, CONTROL, NOINVERT
@@ -967,18 +980,37 @@ END
 // Dialog
 //
 
-IDD_ABOUTBOX DIALOG DISCARDABLE  0, 0, 224, 122
+IDD_ABOUTBOX DIALOG DISCARDABLE  0, 0, 270, 168
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "About LevelEdit"
+CAPTION "About Level Editor"
 FONT 8, "MS Shell Dlg"
 BEGIN
-    ICON            IDR_MAINFRAME,IDC_STATIC,11,17,20,20
-    LTEXT           "LevelEdit Version 1.0",IDC_STATIC,40,10,119,8,
-                    SS_NOPREFIX
-    LTEXT           "Copyright (C) 1998",IDC_STATIC,40,25,119,8
-    EDITTEXT        IDC_EDIT1,73,83,40,14,ES_AUTOHSCROLL
-    LISTBOX         IDC_LIST1,150,43,48,40,LBS_SORT | LBS_NOINTEGRALHEIGHT | 
-                    WS_VSCROLL | WS_TABSTOP
+    ICON            IDR_MAINFRAME,IDC_STATIC,11,12,20,20
+    LTEXT           "Command && Conquer Renegade(tm) Level Editor",
+                    IDC_STATIC,40,10,223,8
+    LTEXT           "",IDC_ABOUT_VERSION,40,22,223,8,SS_NOPREFIX
+    LTEXT           "Written by Westwood Studios.\nCopyright 2025 Electronic Arts Inc.",
+                    IDC_STATIC,40,38,223,18
+    LTEXT           "This is a modified version of the original Level Editor. It is not made or supported by Electronic Arts.",
+                    IDC_STATIC,40,62,223,18
+    LTEXT           "This program is free software. You can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 or (at your option) any later version, with additional terms from Electronic Arts.",
+                    IDC_STATIC,40,86,223,34
+    LTEXT           "It comes with ABSOLUTELY NO WARRANTY. The license is at www.gnu.org/licenses.",
+                    IDC_STATIC,40,122,223,18
+    DEFPUSHBUTTON   "OK",IDOK,213,147,50,14
+END
+
+IDD_SHORTCUTS DIALOG DISCARDABLE  0, 0, 320, 260
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Keyboard Shortcuts"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL         "List1",IDC_SHORTCUTS_LIST,"SysListView32",LVS_REPORT | 
+                    LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | 
+                    WS_BORDER | WS_TABSTOP,7,7,306,208
+    LTEXT           "In a text box, the usual text editing keys (such as Ctrl+Z, Ctrl+X, Ctrl+C and Ctrl+V) work on the text instead.",
+                    IDC_STATIC,7,219,306,18
+    DEFPUSHBUTTON   "Close",IDOK,263,239,50,14
 END
 
 IDD_LIBRARY DIALOGEX 0, 0, 178, 170
@@ -3112,8 +3144,8 @@ STYLE WS_CHILD | WS_CLIPCHILDREN
 FONT 8, "MS Shell Dlg"
 BEGIN
     RTEXT           "Current Field:",IDC_STATIC,7,7,47,12,SS_CENTERIMAGE
-    COMBOBOX        IDC_FIELD_LIST_COMBO,63,7,128,173,CBS_DROPDOWN | 
-                    CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    COMBOBOX        IDC_FIELD_LIST_COMBO,63,7,128,173,CBS_DROPDOWNLIST | 
+                    WS_VSCROLL | WS_TABSTOP
     GROUPBOX        "Brush",IDC_STATIC,7,40,184,99
     RTEXT           "Brush Type:",IDC_STATIC,16,56,45,12,SS_CENTERIMAGE
     COMBOBOX        IDC_BRUSH_TYPE_COMBO,66,55,114,74,CBS_DROPDOWNLIST | 
@@ -3131,7 +3163,8 @@ BEGIN
     RTEXT           "Base Material:",IDC_STATIC,21,152,53,32,SS_CENTERIMAGE
     CONTROL         "Radio1",IDC_TEXTURE0_BUTTON,"Button",BS_AUTORADIOBUTTON | 
                     BS_BITMAP | BS_PUSHLIKE,81,152,35,32
-    PUSHBUTTON      "Create New...",IDC_CREATE_NEW_BUTTON,65,25,67,14
+    PUSHBUTTON      "Create New...",IDC_CREATE_NEW_BUTTON,63,25,62,14
+    PUSHBUTTON      "&Delete...",IDC_DELETE_FIELD_BUTTON,129,25,62,14
     CONTROL         "Radio1",IDC_TEXTURE1_BUTTON,"Button",BS_AUTORADIOBUTTON | 
                     BS_BITMAP | BS_PUSHLIKE,22,191,35,32
     CONTROL         "Radio1",IDC_TEXTURE2_BUTTON,"Button",BS_AUTORADIOBUTTON | 
@@ -3314,7 +3347,7 @@ BEGIN
         LEFTMARGIN, 7
         RIGHTMARGIN, 217
         TOPMARGIN, 7
-        BOTTOMMARGIN, 115
+        BOTTOMMARGIN, 161
     END
 
     IDD_LIBRARY, DIALOG
@@ -4532,16 +4565,38 @@ BEGIN
     IDM_MODE_CAMERA         "Left button: rotate  Right button: pan/zoom  Both buttons: elevation  Middle button: level the camera (Ctrl+A)\nDefault camera mode (F5)"
     IDM_OBJECT_MANIPULATE   "Left button: select/move  Right button: rotate  Both buttons: link  Ctrl+left button: toggle select  Shift+left button: clone\nObject manipulation mode (F6)"
     IDM_MODE_ORBIT          "Left button: orbit\nSelection orbit mode (F7)"
-    IDM_RESTRICT_X          "Restrict movement to x-axis.\nConstrain to x-axis (Ctrl+X)"
-    IDM_RESTRICT_Y          "Restrict movement to y-axis.\nConstrain to y-axis  (Ctrl+Y)"
-    IDM_RESTRICT_Z          "Restrict movement to z-axis.\nConstrain to z-axis  (Ctrl+Z)"
+    IDM_RESTRICT_X          "Restrict movement to x-axis.\nConstrain to x-axis (Ctrl+Alt+X)"
+    IDM_RESTRICT_Y          "Restrict movement to y-axis.\nConstrain to y-axis (Ctrl+Alt+Y)"
+    IDM_RESTRICT_Z          "Restrict movement to z-axis.\nConstrain to z-axis (Ctrl+Alt+Z)"
 END
 
 STRINGTABLE DISCARDABLE 
 BEGIN
     IDM_DROP_TO_GROUND      "Places selection group ontop of object at the cursor position.\nPosition at cursor"
     IDM_MODE_WALKTHROUGH    "Left button: look up/dn Arrow keys: move/turn Shift: run\nWalk-thru mode (F8)"
-    IDM_SAVE_PRESETS        "Save presets to file\nSave presets to file"
+    IDM_SAVE_PRESETS        "Save the changed presets to the mod package.\nSave Presets"
+    IDM_HELP_SHORTCUTS      "List the keyboard shortcuts of the editor.\nKeyboard shortcuts"
+END
+
+STRINGTABLE DISCARDABLE 
+BEGIN
+    IDM_CAM_ELEVATE_DN      "Move the camera down.\nCamera down"
+    IDM_CAM_ELEVATE_UP      "Move the camera up.\nCamera up"
+    IDM_CAM_BKWD            "Move the camera back.\nCamera back"
+    IDM_CAM_FWD             "Move the camera forward.\nCamera forward"
+    IDM_CAM_LOOK_DN         "Turn the camera down.\nLook down"
+    IDM_CAM_LOOK_UP         "Turn the camera up.\nLook up"
+    IDM_CAM_TURN_LEFT       "Turn the camera left.\nTurn camera left"
+    IDM_CAM_TURN_RIGHT      "Turn the camera right.\nTurn camera right"
+    IDM_CAM_RESET           "Level the camera.\nLevel camera"
+    IDM_CAM_SPEED_INCREASE  "Make the camera move faster.\nIncrease camera speed"
+    IDM_CAM_SPEED_DECREASE  "Make the camera move slower.\nDecrease camera speed"
+    IDM_ROTATE_LEFT         "Rotate the selected objects to the left.\nRotate selection left"
+    IDM_ROTATE_RIGHT        "Rotate the selected objects to the right.\nRotate selection right"
+    IDM_VOL_INC             "Turn the sound effects up.\nSound volume up"
+    IDM_VOL_DEC             "Turn the sound effects down.\nSound volume down"
+    IDM_ESCAPE              "Go back to the object manipulation mode.\nBack to object manipulation"
+    IDM_DELETE_SELECTION    "Delete the selected objects.\nDelete selection"
 END
 
 STRINGTABLE DISCARDABLE 
@@ -4550,20 +4605,20 @@ BEGIN
     IDS_CANT_EXPORT_TITLE   "Error"
     IDS_DELETE_PRESET_MSG   "Warning!  This operation will delete all instances of this preset or any derivations of this preset from all levels.\n\nAre you sure you wish to remove this preset from the library? "
     IDS_DELETE_PRESET_TITLE "Remove Preset"
-    IDS_NOVSS_MSG           "Unable to connect to the asset database.  Please make sure you have access to:\n\\\\mobius\\project7\\projects\\renegade\\asset management\\asset database.\n\nWithout a database connection, you will be unable to edit any global presets or receive updates of new assets."
-    IDS_NOVSS_TITLE         "VSS Integration"
+    IDS_NOVSS_MSG           "Unable to connect to the asset database.  Please make sure you have access to the folder it is in.\n\nWithout a database connection, you will be unable to edit any global presets or receive updates of new assets."
+    IDS_NOVSS_TITLE         "Asset Database"
     IDS_INVALID_MODEL_PATH_MSG 
                             "This path is invalid.  You must select a path that is in your local asset tree.\nLocal asset tree: %s"
     IDS_INVALID_MODEL_PATH_TITLE "Invalid Path"
     IDS_NOVSSUSER_MSG       "No SSUSER environment variable.  This value must be set before running the level editor to gain read-write access to the asset database."
-    IDS_VSS_READONLY_MSG    "Starting editor in VSS-Read Only mode."
+    IDS_VSS_READONLY_MSG    "The asset database could not be opened for writing. The editor starts in read-only mode."
     IDS_READ_ONLY_MSG       "Your asset database interface is read-only, this operation is not allowed."
     IDS_READ_ONLY_TITLE     "Read Only"
     IDS_LIBRARY_CHECKED_OUT_TO_USER_MSG 
-                            "The preset library is already checked out to user %s.  You will be unable to modify its contents until this user checks the library back in."
-    IDS_CANT_CHECK_OUT_TITLE "Check Out Error"
-    IDS_CHECK_OUT_ERROR     "Unknown error occured, unable to check out this file, modifications are not allowed.  Please contact a programmer if this error persists."
-    IDS_CANT_CHECK_IN_TITLE "Check In Error"
+                            "The preset file is locked by %s in the asset database, so presets cannot be changed now.  Try again when the lock has been released."
+    IDS_CANT_CHECK_OUT_TITLE "Preset File Locked"
+    IDS_CHECK_OUT_ERROR     "The asset database did not allow this file to be changed, so it cannot be edited now.  See the output window for the reason."
+    IDS_CANT_CHECK_IN_TITLE "Presets Not Saved"
 END
 
 STRINGTABLE DISCARDABLE 
@@ -4574,7 +4629,7 @@ END
 
 STRINGTABLE DISCARDABLE 
 BEGIN
-    IDS_CHECK_IN_ERROR      "Unknown error occured, unable to check in the the global preset library.  Please contact a programmer to assist you in manually updating your changes."
+    IDS_CHECK_IN_ERROR      "The preset file could not be stored in the asset database.  Your changes are still open in the editor.  See the output window for the reason, then save again."
     IDS_ANIM_FRAMES         "Frame 000 / 000"
     IDS_PRESET_PARENT_REMOVED_MSG 
                             "The parent for this preset has been removed from the database by another user.  Unable to complete the current action."
@@ -4596,7 +4651,7 @@ END
 
 STRINGTABLE DISCARDABLE 
 BEGIN
-    IDM_CREATE_GROUP        "Create a group from the current selection.\rCreate group (Ctrl+G)"
+    IDM_CREATE_GROUP        "Create a group from the current selection.\nCreate group (Ctrl+Alt+G)"
 END
 
 STRINGTABLE DISCARDABLE 
@@ -4655,7 +4710,7 @@ BEGIN
     IDM_VIS_DISABLE         "Disable Vis\nDisable Vis (F11)"
     ID_VIS_DISABLE          "Disable Vis\nDisableVis"
     IDM_DISPLAY_PATHS       "Display paths as they are generated.\nDisplay Paths"
-    IDM_TEST_PATHFIND       "Test pathfind between 2 waypoints.\nTest Pathfind"
+    IDM_TEST_PATHFIND       "Find a path from the object named PathStart to the one named PathEnd.\nTest Pathfind"
     IDM_DISPLAY_PATHFIND_SECTORS "Display the sectors used in pathfinding."
     IDM_DISPLAY_PATHFIND_PORTALS "Display the portals used in pathfinding."
     IDM_DISPLAY_PATHFIND_RAW_DATA 
@@ -4691,7 +4746,7 @@ END
 
 STRINGTABLE DISCARDABLE 
 BEGIN
-    IDM_TEST_GOTO           "Test an object moving from point to point..."
+    IDM_TEST_GOTO           "Make the soldier or vehicle named GotoStart go to the object named GotoEnd.\nTest Goto"
     IDM_IMPORT_STATIC       "Import static level data from a file.\nImport Static"
     IDM_EXPORT_STATIC       "Export static data to a file.\nExport Static"
     IDM_DISPLAY_VIS_SECTORS "Display Vis Sectors\nDispaly Vis Sectors"
@@ -4778,6 +4833,7 @@ BEGIN
     IDM_REMAP_UNIMPORTANT_IDS 
                             "Remap IDs for all object types that don't need IDs."
     IDM_COMPRESS_TEXTURES   "Compress textures on export.\nCompress Textures"
+    IDM_PACK_FROM_MAPS      "Export files that the level needs and only another map's .mix has.\nPack Files From Other Maps"
     IDM_EXPORT_FILE_USAGE_REPORT 
                             "Export a list of files referenced in the current level.\nExport File Usage"
 END
@@ -4808,12 +4864,14 @@ STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Find"
 FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
-    LTEXT           "&Find (part of a name or an ID):",IDC_STATIC,7,7,180,8
-    EDITTEXT        IDC_FIND_TEXT,7,18,246,13,ES_AUTOHSCROLL
+    LTEXT           "&Find (part of a word, or an ID):",IDC_STATIC,7,7,140,8
+    EDITTEXT        IDC_FIND_TEXT,7,18,142,13,ES_AUTOHSCROLL
+    LTEXT           "&Look in:",IDC_STATIC,155,7,60,8
+    COMBOBOX        IDC_FIND_WHERE,155,18,98,80,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     CONTROL         "&Presets",IDC_FIND_PRESETS,"Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,7,36,50,10
     CONTROL         "&Objects in the level",IDC_FIND_OBJECTS,"Button",BS_AUTORADIOBUTTON,62,36,90,10
     LTEXT           "",IDC_FIND_COUNT,160,36,93,8,SS_RIGHT
-    LISTBOX         IDC_FIND_RESULTS,7,50,246,140,LBS_NOINTEGRALHEIGHT | LBS_EXTENDEDSEL | WS_VSCROLL | WS_TABSTOP
+    LISTBOX         IDC_FIND_RESULTS,7,50,246,140,LBS_NOINTEGRALHEIGHT | LBS_EXTENDEDSEL | WS_VSCROLL | WS_HSCROLL | WS_TABSTOP
     DEFPUSHBUTTON   "&Go to",IDC_FIND_GOTO,7,199,60,14
     PUSHBUTTON      "Select &instances",IDC_FIND_INSTANCES,72,199,70,14
     PUSHBUTTON      "Close",IDCANCEL,203,199,50,14
@@ -4860,7 +4918,8 @@ BEGIN
     PUSHBUTTON      "&Connect...",IDC_LIB_CONNECT,7,116,60,14
     PUSHBUTTON      "&Disconnect",IDC_LIB_DISCONNECT,72,116,60,14
     LTEXT           "Connecting is only needed for a private library.",IDC_STATIC,140,119,153,8
-    PUSHBUTTON      "&Updates...",IDC_LIB_UPDATES,7,151,60,14
+    PUSHBUTTON      "Find &packages...",IDC_LIB_SEARCH,7,151,76,14
+    PUSHBUTTON      "&Updates...",IDC_LIB_UPDATES,88,151,60,14
     DEFPUSHBUTTON   "OK",IDOK,186,151,50,14
     PUSHBUTTON      "Cancel",IDCANCEL,243,151,50,14
 END
@@ -4879,6 +4938,39 @@ BEGIN
     DEFPUSHBUTTON   "&Update",IDOK,7,271,70,14
     PUSHBUTTON      "U&ndo last update",IDC_LUP_UNDO,83,271,80,14
     PUSHBUTTON      "Close",IDCANCEL,323,271,70,14
+END
+
+IDD_LIBRARY_SEARCH DIALOGEX 0, 0, 440, 310
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Find Packages"
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
+BEGIN
+    LTEXT           "&Words:",IDC_STATIC,7,10,26,8
+    EDITTEXT        IDC_LFP_WORDS,35,8,216,13,ES_AUTOHSCROLL
+    LTEXT           "&Type:",IDC_STATIC,259,10,22,8
+    COMBOBOX        IDC_LFP_TYPE,283,8,84,160,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON   "&Search",IDOK,373,7,60,14
+    CONTROL         "",IDC_LFP_LIST,"SysListView32",LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP,7,27,426,126
+    LTEXT           "",IDC_LFP_COUNT,7,160,290,8,SS_NOPREFIX
+    PUSHBUTTON      "P&revious",IDC_LFP_PREVIOUS,307,157,60,14
+    PUSHBUTTON      "&Next",IDC_LFP_NEXT,373,157,60,14
+    EDITTEXT        IDC_LFP_TEXT,7,177,426,104,ES_MULTILINE | ES_READONLY | WS_VSCROLL
+    PUSHBUTTON      "&Details",IDC_LFP_DETAILS,7,289,70,14
+    PUSHBUTTON      "&Install...",IDC_LFP_INSTALL,83,289,70,14
+    PUSHBUTTON      "Close",IDCANCEL,363,289,70,14
+END
+
+IDD_RECOVER_LEVEL DIALOGEX 0, 0, 340, 190
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Recover Level"
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
+BEGIN
+    LTEXT           "",IDC_RECOVER_TEXT,7,7,326,18,SS_NOPREFIX
+    CONTROL         "",IDC_RECOVER_LIST,"SysListView32",LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP,7,28,326,122
+    LTEXT           "",IDC_RECOVER_PATH,7,154,326,9,SS_NOPREFIX | SS_PATHELLIPSIS
+    DEFPUSHBUTTON   "&Recover",IDOK,7,169,70,14
+    PUSHBUTTON      "&Delete",IDC_RECOVER_DELETE,83,169,70,14
+    PUSHBUTTON      "Close",IDCANCEL,263,169,70,14
 END
 
 IDD_EDITOR_UPDATE DIALOGEX 0, 0, 300, 196

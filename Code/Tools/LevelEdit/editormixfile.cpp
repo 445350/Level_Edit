@@ -35,11 +35,13 @@
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include "stdafx.h"
-#include "filemgr.h"
 #include "editormixfile.h"
+#include "rawfile.h"
+#include "uiscale.h"
+#include "exportreport.h"
 #include "utils.h"
 #include "mixfile.h"
-#include "TGAToDXT.h"
+#include "mixfiledatabase.h"
 #include "LevelEdit.h"
 #include "RegKeys.h" 
 #include	<stdlib.h>
@@ -48,13 +50,164 @@
 
 /////////////////////////////////////////////////////////////////////////
 //
+//
+//
+/////////////////////////////////////////////////////////////////////////
+class NewMixFileClass : public RawFileClass
+{
+public:
+	NewMixFileClass (const char *path);
+	virtual ~NewMixFileClass (void);
+
+	virtual int		Write (void const *buffer, int size);
+	bool				Is_Created (void) const			{ return File != INVALID_HANDLE_VALUE; }
+	bool				Finish (void);
+	bool				Replace (void);
+
+	DWORD				Get_Error (void) const			{ return Error; }
+	LPCTSTR			Get_Final_Path (void) const	{ return FinalPath; }
+	int				Get_Length (void) const			{ return Length; }
+
+private:
+	void				Set_Error (DWORD error);
+	void				Close_File (void);
+
+	CString			FinalPath;
+	CString			NewPath;
+	HANDLE			File;
+	DWORD				Error;
+	int				Length;
+	int				Written;
+	int				DiskLimit;
+	bool				OnDisk;
+};
+
+
+NewMixFileClass::NewMixFileClass (const char *path)
+	:	FinalPath (path),
+		NewPath (CString (path) + ".saving"),
+		Error (ERROR_SUCCESS),
+		Length (0),
+		Written (0),
+		DiskLimit (INT_MAX),
+		OnDisk (false)
+{
+	//
+	//
+	char limit[32] = { 0 };
+	if (Is_Hidden_Run () && ::GetEnvironmentVariableA ("LEVELEDIT_TEST_SAVE_FAIL", limit, sizeof (limit)) != 0) {
+		DiskLimit = ::atoi (limit);
+	}
+
+	File = ::CreateFile (NewPath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (File == INVALID_HANDLE_VALUE) {
+		Set_Error (::GetLastError ());
+	} else {
+		Attach (File, WRITE);
+		OnDisk = true;
+	}
+	return ;
+}
+
+
+NewMixFileClass::~NewMixFileClass (void)
+{
+	Close_File ();
+	if (OnDisk) {
+		::DeleteFile (NewPath);
+	}
+	return ;
+}
+
+
+void
+NewMixFileClass::Set_Error (DWORD error)
+{
+	if (Error == ERROR_SUCCESS) {
+		Error = (error != ERROR_SUCCESS) ? error : ERROR_WRITE_FAULT;
+	}
+	return ;
+}
+
+
+void
+NewMixFileClass::Close_File (void)
+{
+	if (File != INVALID_HANDLE_VALUE) {
+		Detach ();
+		if (!::CloseHandle (File)) {
+			Set_Error (::GetLastError ());
+		}
+		File = INVALID_HANDLE_VALUE;
+	}
+	return ;
+}
+
+
+int
+NewMixFileClass::Write (void const *buffer, int size)
+{
+	DWORD written = 0;
+	if (File == INVALID_HANDLE_VALUE) {
+		return 0;
+	}
+	if (size > DiskLimit - Written) {
+		Set_Error (ERROR_DISK_FULL);
+	} else if (!::WriteFile (File, buffer, size, &written, NULL) || (int)written != size) {
+		Set_Error (::GetLastError ());
+	}
+	Written += written;
+	return written;
+}
+
+
+bool
+NewMixFileClass::Finish (void)
+{
+	if (File == INVALID_HANDLE_VALUE) {
+		return false;
+	}
+	Length = (int)::GetFileSize (File, NULL);
+	if (Error == ERROR_SUCCESS && !::FlushFileBuffers (File)) {
+		Set_Error (::GetLastError ());
+	}
+	Close_File ();
+	return Error == ERROR_SUCCESS;
+}
+
+
+bool
+NewMixFileClass::Replace (void)
+{
+	if (Error != ERROR_SUCCESS) {
+		return false;
+	}
+	if (!::MoveFileEx (NewPath, FinalPath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+		Set_Error (::GetLastError ());
+		return false;
+	}
+	OnDisk = false;
+	return true;
+}
+
+
+/////////////////////////////////////////////////////////////////////////
+//
 //	EditorMixFileCreator
 //
 /////////////////////////////////////////////////////////////////////////
-EditorMixFileCreator::EditorMixFileCreator()
+EditorMixFileCreator::EditorMixFileCreator()	:
+	NewFile (NULL)
 {
-	// OPTIMIZATION: Store state of texture compression for quick access.
-	TexturesCompressed = Are_Textures_Compressed();
+	return ;
+}
+
+
+EditorMixFileCreator::~EditorMixFileCreator (void)
+{
+	delete NewFile;
+	Flush ();
+	return ;
 }
 
 
@@ -66,13 +219,7 @@ EditorMixFileCreator::EditorMixFileCreator()
 void
 EditorMixFileCreator::Add_File (const char *full_path, const char *name)
 {
-	char substitutefullpath [MAX_PATH];
-	char substitutename [MAX_PATH];
-	
-	// See if another file needs to be substituted for the input file.
-	Substitute_File (full_path, name, substitutefullpath, substitutename);
-
-	StringClass lower_name = substitutename;
+	StringClass lower_name = name;
 	::strlwr (lower_name.Peek_Buffer ());
 
 	//
@@ -85,15 +232,15 @@ EditorMixFileCreator::Add_File (const char *full_path, const char *name)
 		//	Don't store the new file unless its newer then the one already
 		// in the hash
 		//
-		if (	::Quick_Compare_Files (stored_path->Get_Path (), substitutefullpath) > 0 ||
+		if (	::Quick_Compare_Files (stored_path->Get_Path (), full_path) > 0 ||
 				(::GetFileAttributes (stored_path->Get_Path ()) == INVALID_FILE_ATTRIBUTES &&
-				 ::GetFileAttributes (substitutefullpath) != INVALID_FILE_ATTRIBUTES))
+				 ::GetFileAttributes (full_path) != INVALID_FILE_ATTRIBUTES))
 		{
 			
 			//
 			//	Remap this entry to the new path
 			//
-			stored_path->Set_Path (substitutefullpath);
+			stored_path->Set_Path (full_path);
 		}
 
 	} else {
@@ -103,7 +250,7 @@ EditorMixFileCreator::Add_File (const char *full_path, const char *name)
 		//
 		stored_path = new EditorMixFileEntry;
 		stored_path->Set_Name (lower_name);
-		stored_path->Set_Path (substitutefullpath);
+		stored_path->Set_Path (full_path);
 
 		//
 		//	Now add this entry to the hash
@@ -117,184 +264,130 @@ EditorMixFileCreator::Add_File (const char *full_path, const char *name)
 
 /////////////////////////////////////////////////////////////////////////
 //
-//	Substitute_File
-//
-/////////////////////////////////////////////////////////////////////////
-void EditorMixFileCreator::Substitute_File (const char *fullpath, const char *name, char *substitutefullpath, char *substitutename) 
-{
-	bool	  substitutefile;
-	char	  filename  [_MAX_FNAME];
-	char	  extension [_MAX_EXT]; 
-	CString cachedfullpath;
-	CString cachedname;
-
-	// Assume that another file will not be substituted for the original file.
-	substitutefile = false;
-
-	// Has compression been enabled by user?
-	if (TexturesCompressed) {
-
-		// Is this file a .TGA? If so use a compressed (.DDS) version stored in the texture cache.
-		_splitpath (fullpath, NULL, NULL, filename, extension);
-		if (_stricmp (extension, ".tga") == 0) {
-
-			const char *exclusionstring0 = "bump_";
-			const char *exclusionstring1 = "font";
-
-			// Does this filename not start with one of the exclusion strings?
-			// NOTE 0: bump_*.* files are bump maps and cannot be compressed because the pixel data is interpreted as bump data.
-			// NOTE 1: font*.* files are font files that are not processed by the run-time compressed texture loading system and, therefore, must be excluded.
-			if ((_strnicmp (filename, exclusionstring0, strlen (exclusionstring0)) != 0) &&
-				 (_strnicmp (filename, exclusionstring1, strlen (exclusionstring1)) != 0)) {
-
-				const char *ddsextension 	  = ".dds";
-				const char *failedtoopentext = "Failed to open %s\r\n";
-
-				char	  mangleddirectory [_MAX_DIR];
-				char	  mangledname [_MAX_FNAME];
-				HANDLE  tgafile;
-				HANDLE  ddsfile;
-				char   *s;
-
-				// OPTIMIZATION: Has the .DDS file already been created and stored in the texture cache?
-				
-				// NOTE:	If the name contains a subdirectory mangle it with the filename. This will ensure that the filename is unique.
-				_splitpath (name, NULL, mangleddirectory, mangledname, NULL);
-				
-   			// NOTE: The cached name must be the same as the original name but with .DDS extension.
-				cachedname	= mangleddirectory;
-				cachedname += mangledname;
-				cachedname += ddsextension;
-
-				// Replace backslashes in the mangled directory with dots to 'flatten' it.
-				s = mangleddirectory;
-				while (*s != '\0') {
-					if ((*s == '\\') || (*s == '/')) {
-						*s = '.';
-					}
-					s++;
-				}
-
-				cachedfullpath	 = ::Get_File_Mgr()->Get_Texture_Cache_Path();
-				cachedfullpath += "\\";
-				cachedfullpath += mangleddirectory;
-				cachedfullpath += filename;
-				cachedfullpath += ddsextension;
-
-				// Does the cached .DDS file exist?
-				tgafile = CreateFile (fullpath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0L, NULL);
-				ddsfile = CreateFile (cachedfullpath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0L, NULL);
-				if (tgafile != INVALID_HANDLE_VALUE) {
-				
-					FILETIME tgawritetime;
-
-					GetFileTime (tgafile, NULL, NULL, &tgawritetime);
-					if (ddsfile != INVALID_HANDLE_VALUE) {
-
-						FILETIME ddswritetime;
-
-						// Does the cached .DDS file have the same time stamp as the .TGA file?
-						GetFileTime (ddsfile, NULL, NULL, &ddswritetime);
-						CloseHandle (tgafile);
-						CloseHandle (ddsfile);
-						if ((tgawritetime.dwLowDateTime == ddswritetime.dwLowDateTime) && (tgawritetime.dwHighDateTime == ddswritetime.dwHighDateTime)) {
-
-							// Files have the same time stamp. Substitute the .DDS file.
-							substitutefile = true;
-						
-						} else {
-
-							// Files have a different time stamp (and therefore it is assumed that the	.TGA file has been modified since the .DDS file was created).
-							// Create a new .DDS file from the .TGA file and give it the same time stamp as the .TGA file.
-							substitutefile = Convert_File (fullpath, cachedfullpath, &tgawritetime);
-						}	
-					
-					} else {
-
-						CloseHandle (tgafile);
-
-						// Create a new .DDS file from the .TGA file and give it the same time stamp as the .TGA file.
-						substitutefile = Convert_File (fullpath, cachedfullpath, &tgawritetime);
-					}
-
-				} else {
-
-					CString message;
-				
-					// Cannot open the input file!	
-					message.Format ("Failed to open: %s\r\n", fullpath);
-					::Output_Message (message);
-				}
-			}
-		}
-	}
-
-	if (substitutefile) {
-
-		// Substitute the cached file.
-		strcpy (substitutefullpath, cachedfullpath);
-		strcpy (substitutename, cachedname);
-
-	} else {
-
-		// Refer the caller back to the original input file ie. no file is substituted.
-		strcpy (substitutefullpath, fullpath);
-		strcpy (substitutename, name);
-	}
-}
-
-
-/////////////////////////////////////////////////////////////////////////
-//
-//	Generate_Mix_File
-//
-/////////////////////////////////////////////////////////////////////////
-bool EditorMixFileCreator::Convert_File (const char *fullpath, const char *cachedfullpath, FILETIME *tgawritetimeptr)
-{
-	const char *failedtocompresstext = "Failed to compress %s\r\n";
-	const char *removedalphatext		= "Removed alpha channel in %s\r\n";
-
-	bool	  success, alpharemoved;
-	CString message;
-	
-	success = _TGAToDXTConverter.Convert (fullpath, cachedfullpath, tgawritetimeptr, alpharemoved);
-	if (!success) {
-		message.Format (failedtocompresstext, fullpath);
-		::Output_Message (message);
-	}
-	if (alpharemoved) {
-		message.Format (removedalphatext, fullpath);
-		::Output_Message (message);
-	}
-
-	return (success);
-}
-
-
-/////////////////////////////////////////////////////////////////////////
-//
-//	Generate_Mix_File
 //
 /////////////////////////////////////////////////////////////////////////
 void
-EditorMixFileCreator::Generate_Mix_File (const char *full_path)
+EditorMixFileCreator::Get_Entries (std::vector<EditorMixFileEntry *> &list)
 {
-	MixFileCreator	mix_file (full_path);
-
-	//
-	//	Loop over all the entries in hash table
-	//
 	HashTemplateIterator<StringClass, EditorMixFileEntry *> iterator (FilenameHash);	
 	for (iterator.First (); iterator.Is_Done () == false; iterator.Next ()) {
-		EditorMixFileEntry *entry = iterator.Peek_Value ();
-		
-		//
-		// Add this file to the mix
-		//
-		mix_file.Add_File (entry->Get_Path (), entry->Get_Name ());
+		list.push_back (iterator.Peek_Value ());
 	}
 
 	return ;
+}
+
+
+/////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////
+bool
+EditorMixFileCreator::Write_Mix_File (const char *full_path, ExportReportClass &report)
+{
+	std::string path = full_path;
+	delete NewFile;
+	NewFile = NULL;
+
+	std::string problem = ::Export_Target_Problem (full_path);
+	if (!problem.empty ()) {
+		report.Fail (path + " cannot be written: " + problem);
+		return false;
+	}
+
+	//
+	//
+	std::vector<EditorMixFileEntry *> entries;
+	std::vector<EditorMixFileEntry *> list;
+	Get_Entries (list);
+	double total = 0;
+	for (size_t index = 0; index < list.size (); index ++) {
+		WIN32_FILE_ATTRIBUTE_DATA info = { 0 };
+		if (!::GetFileAttributesEx (list[index]->Get_Path (), GetFileExInfoStandard, &info)) {
+			continue;
+		}
+		if (::strlen (list[index]->Get_Name ()) > 250) {
+			report.Fail (std::string ("the file name ") + list[index]->Get_Name () + " is too long for a .mix");
+			return false;
+		}
+		entries.push_back (list[index]);
+		total += (double)info.nFileSizeHigh * 4294967296.0 + info.nFileSizeLow + 300;
+	}
+	if (total > 2147000000.0) {
+		report.Fail (path + " would be larger than 2 GB, which the game cannot read");
+		return false;
+	}
+
+	NewFile = new NewMixFileClass (full_path);
+	bool ok = NewFile->Is_Created ();
+	if (ok) {
+		MixFileCreator	mix_file (NewFile);
+
+		//
+		//
+		for (size_t index = 0; index < entries.size () && ok; index ++) {
+			ok = mix_file.Add_File (entries[index]->Get_Path (), entries[index]->Get_Name ());
+			if (!ok && NewFile->Get_Error () == ERROR_SUCCESS) {
+				report.Fail (std::string ("could not read ") + entries[index]->Get_Path () + ". It may be in use by another program");
+			}
+		}
+		ok = mix_file.Finish () && ok;
+	}
+	ok = NewFile->Finish () && ok;
+
+	if (!ok) {
+		report.Fail (path + " could not be written: " + ::Export_Error_Text (NewFile->Get_Error (), full_path));
+		delete NewFile;
+		NewFile = NULL;
+		return false;
+	}
+
+	report.Set_Written ((int)entries.size (), NewFile->Get_Length ());
+	return true;
+}
+
+
+/////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////
+bool
+EditorMixFileCreator::Replace_Mix_File (ExportReportClass &report)
+{
+	if (NewFile == NULL) {
+		return false;
+	}
+
+	//
+	//
+	CString path = NewFile->Get_Final_Path ();
+	MixFileDatabaseClass *database = MixFileDatabaseClass::Get_Instance ();
+	int archive = (database != NULL) ? database->Hold_Archive (path) : -1;
+
+	bool ok = NewFile->Replace ();
+	if (!ok) {
+		std::string problem = ::Export_Target_Problem (path);
+		report.Fail (std::string ((LPCTSTR)path) + " could not be replaced: " +
+			(problem.empty () ? ::Export_Error_Text (NewFile->Get_Error (), path) : problem));
+	} else if (archive != -1) {
+		database->Reload_Archive (archive);
+	}
+
+	delete NewFile;
+	NewFile = NULL;
+	return ok;
+}
+
+
+/////////////////////////////////////////////////////////////////////////
+//
+//	Generate_Mix_File
+//
+/////////////////////////////////////////////////////////////////////////
+bool
+EditorMixFileCreator::Generate_Mix_File (const char *full_path, ExportReportClass &report)
+{
+	return Write_Mix_File (full_path, report) && Replace_Mix_File (report);
 }
 
 
@@ -345,4 +438,27 @@ bool EditorMixFileCreator::Are_Textures_Compressed()
 {
 	// Read from the registry.
 	return (theApp.GetProfileInt (CONFIG_KEY, TEXTURE_COMPRESSION_VALUE, 0) == 1);
+}
+
+
+/////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////
+void
+EditorMixFileCreator::Set_Pack_From_Maps (bool onoff)
+{
+	theApp.WriteProfileInt (CONFIG_KEY, PACK_FROM_MAPS_VALUE, onoff);
+	return ;
+}
+
+
+/////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////
+bool
+EditorMixFileCreator::Is_Packing_From_Maps (void)
+{
+	return theApp.GetProfileInt (CONFIG_KEY, PACK_FROM_MAPS_VALUE, 1) == 1;
 }

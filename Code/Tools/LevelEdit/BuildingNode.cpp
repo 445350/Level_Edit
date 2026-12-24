@@ -534,7 +534,9 @@ BuildingNodeClass::Add_To_Scene (void)
 		NodeClass *child_node	= m_ChildNodes[index];
 		EditorLineClass *line	= m_ChildLines[index];
 		child_node->Add_To_Scene ();
-		scene->Add_Dynamic_Object (line);
+		if (line->Get_Culling_System () == NULL) {
+			scene->Add_Dynamic_Object (line);
+		}
 	}
 
 	NodeClass::Add_To_Scene ();
@@ -623,4 +625,49 @@ NodeClass *
 BuildingNodeClass::Get_Sub_Node (int index)
 {
 	return m_ChildNodes[index];
+}
+
+
+//////////////////////////////////////////////////////////////////////
+//
+//
+//////////////////////////////////////////////////////////////////////
+void
+BuildingNodeClass::Set_Sub_Nodes (const NODE_LIST &nodes)
+{
+	SceneEditorClass *scene = ::Get_Scene_Editor ();
+	NODE_LIST list (nodes);
+	for (int index = 0; index < list.Count (); index ++) {
+		list[index]->Add_Ref ();
+	}
+
+	for (index = 0; index < m_ChildNodes.Count (); index ++) {
+		BuildingChildNodeClass *node = m_ChildNodes[index];
+		scene->Remove_Object (m_ChildLines[index]);
+		m_ChildLines[index]->Release_Ref ();
+		if (list.ID (node) == -1) {
+			node->Set_Building (NULL);
+			node->Remove_From_Scene ();
+		}
+		MEMBER_RELEASE (node);
+	}
+	m_ChildNodes.Delete_All ();
+	m_ChildLines.Delete_All ();
+
+	for (index = 0; index < list.Count (); index ++) {
+		BuildingChildNodeClass *node = (BuildingChildNodeClass *)list[index];
+		EditorLineClass *line = new EditorLineClass;
+		node->Set_Building (this);
+		m_ChildNodes.Add (node);
+		m_ChildLines.Add (line);
+		if (m_IsInScene) {
+			if (!node->In_Scene ()) {
+				node->Add_To_Scene ();
+			}
+			scene->Add_Dynamic_Object (line);
+		}
+	}
+
+	Update_Lines ();
+	return ;
 }

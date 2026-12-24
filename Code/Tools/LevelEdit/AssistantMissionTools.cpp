@@ -195,8 +195,12 @@ Spawn_Points (const AJson &args)
 		return Run_Line ("spawn-point-remove" + spawner + " " + Token (args, "index"));
 	}
 	const AJson *points = args.Get ("points");
+	if (args.Has ("position")) {
+		std::string place = Numbers (args, "position", 3) + " " + Number (args.Get_Number ("heading_deg", 0));
+		return Run_Line ((action == "move") ? "spawn-point-move" + spawner + " " + Token (args, "index") + place : "spawn-point-add" + spawner + place);
+	}
 	if (points == NULL || points->Items.empty ()) {
-		throw MissionErrorClass ("points is missing");
+		throw MissionErrorClass ("position is missing");
 	}
 	std::string result;
 	for (size_t index = 0; index < points->Items.size (); index ++) {

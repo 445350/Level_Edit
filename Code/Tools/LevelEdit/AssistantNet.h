@@ -23,6 +23,14 @@ namespace AssistantNet
 
 	std::string		Settings_Folder (void);
 
+	class HttpSinkClass
+	{
+	public:
+		virtual ~HttpSinkClass (void) {}
+
+		virtual void	On_Data (const char *data, size_t size) = 0;
+	};
+
 	class HttpClass
 	{
 	public:
@@ -30,7 +38,13 @@ namespace AssistantNet
 		~HttpClass (void);
 
 		bool		Request (const char *method, const std::string &url, const std::vector<std::string> &headers,
-							  const std::string &body, int &status, std::string &reply, std::string &error);
+							  const std::string &body, int &status, std::string &reply, std::string &error,
+							  HttpSinkClass *sink = NULL);
+
+		bool		Was_Stream (void) const				{ return Stream; }
+		bool		Connection_Lost (void) const		{ return Lost; }
+		int		Retry_After (void) const			{ return RetryAfter; }
+		const std::string &	Should_Retry (void) const	{ return ShouldRetry; }
 		void		Cancel (void);
 		void		Reset_Cancel (void);
 		bool		Was_Cancelled (void) const	{ return Cancelled != 0; }
@@ -42,6 +56,10 @@ namespace AssistantNet
 		void *	Active;
 		volatile long	Cancelled;
 		int		ReplyTimeout;
+		bool		Stream;
+		bool		Lost;
+		int		RetryAfter;
+		std::string		ShouldRetry;
 		CRITICAL_SECTION	Lock;
 	};
 

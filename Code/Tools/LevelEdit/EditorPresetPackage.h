@@ -72,6 +72,14 @@ void					PresetPackage_Remap (DefinitionClass *definition, const std::map<int, i
 bool					PresetPackage_Safe_Path (const std::string &given, std::string &path, std::string &error);
 bool					PresetPackage_Check_Model (const std::string &path, std::string &error);
 
+struct ModelNeedsStruct
+{
+	std::set<std::string>	Files;
+	std::set<std::string>	BumpTextures;
+};
+
+bool					PresetPackage_Read_Model (const std::vector<unsigned char> &data, ModelNeedsStruct &needs);
+
 class PackageFinderClass
 {
 public:

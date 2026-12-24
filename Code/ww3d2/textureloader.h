@@ -67,6 +67,12 @@ public:
 	// returns true if current thread of execution is allowed to make DX8 calls.
 	static bool Is_DX8_Thread(void);
 
+	typedef void (*ProblemHandlerType) (const char *filename, const char *problem);
+	static void Set_Problem_Handler(ProblemHandlerType handler);
+
+	static const char * Find_Problem(const char *filename, bool *is_there = NULL);
+	static void Report_Problem(const char *filename);
+
 	static void Suspend_Texture_Load();
 	static void Continue_Texture_Load();
 
@@ -214,7 +220,7 @@ class TextureLoadTaskClass : public TextureLoadTaskListNodeClass
 		bool						Load_Compressed_Mipmap	(void);
 		bool						Load_Uncompressed_Mipmap(void);
 
-		void						Lock_Surfaces				(void);
+		bool						Lock_Surfaces				(void);
 		void						Unlock_Surfaces			(void);
 
 		void						Apply							(bool initialize);
@@ -227,6 +233,9 @@ class TextureLoadTaskClass : public TextureLoadTaskListNodeClass
 		unsigned	int			Height;
 		unsigned	int			MipLevelCount;
 		unsigned	int			Reduction;
+
+		bool						Compressed;
+		bool						Failed;
 
 		unsigned char *		LockedSurfacePtr[TextureClass::MIP_LEVELS_MAX];
 		unsigned	int			LockedSurfacePitch[TextureClass::MIP_LEVELS_MAX];

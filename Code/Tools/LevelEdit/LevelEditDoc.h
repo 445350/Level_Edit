@@ -120,7 +120,6 @@ protected:
 		//
 		//	Save methods
 		//
-		void								Set_Current_Path (const char *path);
 
 		//
 		//	Operation modifiers
@@ -214,7 +213,9 @@ protected:
 		//
 		//	Export methods
 		//
-		void								Save_Level_File (const char *full_path);
+		bool								Save_Level_File (const char *full_path, bool for_game = true);
+		bool								Has_Level_File (void);
+		virtual BOOL						DoFileSave (void);
 		bool								Pick_Save_Path (CString &save_path);
 
 	private:

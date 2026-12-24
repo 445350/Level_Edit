@@ -115,6 +115,7 @@ public:
 
 	int			Get_Sub_Node_Count (void) const		{ return Get_Point_Count (); }
 	NodeClass *	Get_Sub_Node (int index)				{ return m_PointList[index]; }
+	void			Set_Sub_Nodes (const NODE_LIST &nodes);
 
 	//
 	//	Export methods

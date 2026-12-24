@@ -58,10 +58,11 @@ const char *	AssistantMission_Prompt (void);
 		"Empty text clears a setting.", \
 		MISSION_OBJ ("\"start_script\":" MISSION_TEXT ",\"respawn_script\":" MISSION_TEXT ",\"map_title\":{\"type\":[\"integer\",\"string\"]}," \
 			"\"map_texture\":" MISSION_TEXT ",\"map_scale\":" MISSION_PAIR ",\"map_center\":" MISSION_PAIR ",\"vtol\":" MISSION_BOOL, ""), 0 }, \
-	{ "spawn_points", "A spawner's extra spawn points: list, add, move or remove. Each spawn uses one of them. All return the points.", \
+	{ "spawn_points", "A spawner's extra spawn points: list, add, move or remove. Each spawn uses one of them. All return the points. " \
+		"Give position and heading_deg, or points to add several.", \
 		MISSION_OBJ ("\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"add\",\"move\",\"remove\"]},\"spawner\":" MISSION_ID "," \
-			"\"index\":{\"type\":\"integer\",\"description\":\"for move and remove\"}," \
-			"\"points\":{\"type\":\"array\",\"description\":\"for add (any number) and move (one)\",\"items\":" \
+			"\"index\":{\"type\":\"integer\",\"minimum\":0,\"description\":\"for move and remove\"},\"position\":" MISSION_VEC ",\"heading_deg\":" MISSION_NUM "," \
+			"\"points\":{\"type\":\"array\",\"description\":\"for add\",\"items\":" \
 			MISSION_OBJ ("\"position\":" MISSION_VEC ",\"heading\":" MISSION_NUM, "\"position\"") "}", "\"action\",\"spawner\""), 0 }, \
 	{ "strings_list", "Strings (ID, name, English text, category) whose name or text contains filter (first 200), and the categories.", \
 		MISSION_OBJ ("\"filter\":" MISSION_TEXT, ""), 0x01 }, \
@@ -92,7 +93,7 @@ const char *	AssistantMission_Prompt (void);
 		"once, becomes new_text); delete is not possible. Names starting with kit: read Westwood's script source, for example kit:Mission01.cpp.", \
 		MISSION_OBJ ("\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"read\",\"search\",\"write\",\"edit\"]},\"name\":" MISSION_TEXT "," \
 			"\"text\":" MISSION_TEXT ",\"old_text\":" MISSION_TEXT ",\"new_text\":" MISSION_TEXT ",\"kit\":" MISSION_BOOL "," \
-			"\"first_line\":{\"type\":\"integer\"},\"line_count\":{\"type\":\"integer\"}", "\"action\""), 0 }, \
+			"\"first_line\":{\"type\":\"integer\",\"minimum\":1},\"line_count\":{\"type\":\"integer\",\"minimum\":1}", "\"action\""), 0 }, \
 	{ "scripts_build", "Compile the mod's script source together with Westwood's into the mod's Scripts\\\\scripts2.dll (on a TT game it goes beside TT's scripts.dll) and load it, so its scripts can " \
 		"be put on objects. Returns compiler errors to fix. check_only compiles without loading. Takes up to a minute.", \
 		MISSION_OBJ ("\"check_only\":" MISSION_BOOL, ""), 0x02 | 0x04 }, \

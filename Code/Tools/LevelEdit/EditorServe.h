@@ -24,6 +24,9 @@ public:
 	static void			On_Idle (void);
 	static void			Shutdown (void);
 
+	enum CloseType { CLOSE_ASK, CLOSE_SAVE, CLOSE_DROP };
+	static CloseType	Take_Close_Type (void);
+
 	static void			Forward_Event (const std::string &json_object);
 
 	static bool			Run_Extra_Command (const std::vector<std::string> &tokens, std::string &result, std::string &error, bool &handled);

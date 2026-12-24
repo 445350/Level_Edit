@@ -10,6 +10,7 @@
 #include "UpdateCore.h"
 #include "AssistantNet.h"
 #include "editorsafety.h"
+#include "editorlevelfile.h"
 #include "EditorMeshCommands.h"
 #include "assetpackagemgr.h"
 #include "utils.h"
@@ -369,10 +370,11 @@ EditorUpdate_After_Startup (void)
 {
 	for (int index = 1; index < __argc - 1; index ++) {
 		if (::lstrcmpi (__argv[index], "-open-level") == 0) {
-			theApp.OpenDocumentFile (__argv[index + 1]);
+			EditorLevelFileClass::Set_Start_Level (__argv[index + 1]);
 			break;
 		}
 	}
+	EditorLevelFileClass::Open_Start_Level ();
 
 	if (!EDITOR_RELEASE_BUILD) {
 		return ;

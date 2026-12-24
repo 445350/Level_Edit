@@ -8,6 +8,7 @@
 #include "editorcommands.h"
 #include "editorassetmgr.h"
 #include "editorsaveload.h"
+#include "editorlevelfile.h"
 #include "editorchunkids.h"
 #include "leveledit.h"
 #include "leveleditdoc.h"
@@ -35,6 +36,7 @@
 #include "dummyobjectdefinition.h"
 #include "editscript.h"
 #include "scriptmgr.h"
+#include "realcrc.h"
 #include "scripts.h"
 #include "preset.h"
 #include "presetmgr.h"
@@ -559,16 +561,40 @@ Read_Mix_Index (FILE *file, std::vector<MixEntry> &files, std::string &error)
 		error = "the .mix file does not name all its files, so the map cannot be read from it";
 		return false;
 	}
+	std::vector<std::string> list (count);
 	for (uint32 entry = 0; entry < count; entry ++) {
 		uint8 size = 0;
 		char name[256] = { 0 };
 		if (::fread (&size, 1, 1, file) != 1 || ::fread (name, 1, size, file) != size) {
 			return false;
 		}
+		list[entry] = name;
+	}
+
+	std::vector<uint32> place (count, count);
+	std::multimap<uint32, uint32> left;
+	for (uint32 entry = 0; entry < count; entry ++) {
+		if (CRC_Stringi (list[entry].c_str ()) == table[entry * 3]) {
+			place[entry] = entry;
+		} else {
+			left.insert (std::make_pair (table[entry * 3], entry));
+		}
+	}
+	for (uint32 entry = 0; entry < count; entry ++) {
+		if (place[entry] == count) {
+			std::multimap<uint32, uint32>::iterator found = left.lower_bound (CRC_Stringi (list[entry].c_str ()));
+			if (found == left.end () || found->first != CRC_Stringi (list[entry].c_str ())) {
+				error = "the .mix file names a file that is not in its index (" + list[entry] + "), so its files cannot be told apart";
+				return false;
+			}
+			place[entry] = found->second;
+			left.erase (found);
+		}
+
 		MixEntry item;
-		item.Name = name;
-		item.Offset = table[entry * 3 + 1];
-		item.Size = table[entry * 3 + 2];
+		item.Name = list[entry];
+		item.Offset = table[place[entry] * 3 + 1];
+		item.Size = table[place[entry] * 3 + 2];
 		if (item.Offset > length || item.Size > length - item.Offset) {
 			return false;
 		}
@@ -3210,8 +3236,12 @@ EditorMixImport_Import (const std::string &mix_path, const std::vector<std::stri
 		error = "the level was made but could not be saved to " + level;
 		return false;
 	}
-	doc->OnOpenDocument (level.c_str ());
+	if (!doc->OnOpenDocument (level.c_str ())) {
+		error = std::string ("the level was made and saved, but it can't be opened again. ") + EditorLevelFileClass::Get_Last_Error ();
+		return false;
+	}
 	doc->SetPathName (level.c_str (), FALSE);
+	EditorLevelFileClass::Show_Title ();
 	report.Level = level;
 	Write_Report (report, mix_path, result, summary);
 	Write_Disk (level.substr (0, level.size () - 4) + ".import.txt", Bytes (summary.begin (), summary.end ()));

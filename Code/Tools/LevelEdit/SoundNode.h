@@ -140,6 +140,11 @@ public:
 	DefinitionClass *	Get_Instance_Settings (void)		{ return &InstanceSettings; }
 	void			Apply_Instance_Settings (void)			{ OverridePreset = true; Update_Sound (); }
 
+	//
+	//
+	bool			Has_Own_Settings (void) const			{ return OverridePreset; }
+	void			Settings_Restored (bool own_settings);
+
 protected:
 
 	//////////////////////////////////////////////////////////////////
@@ -234,8 +239,12 @@ inline void
 SoundNodeClass::Set_Attenuation_Radius (float radius)
 {
 	if (radius != InstanceSettings.Get_DropOff_Radius ()) {
+		OverridePreset = true;
 		InstanceSettings.Set_DropOff_Radius (radius);
 		Update_Sound ();
+		if (Sphere != NULL) {
+			Sphere->Set_Radius (radius);
+		}
 	}
 
 	return ;

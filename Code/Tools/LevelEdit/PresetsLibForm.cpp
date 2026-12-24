@@ -21,6 +21,8 @@
 
 #include "stdafx.h"
 #include "editorcollab.h"
+#include "editorpresetcommands.h"
+#include "undomgr.h"
 #include "uiscale.h"
 #include "editorsafety.h"
 #include "editorcommands.h"
@@ -672,7 +674,7 @@ PresetsFormClass::Fill_In_Preset_Children
 			if (parent == child_preset || parent->Get_ID () == child_preset->Get_ID ()) {
 				CString message;
 				message.Format ("Preset '%s' is recursively linked to itself.\r\n", child_preset->Get_Name ());
-				MessageBox (message, "Preset Error", MB_ICONERROR | MB_OK | MB_SETFOREGROUND);
+				EditorSafetyClass::Report_Message (message, "Preset Error", MB_ICONERROR | MB_OK | MB_SETFOREGROUND);
 				continue ;
 			}
 
@@ -682,7 +684,7 @@ PresetsFormClass::Fill_In_Preset_Children
 			if (parent != NULL && child_preset->Get_Class_ID () != parent->Get_Class_ID ()) {
 				CString message;
 				message.Format ("Preset '%s' is incorrectly linked as a child of '%s'.\r\n", child_preset->Get_Name (), parent->Get_Name ());
-				MessageBox (message, "Preset Error", MB_ICONERROR | MB_OK | MB_SETFOREGROUND);
+				EditorSafetyClass::Report_Message (message, "Preset Error", MB_ICONERROR | MB_OK | MB_SETFOREGROUND);
 			}
 			
 			//
@@ -1115,6 +1117,7 @@ PresetsFormClass::Modify_Preset (void)
 	if (preset != NULL) {
 
 		StringClass old_name = preset->Get_Name ();
+		PresetSnapshotClass snapshot (preset, "Change");
 
 		//
 		//	Show the properties dialog for this preset
@@ -1143,6 +1146,7 @@ PresetsFormClass::Modify_Preset (void)
 				}
 			}
 
+			snapshot.Finish ();
 			retval = true;
 		}
 	}
@@ -1454,8 +1458,9 @@ PresetsFormClass::Load_Temp_Presets (void)
 bool
 PresetsFormClass::Save_Temp_Presets (void)
 {
-	Save_Presets (0, true);
-	return true;
+	bool saved = Save_Presets (0, true);
+	PresetMgrClass::Set_Temp_Presets_Unsaved (!saved);
+	return saved;
 }
 
 
@@ -1490,10 +1495,7 @@ PresetsFormClass::Build_DDB_File_List
 	HTREEITEM							parent_item
 )
 {
-	Fill_All_Pending ();
-
 	//
-	//	Loop over all the immediate children
 	//
 	for (	HTREEITEM child_item = m_TreeCtrl.GetChildItem (parent_item);
 			child_item != NULL;
@@ -1750,9 +1752,18 @@ PresetsFormClass::Save_Presets (FileClass &file_obj, uint32 class_id, bool class
 void
 PresetsFormClass::Reselect_Item (int id, bool is_factory)
 {
+	//
+	//
+	HTREEITEM tree_item = m_TreeCtrl.GetSelectedItem ();
+	PresetClass *preset = (tree_item != NULL) ? Get_Item_Preset (tree_item) : NULL;
+	if (!is_factory && preset != NULL && (int)preset->Get_ID () == id) {
+		m_TreeCtrl.Select (tree_item, TVGN_FIRSTVISIBLE);
+		return ;
+	}
+
 	Fill_All_Pending ();
 
-	HTREEITEM tree_item = NULL;
+	tree_item = NULL;
 	if (is_factory) {
 		tree_item = Find_Factory (TVI_ROOT, id);
 	} else {
@@ -1776,8 +1787,10 @@ PresetsFormClass::OnAddTemp (void)
 	DefinitionFactoryClass *factory = Get_Selected_Factory ();
 	if (factory != NULL) {
 
-		if (Add_New_Preset (NULL, true) != NULL) {
+		PresetClass *preset = Add_New_Preset (NULL, true);
+		if (preset != NULL) {
 			Save_Temp_Presets ();
+			Preset_Made_By_Hand (std::vector<uint32> (1, preset->Get_ID ()));
 		}
 	}
 
@@ -1820,6 +1833,7 @@ PresetsFormClass::OnAdd (void)
 				//
 				Save_Global_Presets (factory->Get_Class_ID ());
 				PresetMgrClass::Add_Dirty_Preset (preset->Get_ID ());				
+				Preset_Made_By_Hand (std::vector<uint32> (1, preset->Get_ID ()));
 			} else if (undo_check_out) {
 				PresetMgrClass::Undo_Database_Check_Out (factory->Get_Class_ID ());
 			}
@@ -1882,6 +1896,14 @@ PresetsFormClass::Add_New_Preset (LPCTSTR name, bool is_temp, bool sel_new)
 		//	Create a new preset
 		//
 		new_preset = PresetMgrClass::Create_Preset (factory->Get_Class_ID (), name, is_temp);
+		if (!Preset_Id_Is_Free (new_preset->Get_ID ())) {
+
+			//
+			//
+			DefinitionClass *definition = new_preset->Get_Definition ();
+			definition->Set_ID (Preset_New_Id (factory->Get_Class_ID (), is_temp));
+			new_preset->Set_Definition (definition);
+		}
 		new_preset->Set_Parent (parent_preset);
 
 		//
@@ -1945,10 +1967,9 @@ PresetsFormClass::OnDelete (void)
 		//
 		//	Make sure the user really wants to do this
 		//
-		if (::Message_Box (	m_hWnd,
-									IDS_DELETE_PRESET_MSG,
-									IDS_DELETE_PRESET_TITLE,
-									MB_ICONQUESTION | MB_YESNO) == IDYES	)
+		CString title;
+		title.LoadString (IDS_DELETE_PRESET_TITLE);
+		if (::MessageBox (m_hWnd, Preset_Delete_Question (preset).c_str (), title, MB_ICONQUESTION | MB_YESNO) == IDYES)
 		{
 			CWaitCursor wait_cursor;
 
@@ -1977,13 +1998,6 @@ PresetsFormClass::OnDelete (void)
 					}
 
 					//
-					//	Build a list of all the sub-items that are affected by this operation
-					//
-					DynamicVectorClass<HTREEITEM> tree_item_list;
-					tree_item_list.Add (current_item);
-					Build_Child_List (current_item, tree_item_list);
-
-					//
 					//	Determine what class-id's these presets belong to (they all belong
 					// to the same class)
 					//
@@ -1994,51 +2008,11 @@ PresetsFormClass::OnDelete (void)
 					}
 					
 					//
-					//	Free all the nodes in the scene that use any of these presets.
-					// Also unregister the preset and its definition
 					//
-					bool save_temp_lib = was_temp;
-					for (int index = 0; index < tree_item_list.Count (); index ++) {
-						PresetClass *preset = Get_Item_Preset (tree_item_list[index]);
-						if (preset != NULL) {
-							::Get_Scene_Editor ()->Delete_Nodes (preset);
-							PresetMgrClass::Remove_Preset (preset);													
-							
-							//
-							//	Determine if we need to save the temporary preset
-							// library later or not.
-							//
-							if (preset->Get_IsTemporary ()) {
-								save_temp_lib = true;
-							}
-
-							//
-							//	Unlink the definition
-							//
-							preset->Set_Definition (NULL);
-
-							//
-							//	Free the definition
-							//
-							DefinitionClass *definition = preset->Get_Definition ();
-							if (definition != NULL) {
-								DefinitionMgrClass::Unregister_Definition (definition);
-								preset->Set_Definition (NULL);
-								SAFE_DELETE (definition);
-							}
-							
-							//
-							//	Free the preset
-							//
-							SAFE_DELETE (preset);
-						}
-					}
-
-					//
-					//	Save the temporary presets library if necessary.
-					//
-					if (save_temp_lib) {
-						Save_Temp_Presets ();
+					std::string error;
+					if (!Preset_Delete_By_Hand (preset, error)) {
+						::MessageBox (m_hWnd, error.c_str (), title, MB_ICONERROR | MB_OK);
+						return ;
 					}
 
 					//
@@ -2725,7 +2699,7 @@ PresetsFormClass::Get_Menu_Text (int menu_id, CString &text)
 			break;
 
 		case IDC_UPDATE_VSS:
-			text = "Update VSS...";
+			text = "Update Asset Database...";
 			break;
 
 		case IDM_BATCH_IMPORT_TERRAIN:
@@ -2899,7 +2873,7 @@ PresetsFormClass::OnConvert (void)
 		//	Make sure the user really wants to do this...
 		//
 		CString message;
-		message.Format ("Are you sure you wish to convert '%s' from a temporary preset to a shared preset?", preset->Get_Name ());
+		message.Format ("Are you sure you wish to convert '%s' from a temporary preset to a shared preset?\n\nThis cannot be undone, and earlier changes to it cannot be undone after it.", preset->Get_Name ());
 		if (MessageBox (message, "Preset Convert", MB_ICONQUESTION | MB_YESNO) == IDYES) {
 			CWaitCursor wait_cursor;
 
@@ -2919,6 +2893,7 @@ PresetsFormClass::OnConvert (void)
 					//
 					//	Change the preset's ID from temp-range to normal-range
 					//
+					Preset_Undo_Forget (preset->Get_ID (), true);
 					preset->Set_IsTemporary (false);
 					preset->Set_ID (EditorCollabClass::Take_Preset_ID (DefinitionMgrClass::Get_New_ID (preset->Get_Class_ID ())));
 
@@ -2982,6 +2957,45 @@ PresetsFormClass::OnUpdateVss (void)
 
 ////////////////////////////////////////////////////////////////////////////
 //
+//
+//
+////////////////////////////////////////////////////////////////////////////
+class EmbeddedUndoClass
+{
+public:
+	EmbeddedUndoClass (PresetClass *preset)
+		:	Snapshot (preset, "Change nodes of")
+	{
+		NODE_LIST list;
+		for (NodeClass *node = NodeMgrClass::Get_First (); node != NULL; node = NodeMgrClass::Get_Next (node)) {
+			if (node->Get_Container_Preset_ID () == preset->Get_ID ()) {
+				list.Add (node);
+			}
+		}
+		HasObjects = (list.Count () > 0);
+		if (HasObjects) {
+			::Get_Scene_Editor ()->Get_Undo_Mgr ().Begin_Operation (OPERATION_PROPERTIES, list, "Embedded nodes");
+		}
+	}
+
+	~EmbeddedUndoClass (void)
+	{
+		UndoMgrClass &undo_mgr = ::Get_Scene_Editor ()->Get_Undo_Mgr ();
+		if (HasObjects) {
+			undo_mgr.Discard_Last_If_No_Op ();
+			::Set_Modified (true);
+		}
+		Snapshot.Finish (HasObjects ? undo_mgr.Get_Next_Undo_ID () : 0);
+	}
+
+private:
+	PresetSnapshotClass	Snapshot;
+	bool						HasObjects;
+};
+
+
+////////////////////////////////////////////////////////////////////////////
+//
 //  OnClearEmbeddedNodeList
 //
 ////////////////////////////////////////////////////////////////////////////
@@ -3019,7 +3033,9 @@ PresetsFormClass::OnClearEmbeddedNodeList (void)
 				//	Now, free the embedded nodes
 				//
 				if (preset != NULL) {
+					EmbeddedUndoClass undo (preset);
 					preset->Free_Node_List ();
+					Reset_Embedded_Node_Instances (preset);
 					Save_Global_Presets (preset->Get_Class_ID ());
 					PresetMgrClass::Add_Dirty_Preset (preset->Get_ID ());
 				}
@@ -3030,11 +3046,12 @@ PresetsFormClass::OnClearEmbeddedNodeList (void)
 			//
 			//	Free the embedded nodes
 			//
+			EmbeddedUndoClass undo (preset);
 			preset->Free_Node_List ();
+			Reset_Embedded_Node_Instances (preset);
 			Save_Temp_Presets ();				
 		}
 
-		Reset_Embedded_Node_Instances (preset);
 		NodeMgrClass::Reload_Nodes (preset);
 
 		if (preset != NULL) {
@@ -3134,6 +3151,7 @@ PresetsFormClass::OnBuildEmbedNodeList (void)
 				//	Now, update the embedded node information for this preset
 				//
 				if (preset != NULL) {
+					EmbeddedUndoClass undo (preset);
 					Update_Embedded_Nodes (preset);
 					Save_Global_Presets (preset->Get_Class_ID ());
 					PresetMgrClass::Add_Dirty_Preset (preset->Get_ID ());						
@@ -3145,6 +3163,7 @@ PresetsFormClass::OnBuildEmbedNodeList (void)
 			//
 			//	Update the embedded node information for this preset
 			//
+			EmbeddedUndoClass undo (preset);
 			Update_Embedded_Nodes (preset);
 			Save_Temp_Presets ();				
 		}
@@ -3227,19 +3246,24 @@ PresetsFormClass::OnBatchImportTerrain (void)
       //
 		// Loop through all the selected files
 		//
+		std::vector<uint32> ids;
 		POSITION pos = dialog.GetStartPosition (); 
 		while (pos != NULL) {
 
 			//
 			//	Add this preset to the tree
 			//
-			Add_Terrain_Preset (dialog.GetNextPathName (pos));
+			PresetClass *preset = Add_Terrain_Preset (dialog.GetNextPathName (pos));
+			if (preset != NULL) {
+				ids.push_back (preset->Get_ID ());
+			}
       }
 
 		//
 		//	Save the temp presets lib
 		//
 		Save_Temp_Presets ();
+		Preset_Made_By_Hand (ids);
 	}
 
 	return ;
@@ -3290,9 +3314,10 @@ PresetsFormClass::OnUpdateBatchImportTerrain (CCmdUI *pCmdUI)
 //  Add_Terrain_Preset
 //
 ////////////////////////////////////////////////////////////////////////////
-void
+PresetClass *
 PresetsFormClass::Add_Terrain_Preset (LPCTSTR filename)
 {
+	PresetClass *preset = NULL;
 	if (::Is_W3D_Filename (filename)) {
 
 		//
@@ -3304,7 +3329,7 @@ PresetsFormClass::Add_Terrain_Preset (LPCTSTR filename)
 			//
 			//	Add the new preset
 			//
-			PresetClass *preset = Add_New_Preset (preset_name, true, false);
+			preset = Add_New_Preset (preset_name, true, false);
 			if (preset != NULL && preset->Get_Class_ID () == CLASSID_TERRAIN) {
 				
 				//
@@ -3316,7 +3341,7 @@ PresetsFormClass::Add_Terrain_Preset (LPCTSTR filename)
 		}
 	}
 
-	return ;
+	return preset;
 }
 
 
@@ -3580,7 +3605,9 @@ PresetsFormClass::Do_Drop (HTREEITEM drag_item, HTREEITEM drop_item)
 				//
 				//	Perform the operation and save the presets...
 				//
+				PresetSnapshotClass snapshot (drag_preset, "Move");
 				Move_Preset (drag_item, drop_item);	
+				snapshot.Finish ();
 				Save_Global_Presets (class_id);
 				PresetMgrClass::Add_Dirty_Preset (drag_preset->Get_ID ());				
 
@@ -3605,13 +3632,47 @@ PresetsFormClass::Do_Drop (HTREEITEM drag_item, HTREEITEM drop_item)
 		//
 		//	Simply move the preset and save the temp library
 		//
+		PresetSnapshotClass snapshot (drag_preset, "Move");
 		Move_Preset (drag_item, drop_item);
+		snapshot.Finish ();
 		if (drag_preset != NULL) {
 			Save_Temp_Presets ();
 		}
 	}
 	
 	return ;
+}
+
+
+////////////////////////////////////////////////////////////////////////////
+//
+//
+////////////////////////////////////////////////////////////////////////////
+bool
+PresetsFormClass::Select_Preset (uint32 id)
+{
+	HTREEITEM item = Find_Preset (TVI_ROOT, id);
+	return (item != NULL) && (m_TreeCtrl.SelectItem (item) != FALSE);
+}
+
+
+////////////////////////////////////////////////////////////////////////////
+//
+//
+////////////////////////////////////////////////////////////////////////////
+bool
+PresetsFormClass::Drag_Preset (uint32 id, uint32 parent_id)
+{
+	HTREEITEM drag_item = Find_Preset (TVI_ROOT, id);
+	HTREEITEM drop_item = Find_Preset (TVI_ROOT, parent_id);
+	m_DragItem = drag_item;
+	bool ok = (drag_item != NULL) && (drag_item != drop_item) && Is_Drag_OK (drag_item) && Is_Drop_OK (drop_item);
+	m_DragItem = NULL;
+	if (ok) {
+		m_TreeCtrl.SelectItem (drop_item);
+		Do_Drop (drag_item, drop_item);
+	}
+	return ok;
 }
 
 

@@ -100,6 +100,8 @@ protected:
 	virtual BOOL OnInitDialog();
 	afx_msg void OnCreateNewButton();
 	afx_msg void OnMaterialSettingsButton();
+	afx_msg void OnDeleteFieldButton();
+	afx_msg void OnSelchangeFieldList();
 	//}}AFX_MSG
 	DECLARE_MESSAGE_MAP()
 
@@ -118,6 +120,10 @@ public:
 	//	Material UI configuration
 	//
 	void			Update_Material_Button (int index);
+
+	//
+	//
+	static void	Update_Field_List (void);
 
 protected:
 	

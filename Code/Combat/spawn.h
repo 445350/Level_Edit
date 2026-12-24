@@ -80,6 +80,8 @@ public:
 
 	int											Get_Player_Type( void )	const					{ return PlayerType; }
 	bool											Is_Multiplay_Weapon_Spawner(void) const	{ return IsMultiplayWeaponSpawner; }
+	bool											Is_Primary(void) const								{ return IsPrimary; }
+	bool											Is_Soldier_Startup(void) const					{ return IsSoldierStartup; }
 
 protected:
 	DynamicVectorClass<int>					SpawnDefinitionIDList;

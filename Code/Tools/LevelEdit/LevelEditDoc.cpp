@@ -21,6 +21,7 @@
 
 #include "stdafx.h"
 #include "editorsafety.h"
+#include "editorlevelfile.h"
 #include "leveledit.h"
 #include "leveleditdoc.h"
 #include "utils.h"
@@ -856,10 +857,21 @@ CLevelEditDoc::Get_Coord_System_Transform (NodeClass *node)
 BOOL
 CLevelEditDoc::OnOpenDocument (LPCTSTR path) 
 {
-	::Get_Main_View ()->Allow_Repaint (false);
-
 	DWORD start_time = ::GetTickCount ();
 	LOAD_TIMER ("doc.total");
+
+	//
+	//
+	std::vector<char> level_bytes;
+	CString why;
+	EditorLevelFileClass::Set_Last_Error ("");
+	if (!EditorLevelFileClass::Read (path, level_bytes, why)) {
+		EditorLevelFileClass::Set_Last_Error (EditorLevelFileClass::Describe (path, why));
+		EditorLevelFileClass::Report (EditorLevelFileClass::Get_Last_Error ());
+		return FALSE;
+	}
+
+	::Get_Main_View ()->Allow_Repaint (false);
 	
 	//
 	// Start a new document
@@ -874,8 +886,20 @@ CLevelEditDoc::OnOpenDocument (LPCTSTR path)
 	//
 	{
 		LOAD_TIMER ("doc.load_level");
-		EditorSaveLoadClass::Load_Level (path);
+		if (!EditorSaveLoadClass::Load_Level_Bytes (&level_bytes[0], (int)level_bytes.size ())) {
+
+			//
+			//
+			OnNewDocument ();
+			SetTitle ("Untitled");
+			EditorLevelFileClass::Show_Title ();
+			EditorLevelFileClass::Set_Last_Error (EditorLevelFileClass::Describe (path,
+				"part of the level could not be loaded. The file was not changed, and a new level is open now"));
+			EditorLevelFileClass::Report (EditorLevelFileClass::Get_Last_Error ());
+			return FALSE;
+		}
 	}
+	std::vector<char> ().swap (level_bytes);
 	SetModifiedFlag (false);
 
 	//
@@ -897,19 +921,6 @@ CLevelEditDoc::OnOpenDocument (LPCTSTR path)
 		
 	::Get_Main_View ()->Allow_Repaint (true);
 	return TRUE;
-}
-
-
-///////////////////////////////////////////////////////////////
-//
-//  Set_Current_Path
-//
-///////////////////////////////////////////////////////////////
-void
-CLevelEditDoc::Set_Current_Path (const char *path)
-{
-	m_strPathName = path;		
-	return ;	
 }
 
 
@@ -981,7 +992,7 @@ CLevelEditDoc::OnFileSave (void)
 
 #ifdef PUBLIC_EDITOR_VER
 
-	if (m_strPathName.IsEmpty () || ::GetFileAttributes (m_strPathName) == 0xFFFFFFFF) {
+	if (!Has_Level_File ()) {
 		
 		//
 		//	Pick a new path and save to it
@@ -1044,9 +1055,11 @@ CLevelEditDoc::Pick_Save_Path (CString &save_path)
 	bool retval = false;
 
 	//
-	// Determine which directory we should save to
 	//
-	CString full_path = ::Get_File_Mgr ()->Make_Full_Path (LEVELS_ASSET_DIR);		
+	CString full_path = m_strPathName.IsEmpty () ? theApp.GetProfileString (CONFIG_KEY, LAST_SAVE_DIR_VALUE) : ::Strip_Filename_From_Path (m_strPathName);
+	if (full_path.IsEmpty () || ::GetFileAttributes (full_path) == INVALID_FILE_ATTRIBUTES) {
+		full_path = ::Get_File_Mgr ()->Make_Full_Path (LEVELS_ASSET_DIR);
+	}
 	_pThe3DAssetManager->Set_Current_Directory (full_path);
 
 	//
@@ -1087,27 +1100,66 @@ CLevelEditDoc::Pick_Save_Path (CString &save_path)
 
 //////////////////////////////////////////////////////////////////////////
 //
+//
+//
+//////////////////////////////////////////////////////////////////////////
+bool
+CLevelEditDoc::Has_Level_File (void)
+{
+	return !m_strPathName.IsEmpty () && ::GetFileAttributes (m_strPathName) != INVALID_FILE_ATTRIBUTES;
+}
+
+
+//////////////////////////////////////////////////////////////////////////
+//
+//
+//
+//////////////////////////////////////////////////////////////////////////
+BOOL
+CLevelEditDoc::DoFileSave (void)
+{
+	CString full_path = m_strPathName;
+	if (!Has_Level_File () && !Pick_Save_Path (full_path)) {
+		return FALSE;
+	}
+	return Save_Level_File (full_path, false) ? TRUE : FALSE;
+}
+
+
+//////////////////////////////////////////////////////////////////////////
+//
 //	Save_Level_File
 //
 //////////////////////////////////////////////////////////////////////////
-void
-CLevelEditDoc::Save_Level_File (const char *full_path)
+bool
+CLevelEditDoc::Save_Level_File (const char *full_path, bool for_game)
 {
 	//
-	// Reset the title and change the document name
 	//
-	SetPathName (full_path);
+	CString old_path	= m_strPathName;
+	CString old_title	= GetTitle ();
+	CString new_path	= full_path;
+	SetPathName (new_path, FALSE);
+	EditorLevelFileClass::Show_Title ();
 
 	//
 	//
-	if (!OnSaveDocument (full_path)) {
-		return ;
+	if (!OnSaveDocument (new_path)) {
+		m_strPathName = old_path;
+		SetTitle (old_title);
+		EditorLevelFileClass::Show_Title ();
+		return false;
+	}
+	theApp.AddToRecentFileList (m_strPathName);
+	if (!for_game) {
+		return true;
 	}
 
 	//
 	//	Save in game format
 	//
 	ExporterClass exporter;
-	exporter.Export_Level_Only (full_path);
-	return ;
+	exporter.Export_Level_Only (new_path);
+	exporter.Get_Report ().Show ();
+	return true;
 }

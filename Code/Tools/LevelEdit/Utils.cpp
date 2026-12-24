@@ -2294,12 +2294,7 @@ Instance_Definition (DefinitionClass *definition)
 		//
 		//	Warn the user that we were unable to create the object
 		//
-		if (::Is_Unattended_Run () || ::Is_Silent_Mode ()) {
-			::Output_Message (message + "\r\n");
-		} else {
-			HWND parent_wnd = ::AfxGetMainWnd ()->m_hWnd;
-			::MessageBox (parent_wnd, message, "Preset Error", MB_ICONERROR | MB_OK);
-		}
+		EditorSafetyClass::Report_Message (message, "Preset Error", MB_ICONERROR | MB_OK);
 	}
 
 	return new_object;
@@ -2364,8 +2359,14 @@ Perform_Job (LPCTSTR filename, bool delete_on_completion)
 		//	Load the requested level
 		//
 		::Get_Main_View ()->Allow_Repaint (false);
-		EditorSaveLoadClass::Load_Level (level_file);
+		bool loaded = EditorSaveLoadClass::Load_Level (level_file);
 		::Get_Main_View ()->Allow_Repaint (true);
+		if (!loaded) {
+			if (delete_on_completion) {
+				::DeleteFile (filename);
+			}
+			return ;
+		}
 
 		//
 		//

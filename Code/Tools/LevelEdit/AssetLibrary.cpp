@@ -812,6 +812,40 @@ Disconnect (std::string &note, std::string &error, const volatile long *stop)
 }
 
 
+static void
+Suggest_Packages (AJson &result, const char *list_name)
+{
+	const AJson *list = result.Get (list_name);
+	const AJson *in_game = result.Get ("in_game");
+	if ((list == NULL || list->Items.empty ()) && (in_game == NULL || in_game->Items.empty ())) {
+		result.Set ("suggestion", AJson::Make_String ("Nothing has that name. library_find_packages searches whole packages by words "
+			"in their name, author, description, files and presets."));
+	}
+	return ;
+}
+
+
+bool
+Find_Packages (const std::string &query, const std::string &type, int page, AJson &result, std::string &error, const volatile long *stop)
+{
+	char number[32];
+	::sprintf (number, "&page=%d", (page < 1) ? 1 : page);
+	std::string path = "/packages?q=" + Percent (Clean (query, 200)) + "&type=" + Percent (Clean (type, 40)) + number;
+	SettingsStruct settings;
+	Load_Settings (settings);
+	if (!Call ("GET", path, "", true, NULL, settings.Address, &result, error, stop)) {
+		return false;
+	}
+	const AJson *packages = result.Get ("packages");
+	if (packages == NULL || !packages->Is_Array ()) {
+		error = "The library's answer about its packages could not be read.";
+		return false;
+	}
+	Add_Origin (result, settings.Address);
+	return true;
+}
+
+
 bool
 Find_Presets
 (
@@ -845,6 +879,9 @@ Find_Presets
 		return false;
 	}
 	Add_Origin (result, settings.Address);
+	if (!stock && !query.empty ()) {
+		Suggest_Packages (result, "presets");
+	}
 	return true;
 }
 
@@ -962,6 +999,9 @@ Find_Files
 		return false;
 	}
 	Add_Origin (result, settings.Address);
+	if (!file.empty ()) {
+		Suggest_Packages (result, "files");
+	}
 	return true;
 }
 

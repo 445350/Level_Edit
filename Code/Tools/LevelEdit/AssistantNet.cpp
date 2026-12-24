@@ -181,7 +181,10 @@ HttpClass::HttpClass (void)
 	:	Session (NULL),
 		Active (NULL),
 		Cancelled (0),
-		ReplyTimeout (900000)
+		ReplyTimeout (900000),
+		Stream (false),
+		Lost (false),
+		RetryAfter (-1)
 {
 	::InitializeCriticalSection (&Lock);
 	return ;
@@ -222,6 +225,41 @@ HttpClass::Reset_Cancel (void)
 }
 
 
+static std::string
+Header_Text (HINTERNET request, const wchar_t *name)
+{
+	wchar_t value[256] = { 0 };
+	DWORD size = sizeof (value) - sizeof (wchar_t);
+	if (!::WinHttpQueryHeaders (request, WINHTTP_QUERY_CUSTOM, name, value, &size, WINHTTP_NO_HEADER_INDEX)) {
+		return std::string ();
+	}
+	return Wide_To_Utf8 (value);
+}
+
+
+static int
+Wait_Seconds (const std::string &text)
+{
+	if (text.empty ()) {
+		return -1;
+	}
+	if (text[0] >= '0' && text[0] <= '9') {
+		double seconds = ::atof (text.c_str ());
+		return (seconds > 1000000) ? 1000000 : (int)(seconds + 0.999);
+	}
+	SYSTEMTIME then;
+	FILETIME then_file;
+	FILETIME now_file;
+	if (!::WinHttpTimeToSystemTime (Utf8_To_Wide (text).c_str (), &then) || !::SystemTimeToFileTime (&then, &then_file)) {
+		return -1;
+	}
+	::GetSystemTimeAsFileTime (&now_file);
+	ULARGE_INTEGER until = { then_file.dwLowDateTime, then_file.dwHighDateTime };
+	ULARGE_INTEGER now = { now_file.dwLowDateTime, now_file.dwHighDateTime };
+	return (until.QuadPart > now.QuadPart) ? (int)((until.QuadPart - now.QuadPart) / 10000000) + 1 : 0;
+}
+
+
 bool
 HttpClass::Request
 (
@@ -231,11 +269,16 @@ HttpClass::Request
 	const std::string &					body,
 	int &										status,
 	std::string &							reply,
-	std::string &							error
+	std::string &							error,
+	HttpSinkClass *						sink
 )
 {
 	status = 0;
 	reply.clear ();
+	Stream = false;
+	Lost = false;
+	RetryAfter = -1;
+	ShouldRetry.clear ();
 	if (Cancelled != 0) {
 		error = "cancelled";
 		return false;
@@ -309,6 +352,9 @@ HttpClass::Request
 		::WinHttpQueryHeaders (request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
 			&code, &size, WINHTTP_NO_HEADER_INDEX);
 		status = (int)code;
+		RetryAfter = Wait_Seconds (Header_Text (request, L"Retry-After"));
+		ShouldRetry = Header_Text (request, L"x-should-retry");
+		Stream = ::_strnicmp (Header_Text (request, L"Content-Type").c_str (), "text/event-stream", 17) == 0;
 
 		for (;;) {
 			DWORD available = 0;
@@ -327,6 +373,9 @@ HttpClass::Request
 				break;
 			}
 			reply.resize (old_size + read);
+			if (sink != NULL && Stream && status >= 200 && status < 300) {
+				sink->On_Data (reply.data () + old_size, read);
+			}
 		}
 	}
 
@@ -345,6 +394,7 @@ HttpClass::Request
 		return false;
 	}
 	if (!ok) {
+		Lost = (last_error == ERROR_WINHTTP_CONNECTION_ERROR || last_error == ERROR_WINHTTP_INVALID_SERVER_RESPONSE);
 		error = WinHttp_Error_Text (last_error);
 		return false;
 	}
@@ -681,7 +731,7 @@ Ssh_Open (const SshSettings &settings, int &local_port, std::string &error, vola
 static std::wstring
 Credential_Name (const std::string &name)
 {
-	return L"Renegade Level Editor/Assistant/" + Utf8_To_Wide (name);
+	return (Is_Hidden_Run () ? L"Renegade Level Editor Test/Assistant/" : L"Renegade Level Editor/Assistant/") + Utf8_To_Wide (name);
 }
 
 

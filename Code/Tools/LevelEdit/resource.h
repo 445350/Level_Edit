@@ -737,7 +737,6 @@
 #define IDM_CAM_SPEED_INCREASE          32818
 #define IDM_CAM_SPEED_DECREASE          32819
 #define IDM_CAM_RESET                   32820
-#define IDM_GEN_VIS                     32821
 #define IDM_TOGGLE_VIS_WINDOW           32822
 #define IDM_ANI_FIRST_FRAME             32823
 #define IDM_ANI_BACK_FRAME              32824
@@ -881,6 +880,7 @@
 #define IDM_MODE_TWIDDLER               32988
 #define IDM_MODE_STRING                 32989
 #define IDM_COMPRESS_TEXTURES           32990
+#define IDM_PACK_FROM_MAPS              34730
 #define IDM_EXPORT_FILE_USAGE_REPORT    32991
 #define IDM_EXPORT_MISSING_TRANSLATION_REPORT 32992
 #define IDM_EXPORT_LANGUAGE             32993
@@ -951,6 +951,7 @@
 #define IDC_FIND_GOTO                   1904
 #define IDC_FIND_INSTANCES              1905
 #define IDC_FIND_COUNT                  1906
+#define IDC_FIND_WHERE                  5820
 #define IDC_SET_AUTOSAVE                1910
 #define IDC_SET_BACKUPS                 1911
 #define IDC_SET_UNDO                    1912
@@ -999,7 +1000,10 @@
 #define IDM_EX_SESSION_LEAVE            34537
 #define IDM_EX_SESSION_STATUS           34538
 #define IDM_EX_CHECK_UPDATES            34539
-#define IDM_EX_LAST                     34539
+#define IDM_EX_SESSION_REVISIONS        34540
+#define IDM_EX_SESSION_BLAME            34541
+#define IDM_EX_SESSION_COLORS           34542
+#define IDM_EX_LAST                     34542
 #define IDD_EX_GROUPS                   383
 #define IDD_EDITOR_UPDATE               391
 #define IDC_UPD_TEXT                    1960
@@ -1016,6 +1020,7 @@
 #define IDC_LIB_CONNECT                 1944
 #define IDC_LIB_DISCONNECT              1945
 #define IDC_LIB_UPDATES                 1946
+#define IDC_LIB_SEARCH                  1953
 #define IDD_LIBRARY_UPDATES             396
 #define IDC_LUP_PACKAGE                 1947
 #define IDC_LUP_LOOK                    1948
@@ -1023,6 +1028,16 @@
 #define IDC_LUP_TEXT                    1950
 #define IDC_LUP_LIST                    1951
 #define IDC_LUP_UNDO                    1952
+#define IDD_LIBRARY_SEARCH              397
+#define IDC_LFP_WORDS                   1980
+#define IDC_LFP_TYPE                    1981
+#define IDC_LFP_LIST                    1982
+#define IDC_LFP_COUNT                   1983
+#define IDC_LFP_PREVIOUS                1984
+#define IDC_LFP_NEXT                    1985
+#define IDC_LFP_DETAILS                 1986
+#define IDC_LFP_INSTALL                 1987
+#define IDC_LFP_TEXT                    1988
 #define IDC_EXG_LIST                    1930
 #define IDC_EXG_SELECT                  1931
 #define IDC_EXG_ADD                     1932
@@ -1037,6 +1052,17 @@
 #define IDC_VISCHECK_GOTO               1706
 #define IDC_VISCHECK_FIX                1707
 #define IDM_VIS_CHECK                   34600
+#define IDD_SHORTCUTS                   5700
+#define IDC_SHORTCUTS_LIST              5701
+#define IDC_ABOUT_VERSION               5702
+#define IDM_HELP_SHORTCUTS              34700
+#define IDM_RECOVER_LEVEL               34760
+#define IDD_RECOVER_LEVEL               5760
+#define IDC_RECOVER_LIST                5761
+#define IDC_RECOVER_TEXT                5762
+#define IDC_RECOVER_PATH                5763
+#define IDC_RECOVER_DELETE              5764
+#define IDC_DELETE_FIELD_BUTTON         5765
 
 // Next default values for new objects
 // 

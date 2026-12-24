@@ -3,6 +3,8 @@
 
 
 #include "stdafx.h"
+#include "editorundosteps.h"
+#include "editorfind.h"
 #include "editorservetools.h"
 #include "editorterraincommands.h"
 #include "editormeshcommands.h"
@@ -12,6 +14,7 @@
 #include "editorbatch.h"
 #include "editorcommands.h"
 #include "editorsafety.h"
+#include "editorlevelfile.h"
 #include "editorsaveload.h"
 #include "leveledit.h"
 #include "leveleditdoc.h"
@@ -1430,15 +1433,21 @@ Run_More_Commands (const std::vector<std::string> &tokens, std::string &result, 
 
 	if (command == "find") {
 		if (!Need_Level (error) || argc < 1) {
-			error = error.empty () ? "usage: find <text in name, preset or ID> [limit]" : error;
+			error = error.empty () ? "usage: find <text in name, preset or ID> [limit] [in=scripts|models|comments|all]" : error;
 			return false;
 		}
 		std::string wanted = Lower (tokens[1]);
 		int limit = 100;
+		int where = EditorFindClass::NAMES;
+		if (!Editor_Find_Take_Where (tokens, argc, where, error)) {
+			return false;
+		}
 		if (argc >= 2 && !Parse_Int (tokens[2], limit)) {
 			error = "the limit must be a number";
 			return false;
 		}
+		EditorFindClass finder (tokens[1].c_str (), where);
+		std::vector<std::pair<uint32, std::string> > reasons;
 		JsonWriterClass json;
 		json.Begin_Object ();
 		json.Begin_Array ("objects");
@@ -1447,17 +1456,24 @@ Run_More_Commands (const std::vector<std::string> &tokens, std::string &result, 
 			char id_text[32];
 			::sprintf (id_text, "%u", node->Get_ID ());
 			PresetClass *preset = node->Get_Preset ();
-			if (	Contains_Text (node->Get_Name (), wanted) ||
-					Contains_Text (id_text, wanted) ||
-					(preset != NULL && Contains_Text (preset->Get_Name (), wanted)))
+			std::string reason;
+			if (	((where == EditorFindClass::NAMES || where == EditorFindClass::EVERYTHING) &&
+						(Contains_Text (node->Get_Name (), wanted) ||
+						 Contains_Text (id_text, wanted) ||
+						 (preset != NULL && Contains_Text (preset->Get_Name (), wanted)))) ||
+					(where != EditorFindClass::NAMES && finder.Matches (node, reason)))
 			{
 				if (found < limit) {
 					EditorCommandsClass::Describe_Node (json, node, false);
+					if (!reason.empty ()) {
+						reasons.push_back (std::make_pair (node->Get_ID (), reason));
+					}
 				}
 				found ++;
 			}
 		}
 		json.End_Array ();
+		Editor_Find_Reasons_Json (json, reasons);
 		json.Integer ("found", found);
 		json.End_Object ();
 		result = json.Get_Text ();
@@ -1505,6 +1521,9 @@ Run_More_Commands (const std::vector<std::string> &tokens, std::string &result, 
 				error = "the radius must be a positive number of metres";
 				return false;
 			}
+			NODE_LIST undo_nodes;
+			undo_nodes.Add (node);
+			scene->Get_Undo_Mgr ().Begin_Operation (OPERATION_PROPERTIES, undo_nodes, "Sphere size");
 			node->Set_Attenuation_Radius (radius);
 			if (node->Get_Type () == NODE_TYPE_LIGHT) {
 				scene->Update_Lighting ();
@@ -1535,12 +1554,17 @@ Run_More_Commands (const std::vector<std::string> &tokens, std::string &result, 
 				error = (index == -2) ? "more than one setting is called " + tokens[2] + "; use its index" : "no setting " + tokens[2];
 				return false;
 			}
+			NODE_LIST undo_nodes;
+			undo_nodes.Add (node);
+			scene->Get_Undo_Mgr ().Begin_Operation (OPERATION_PROPERTIES, undo_nodes);
 			bool ok = Text_To_Parameter (parameter, Join (tokens, 3), error);
 			definition->Unlock_Parameter (index);
 			if (!ok) {
+				scene->Get_Undo_Mgr ().Discard_Last_If_No_Op ();
 				return false;
 			}
 			Apply_Instance_Settings (node);
+			scene->Get_Undo_Mgr ().Discard_Last_If_No_Op ();
 			::Set_Modified (true);
 		}
 		JsonWriterClass json;
@@ -1669,6 +1693,7 @@ Run_More_Commands (const std::vector<std::string> &tokens, std::string &result, 
 			return false;
 		}
 		::Perform_Job (path.c_str (), false);
+		::Set_Modified (true);
 		result = "true";
 		return true;
 	}
@@ -1772,10 +1797,21 @@ Run_More_Commands (const std::vector<std::string> &tokens, std::string &result, 
 		json.Begin_Array ("exported");
 		::Get_Main_View ()->Allow_Repaint (false);
 		CLevelEditDoc::Set_Is_Batch_Export_Mode (true);
+		std::string failed;
 		for (size_t index = 3; index < tokens.size (); index ++) {
 			::Get_Current_Document ()->OnNewDocument ();
 			CString lvl_filename = tokens[index].c_str ();
-			EditorSaveLoadClass::Load_Level (lvl_filename);
+			if (!EditorSaveLoadClass::Load_Level (lvl_filename)) {
+
+				::Get_Current_Document ()->OnNewDocument ();
+				::Get_Main_View ()->Allow_Repaint (false);
+				json.Begin_Object ();
+				json.String ("level", lvl_filename);
+				json.String ("error", EditorLevelFileClass::Get_Last_Error ());
+				json.Bool ("written", false);
+				json.End_Object ();
+				continue;
+			}
 			::Get_Current_Document ()->SetModifiedFlag (false);
 			CString base = ::Asset_Name_From_Filename (::Get_Filename_From_Path (lvl_filename));
 			CString export_path = out_dir.c_str ();
@@ -1785,11 +1821,17 @@ Run_More_Commands (const std::vector<std::string> &tokens, std::string &result, 
 			::Create_Dir_If_Necessary (export_path);
 			CString full_path = Make_Path (export_path, base) + ".mix";
 			ExporterClass exporter;
-			exporter.Export_Level (full_path);
+			bool written = exporter.Export_Level (full_path);
 			json.Begin_Object ();
 			json.String ("level", lvl_filename);
 			json.String ("mix", full_path);
-			json.Bool ("written", File_Exists ((LPCTSTR)full_path));
+			json.Bool ("written", written);
+			if (written) {
+				json.Raw ("report", exporter.Get_Report ().To_Json ().c_str ());
+			} else {
+				json.String ("error", exporter.Get_Report ().Get_Error ().c_str ());
+				failed += (failed.empty () ? "" : "; ") + std::string ((LPCTSTR)base) + ": " + exporter.Get_Report ().Get_Error ();
+			}
 			json.End_Object ();
 		}
 		CLevelEditDoc::Set_Is_Batch_Export_Mode (false);
@@ -1798,6 +1840,10 @@ Run_More_Commands (const std::vector<std::string> &tokens, std::string &result, 
 		json.String ("note", "the last level stays open in the editor");
 		json.End_Object ();
 		result = json.Get_Text ();
+		if (!failed.empty ()) {
+			error = "not all levels were exported: " + failed;
+			return false;
+		}
 		return true;
 	}
 
@@ -1827,13 +1873,23 @@ Run_More_Commands (const std::vector<std::string> &tokens, std::string &result, 
 			TDBCategoryClass *category = TranslateDBClass::Find_Category ("Installer");
 			if (category != NULL) {
 				TranslateDBClass::Set_Export_Filter (TranslateDBClass::FILTER_IF_NOT_EQUAL, category->Get_ID ());
-				StringsMgrClass::Save_Translation_Database (path.c_str ());
+				error = ::Export_Target_Problem (path.c_str ());
+				if (error.empty ()) {
+					StringsMgrClass::Save_Translation_Database (path.c_str ());
+					error = ::Export_Target_Problem (path.c_str ());
+				}
+				if (!error.empty ()) {
+					error = path + " cannot be written: " + error;
+				} else {
+					Wrote_File (path, error);
+				}
 			} else {
 				error = "the strings table has no Installer category";
 			}
 		} else {
 			ExporterClass exporter;
 			exporter.Export_Database_Mix (::Strip_Filename_From_Path (path.c_str ()));
+			error = exporter.Get_Report ().Get_Error ();
 		}
 		TranslateDBClass::Set_Export_Filter (TranslateDBClass::FILTER_DISABLED, 0);
 		TranslateDBClass::Enable_Single_Language_Export (false);
@@ -1900,6 +1956,7 @@ Run_More_Commands (const std::vector<std::string> &tokens, std::string &result, 
 				" [look=<obj id>] [innate=yes] [key=yes] [interruptable=yes] [probability=<n>] [priority=<n>] [maxdist=<m>]" : error;
 			return false;
 		}
+		EditorUndoScopeClass undo ("Conversation", EditorUndoScopeClass::CONVERSATIONS);
 		ConversationClass *conversation = NULL;
 		if (adding) {
 			if (ConversationMgrClass::Find_Conversation (tokens[1].c_str ()) != NULL) {
@@ -1953,6 +2010,7 @@ Run_More_Commands (const std::vector<std::string> &tokens, std::string &result, 
 			error = "global conversations live in the shared conversation database; delete them in the editor window";
 			return false;
 		}
+		EditorUndoScopeClass undo ("Delete conversation", EditorUndoScopeClass::CONVERSATIONS);
 		ConversationMgrClass::Remove_Conversation (conversation);
 		::Set_Modified (true);
 		Refresh_Conversation_Page ();
@@ -2034,9 +2092,11 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 		if (!Need_Level (error) || !Collect_Nodes (tokens, 1, nodes, error)) {
 			return false;
 		}
+		scene->Get_Undo_Mgr ().Begin_Operation (OPERATION_PROPERTIES, nodes, (command == "lock") ? "Lock" : "Unlock");
 		for (int index = 0; index < nodes.Count (); index ++) {
 			nodes[index]->Lock (command == "lock");
 		}
+		scene->Get_Undo_Mgr ().Discard_Last_If_No_Op ();
 		::Set_Modified (true);
 		JsonWriterClass json;
 		json.Begin_Object ();
@@ -2171,6 +2231,7 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 				error = "this building takes no points (only refineries, war factories and airstrips do)";
 				return false;
 			}
+			EditorUndoScopeClass undo ("Add point", EditorUndoScopeClass::OBJECTS);
 			if (building->Add_Child_Node (Make_Transform (position, heading)) == NULL) {
 				error = "the building did not take the point";
 				return false;
@@ -2206,9 +2267,14 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 		}
 		NodeClass *child = building->Get_Sub_Node (index);
 		if (move) {
+			NODE_LIST undo_nodes;
+			undo_nodes.Add (child);
+			scene->Get_Undo_Mgr ().Begin_Operation (OPERATION_MOVE, undo_nodes);
 			child->Set_Transform (Make_Transform (position, heading));
 			building->Update_Lines ();
 		} else {
+			EditorUndoScopeClass undo ("Delete point", EditorUndoScopeClass::OBJECTS);
+			child->Remove_From_Scene ();
 			building->Remove_Child_Node (child);
 		}
 		::Set_Modified (true);
@@ -2232,6 +2298,7 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 		} else {
 			NodeMgrClass::Build_ID_Collision_List (nodes);
 		}
+		EditorUndoScopeClass undo ("Change IDs", EditorUndoScopeClass::IDS);
 		JsonWriterClass json;
 		json.Begin_Object ();
 		json.Begin_Array ("collisions");
@@ -2260,6 +2327,7 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 		if (!Need_Level (error) || !Collect_Nodes (tokens, 1, nodes, error)) {
 			return false;
 		}
+		EditorUndoScopeClass undo ("Change IDs", EditorUndoScopeClass::IDS);
 		JsonWriterClass json;
 		json.Begin_Object ();
 		json.Begin_Array ("remapped");
@@ -2338,10 +2406,12 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 				return false;
 			}
 			ChunkLoadClass cload (&file_obj);
+			EditorUndoScopeClass undo ("Import static objects", EditorUndoScopeClass::OBJECTS | EditorUndoScopeClass::IDS | EditorUndoScopeClass::SETTINGS | EditorUndoScopeClass::STATIC_DATA);
 			NODE_LIST obj_list;
 			NodeMgrClass::Remove_Static_Objects (obj_list);
 			for (int index = 0; index < obj_list.Count (); index ++) {
 				NodeClass *node = obj_list[index];
+				node->Remove_From_Scene ();
 				MEMBER_RELEASE (node);
 			}
 			EditorSaveLoadClass::Set_Loaded_Vis_Valid (true);
@@ -2432,6 +2502,7 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 		if (!Need_Level (error)) {
 			return false;
 		}
+		EditorUndoScopeClass undo ("Level settings", EditorUndoScopeClass::SETTINGS);
 		for (size_t index = 1; index < tokens.size (); ) {
 			std::string key = Lower (tokens[index]);
 			size_t left = tokens.size () - index - 1;
@@ -2510,6 +2581,7 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 		if (!Need_Level (error)) {
 			return false;
 		}
+		EditorUndoScopeClass undo ("Background settings", EditorUndoScopeClass::SETTINGS);
 		for (size_t index = 1; index < tokens.size (); ) {
 			std::string key = Lower (tokens[index]);
 			size_t left = tokens.size () - index - 1;
@@ -2662,6 +2734,7 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 		LightClass *sun = scene->Get_Sun_Light ();
 		float yaw = 0, pitch = 0;
 		scene->Get_Sun_Light_Orientation (&yaw, &pitch);
+		EditorUndoScopeClass undo ("Sunlight", EditorUndoScopeClass::SETTINGS);
 		for (size_t index = 1; index < tokens.size (); ) {
 			std::string key = Lower (tokens[index]);
 			size_t left = tokens.size () - index - 1;
@@ -2720,6 +2793,7 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 			return false;
 		}
 		if (argc > 0) {
+			EditorUndoScopeClass undo ("Ambient light", EditorUndoScopeClass::SETTINGS);
 			scene->Set_Ambient_Light (color);
 			scene->Update_Lighting ();
 			::Set_Modified (true);
@@ -2838,6 +2912,7 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 		} else {
 			DynamicVectorClass<StringClass> files;
 			files.Add (path.c_str ());
+			EditorUndoScopeClass undo ("Import lights", EditorUndoScopeClass::OBJECTS);
 			scene->Import_Lights (files);
 		}
 		::Set_Modified (true);
@@ -3050,6 +3125,7 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 		scene->Re_Partition_Static_Objects ();
 		scene->Re_Partition_Static_Lights ();
 		scene->Re_Partition_Audio_System ();
+		::Set_Modified (true);
 		result = "true";
 		return true;
 	}
@@ -3356,7 +3432,9 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 		EditorJobsClass::Progress ("export package", -1);
 		ExporterClass exporter;
 		exporter.Export_Package (path.c_str ());
-		return Wrote_File (path, error);
+		error = exporter.Get_Report ().Get_Error ();
+		result = exporter.Get_Report ().To_Json ();
+		return error.empty ();
 	}
 
 	if (command == "export-always") {
@@ -3371,8 +3449,9 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 		ExporterClass exporter;
 		exporter.Dont_Get_Latest_Versions (local);
 		exporter.Export_Always_Files (path.c_str ());
-		result = "true";
-		return true;
+		error = exporter.Get_Report ().Get_Error ();
+		result = exporter.Get_Report ().To_Json ();
+		return error.empty ();
 	}
 
 
@@ -3520,9 +3599,13 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 		if (have_dock) {
 			Matrix3D tm = Make_Transform (dock_pos, dock_heading);
 			if (base.Refinery->Get_Sub_Node_Count () > 0) {
+				NODE_LIST undo_nodes;
+				undo_nodes.Add (base.Refinery->Get_Sub_Node (0));
+				scene->Get_Undo_Mgr ().Begin_Operation (OPERATION_MOVE, undo_nodes);
 				base.Refinery->Get_Sub_Node (0)->Set_Transform (tm);
 				json.String (NULL, ("moved the refinery dock point to " + Format_Vector (dock_pos)).c_str ());
 			} else {
+				EditorUndoScopeClass undo ("Add point", EditorUndoScopeClass::OBJECTS);
 				base.Refinery->Add_Child_Node (tm);
 				json.String (NULL, ("added the refinery dock point at " + Format_Vector (dock_pos)).c_str ());
 			}
@@ -3565,6 +3648,9 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 				}
 				json.String (NULL, ("placed tiberium field zone " + std::string (preset->Get_Name ()) + " at " + Format_Vector (field_pos)).c_str ());
 			} else {
+				NODE_LIST undo_nodes;
+				undo_nodes.Add (field);
+				scene->Get_Undo_Mgr ().Begin_Operation (OPERATION_RESIZE, undo_nodes);
 				field->Set_Transform (Make_Transform (field_pos, 0));
 				json.String (NULL, ("moved the tiberium field zone to " + Format_Vector (field_pos)).c_str ());
 			}
@@ -3599,9 +3685,13 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 			if (have_creation) {
 				Matrix3D tm = Make_Transform (creation_pos, creation_heading);
 				if (base.Factory->Get_Sub_Node_Count () > 0) {
+					NODE_LIST undo_nodes;
+					undo_nodes.Add (base.Factory->Get_Sub_Node (0));
+					scene->Get_Undo_Mgr ().Begin_Operation (OPERATION_MOVE, undo_nodes);
 					base.Factory->Get_Sub_Node (0)->Set_Transform (tm);
 					json.String (NULL, ("moved the factory creation point to " + Format_Vector (creation_pos)).c_str ());
 				} else {
+					EditorUndoScopeClass undo ("Add point", EditorUndoScopeClass::OBJECTS);
 					base.Factory->Add_Child_Node (tm);
 					json.String (NULL, ("added the factory creation point at " + Format_Vector (creation_pos)).c_str ());
 				}
@@ -3624,6 +3714,9 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 					}
 					json.String (NULL, ("placed construction zone " + std::string (preset->Get_Name ()) + " at " + Format_Vector (position)).c_str ());
 				} else {
+					NODE_LIST undo_nodes;
+					undo_nodes.Add (zone);
+					scene->Get_Undo_Mgr ().Begin_Operation (OPERATION_RESIZE, undo_nodes);
 					zone->Set_Transform (Make_Transform (position, 0));
 					json.String (NULL, "moved the construction zone");
 				}

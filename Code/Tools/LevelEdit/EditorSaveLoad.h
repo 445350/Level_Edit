@@ -78,7 +78,8 @@ public:
 	virtual void				On_Post_Load (void);
 	virtual const char *		Name (void) const			{ return "EditorSaveLoadClass"; }
 
-	static void					Load_Level (LPCTSTR filename);
+	static bool					Load_Level (LPCTSTR filename);
+	static bool					Load_Level_Bytes (const char *bytes, int size);
 	static bool					Save_Level (LPCTSTR filename);
 
 	static bool					Save_Level_Copy (LPCTSTR filename);

@@ -85,6 +85,11 @@ public:
 	static void				Remove_Heightfield (EditableHeightfieldClass *heightfield);
 
 	//
+	//
+	static void				Insert_Heightfield (EditableHeightfieldClass *heightfield, int index);
+	static void				Take_Heightfield (EditableHeightfieldClass *heightfield);
+
+	//
 	//	Information
 	//
 	static int				Get_Heightfield_Count (void)	{ return HeightfieldList.Count (); }

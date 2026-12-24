@@ -57,6 +57,7 @@
 #include "terrainmaterial.h"
 #include "heightfieldmaterialsettingsdialog.h"
 #include "newheightfielddialog.h"
+#include "heightfieldundo.h"
 
 
 #ifdef _DEBUG
@@ -70,6 +71,51 @@ static char THIS_FILE[] = __FILE__;
 //	Static member initialization
 ///////////////////////////////////////////////////////////////////////
 HeightfieldPageClass * HeightfieldPageClass::_TheInstance	= NULL;
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+static void
+Fill_Field_List (HWND page)
+{
+	HWND list = ::GetDlgItem (page, IDC_FIELD_LIST_COMBO);
+	if (list == NULL) {
+		return ;
+	}
+
+	EditableHeightfieldClass *current = HeightfieldEditorClass::Get_Current_Heightfield ();
+	int count = HeightfieldMgrClass::Get_Heightfield_Count ();
+	::SendMessage (list, CB_RESETCONTENT, 0, 0);
+	if (count == 0) {
+		::SendMessage (list, CB_ADDSTRING, 0, (LPARAM)"(none)");
+	} else if (count > 1) {
+		CString text;
+		for (int index = 0; index < count; index ++) {
+			if (HeightfieldMgrClass::Get_Heightfield (index) == current) {
+				text.Format ("Under the cursor (now %d)", index + 1);
+			}
+		}
+		::SendMessage (list, CB_ADDSTRING, 0, (LPARAM)(LPCTSTR)text);
+	}
+
+	int selection = 0;
+	for (int index = 0; index < count; index ++) {
+		EditableHeightfieldClass *field = HeightfieldMgrClass::Get_Heightfield (index);
+		int item = ::SendMessage (list, CB_ADDSTRING, 0, (LPARAM)(LPCTSTR)HeightfieldUndoClass::Get_Name (field));
+		::SendMessage (list, CB_SETITEMDATA, item, (LPARAM)field);
+		if (field == HeightfieldUndoClass::Get_Chosen ()) {
+			selection = item;
+		}
+	}
+	::SendMessage (list, CB_SETCURSEL, selection, 0);
+	::EnableWindow (list, count > 0);
+	::EnableWindow (::GetDlgItem (page, IDC_DELETE_FIELD_BUTTON), count > 0);
+	::EnableWindow (::GetDlgItem (page, IDC_MATERIAL_SETTINGS_BUTTON), count > 0);
+	return ;
+}
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -123,6 +169,8 @@ BEGIN_MESSAGE_MAP(HeightfieldPageClass, CDialog)
 	ON_WM_DESTROY()
 	ON_BN_CLICKED(IDC_CREATE_NEW_BUTTON, OnCreateNewButton)
 	ON_BN_CLICKED(IDC_MATERIAL_SETTINGS_BUTTON, OnMaterialSettingsButton)
+	ON_BN_CLICKED(IDC_DELETE_FIELD_BUTTON, OnDeleteFieldButton)
+	ON_CBN_SELCHANGE(IDC_FIELD_LIST_COMBO, OnSelchangeFieldList)
 	//}}AFX_MSG_MAP
 END_MESSAGE_MAP()
 
@@ -207,6 +255,7 @@ HeightfieldPageClass::OnInitDialog (void)
 
 	SetProp (m_hWnd, "TRANS_ACCS", (HANDLE)1);
 	IsInitialized = true;
+	Fill_Field_List (m_hWnd);
 	return TRUE;
 }
 
@@ -247,6 +296,7 @@ HeightfieldPageClass::OnCommand (WPARAM wParam, LPARAM lParam)
 			case IDC_TEXTURE6_BUTTON:
 			case IDC_TEXTURE7_BUTTON:
 			case IDC_TEXTURE8_BUTTON:
+			case IDC_TEXTURE9_BUTTON:
 			{
 				if (HIWORD (wParam) == BN_CLICKED) {
 					int curr_texture = ctrl_id - IDC_TEXTURE0_BUTTON;
@@ -333,7 +383,7 @@ HeightfieldPageClass::Update_Material_Button (int index)
 		//
 		//	Get the material for this slot
 		//
-		TerrainMaterialClass *material = HeightfieldEditorClass::Get_Material (index);
+		TerrainMaterialClass *material = HeightfieldEditorClass::Peek_Material (index);
 		if (material != NULL) {
 
 			//
@@ -369,6 +419,13 @@ void
 HeightfieldPageClass::OnMaterialSettingsButton (void)
 {
 	int material_index = HeightfieldEditorClass::Get_Current_Texture ();
+	EditableHeightfieldClass *heightfield = HeightfieldEditorClass::Get_Current_Heightfield ();
+	if (heightfield == NULL) {
+		return ;
+	}
+
+	HeightfieldStrokeClass stroke ("Terrain Texture");
+	HeightfieldUndoClass::Before_Material (heightfield, material_index);
 
 	//
 	//	Display a dialog that allows the user to edit the settings for this
@@ -376,7 +433,7 @@ HeightfieldPageClass::OnMaterialSettingsButton (void)
 	//
 	HeightfieldMaterialSettingsDialogClass	dialog (this);
 	dialog.Set_Material (material_index);
-	if (dialog.DoModal () == IDOK) {
+	if (dialog.DoModal () == IDOK && heightfield == HeightfieldEditorClass::Get_Current_Heightfield ()) {
 		
 		//
 		//	Let the system know that this material has changed
@@ -387,3 +444,53 @@ HeightfieldPageClass::OnMaterialSettingsButton (void)
 	return ;
 }
 
+
+////////////////////////////////////////////////////////////////////////////
+//
+//
+////////////////////////////////////////////////////////////////////////////
+void
+HeightfieldPageClass::OnDeleteFieldButton (void)
+{
+	EditableHeightfieldClass *heightfield = HeightfieldEditorClass::Get_Current_Heightfield ();
+	if (heightfield == NULL) {
+		return ;
+	}
+
+	CString question = "Delete " + HeightfieldUndoClass::Get_Name (heightfield) + " from the level?\n\nEdit > Undo brings it back.";
+	if (	::MessageBox (::AfxGetMainWnd ()->m_hWnd, question, "Delete Heightfield", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) == IDYES &&
+			heightfield == HeightfieldEditorClass::Get_Current_Heightfield ())
+	{
+		HeightfieldUndoClass::Delete (heightfield);
+	}
+	return ;
+}
+
+
+////////////////////////////////////////////////////////////////////////////
+//
+//
+////////////////////////////////////////////////////////////////////////////
+void
+HeightfieldPageClass::OnSelchangeFieldList (void)
+{
+	int item = SendDlgItemMessage (IDC_FIELD_LIST_COMBO, CB_GETCURSEL);
+	if (item >= 0 && HeightfieldMgrClass::Get_Heightfield_Count () > 1) {
+		HeightfieldUndoClass::Choose ((EditableHeightfieldClass *)SendDlgItemMessage (IDC_FIELD_LIST_COMBO, CB_GETITEMDATA, item));
+	}
+	return ;
+}
+
+
+////////////////////////////////////////////////////////////////////////////
+//
+//
+////////////////////////////////////////////////////////////////////////////
+void
+HeightfieldPageClass::Update_Field_List (void)
+{
+	if (_TheInstance != NULL && ::IsWindow (_TheInstance->m_hWnd)) {
+		Fill_Field_List (_TheInstance->m_hWnd);
+	}
+	return ;
+}

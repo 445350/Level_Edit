@@ -115,6 +115,11 @@ bool PhysClass::Is_Rendering_Disabled(void)
 	return false;
 }
 
+#ifdef PARAM_EDITING_ON
+static bool _SunCheckSkipped = false;
+bool PhysClass::CheckLightingAtOnce = false;
+#endif
+
 PhysClass::PhysClass(void) :
 	Flags(DEFAULT_FLAGS),
 	Model(NULL),
@@ -289,6 +294,9 @@ LightEnvironmentClass * PhysClass::Get_Static_Lighting_Environment(void)
 		/*
 		** Next, update our sunlight status
 		*/
+#ifdef PARAM_EDITING_ON
+		_SunCheckSkipped = false;
+#endif
 		Update_Sun_Status();
 
 		/*
@@ -300,6 +308,12 @@ LightEnvironmentClass * PhysClass::Get_Static_Lighting_Environment(void)
 																						Get_Vis_Object_ID() );
 										
 		Set_Flag(STATIC_LIGHTING_DIRTY,false);
+
+#ifdef PARAM_EDITING_ON
+		if (_SunCheckSkipped) {
+			Set_Flag(STATIC_LIGHTING_DIRTY,true);
+		}
+#endif
 	} 
 
 	/*
@@ -312,7 +326,12 @@ void PhysClass::Update_Sun_Status(void)
 {
 	// Update sun status only four times per second
 	unsigned current_time=WW3D::Get_Sync_Time();
+#ifdef PARAM_EDITING_ON
+	_SunCheckSkipped = !CheckLightingAtOnce && (SunStatusLastUpdated != 0) && ((current_time-SunStatusLastUpdated)<250);
+	if (_SunCheckSkipped) return;
+#else
 	if ((current_time-SunStatusLastUpdated)<250) return;
+#endif
 	SunStatusLastUpdated=current_time;
 
 	PhysicsSceneClass * scene = PhysicsSceneClass::Get_Instance();

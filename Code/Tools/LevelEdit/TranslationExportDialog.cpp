@@ -160,6 +160,7 @@ TranslationExportDialogClass::Export_Game_Strings (void)
 	//
 	ExporterClass exporter;
 	exporter.Export_Database_Mix (::Strip_Filename_From_Path (Filename));
+	exporter.Get_Report ().Show ();
 
 	//
 	//	Turn off any filters we may have enabled

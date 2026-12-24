@@ -178,6 +178,11 @@ public:
 	//
 	void								Add_Preset (PresetClass *preset);
 	void								Sort_Items (uint32 class_id);
+
+	//
+	//
+	bool								Select_Preset (uint32 id);
+	bool								Drag_Preset (uint32 id, uint32 parent_id);
 	
 protected:
 
@@ -215,7 +220,7 @@ protected:
 	PresetClass *					Add_New_Preset (LPCTSTR name, bool is_temp = false, bool sel_new = true);
 	bool								Modify_Preset (void);
 	PresetClass *					Create_Preset (DefinitionFactoryClass *factory, bool is_temp);
-	void								Add_Terrain_Preset (LPCTSTR filename);
+	PresetClass *					Add_Terrain_Preset (LPCTSTR filename);
 
 	void								Build_Child_List (HTREEITEM parent_item, DynamicVectorClass<HTREEITEM> &list);
 

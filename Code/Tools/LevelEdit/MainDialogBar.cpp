@@ -32,6 +32,7 @@
 #include "heightfieldpage.h"
 #include "assistantpage.h"
 #include "uiscale.h"
+#include "leveleditview.h"
 
 
 #ifdef _DEBUG
@@ -58,6 +59,7 @@ MainDialogBarClass::MainDialogBarClass (void)
 	:	m_iCurrentTab (0),
 		m_PanelWidth (0),
 		m_IsDragging (false),
+		m_DragStartWidth (0),
 		m_DragOffset (0)
 {
 	//{{AFX_DATA_INIT(MainDialogBarClass)
@@ -216,16 +218,28 @@ MainDialogBarClass::Get_Panel_Width (void) const
 //
 /////////////////////////////////////////////////////////////////////////////
 void
-MainDialogBarClass::Set_Panel_Width (int width)
+MainDialogBarClass::Apply_Panel_Width (int width)
 {
 	width = Limit_Panel_Width (width);
-	if (width == Get_Panel_Width ()) {
-		return ;
-	}
+	if (width != Get_Panel_Width ()) {
+		m_PanelWidth = width;
+		GetParentFrame ()->RecalcLayout ();
 
-	m_PanelWidth = width;
-	theApp.WriteProfileInt ("Window", "SidePanelWidth", ::MulDiv (width, 96, Ui_Dpi ()));
-	GetParentFrame ()->RecalcLayout ();
+		RedrawWindow (NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+	}
+	return ;
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+void
+MainDialogBarClass::Set_Panel_Width (int width)
+{
+	Apply_Panel_Width (width);
+	theApp.WriteProfileInt ("Window", "SidePanelWidth", ::MulDiv (m_PanelWidth, 96, Ui_Dpi ()));
 	return ;
 }
 
@@ -296,33 +310,6 @@ MainDialogBarClass::Dragged_Width (CPoint point) const
 /////////////////////////////////////////////////////////////////////////////
 //
 //
-//
-/////////////////////////////////////////////////////////////////////////////
-void
-MainDialogBarClass::Show_Drag_Line (int width)
-{
-	if (::Is_Hidden_Run ()) {
-		return ;
-	}
-
-	if (m_DragLine.m_hWnd == NULL) {
-		LPCTSTR class_name = ::AfxRegisterWndClass (0, ::LoadCursor (NULL, IDC_SIZEWE), ::GetSysColorBrush (COLOR_HIGHLIGHT));
-		m_DragLine.CreateEx (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class_name, "", WS_POPUP | WS_DISABLED,
-									0, 0, 0, 0, GetParentFrame ()->m_hWnd, NULL);
-	}
-
-	CRect rect;
-	GetWindowRect (&rect);
-	m_DragLine.SetWindowPos (&CWnd::wndTop, rect.right - width, rect.top, Ui_Scale (3), rect.Height (),
-									 SWP_NOACTIVATE | SWP_SHOWWINDOW);
-	m_DragLine.UpdateWindow ();
-	return ;
-}
-
-
-/////////////////////////////////////////////////////////////////////////////
-//
-//
 /////////////////////////////////////////////////////////////////////////////
 void
 MainDialogBarClass::OnLButtonDown (UINT nFlags, CPoint point)
@@ -334,8 +321,11 @@ MainDialogBarClass::OnLButtonDown (UINT nFlags, CPoint point)
 
 	m_IsDragging = true;
 	m_DragOffset = point.x;
+	m_DragStartWidth = m_PanelWidth;
 	SetCapture ();
-	Show_Drag_Line (Get_Panel_Width ());
+	if (::Get_Main_View () != NULL) {
+		::Get_Main_View ()->Set_Live_Resize (true);
+	}
 	return ;
 }
 
@@ -365,7 +355,7 @@ void
 MainDialogBarClass::OnMouseMove (UINT nFlags, CPoint point)
 {
 	if (m_IsDragging) {
-		Show_Drag_Line (Dragged_Width (point));
+		Apply_Panel_Width (Dragged_Width (point));
 		return ;
 	}
 	CDialogBar::OnMouseMove (nFlags, point);
@@ -385,13 +375,29 @@ MainDialogBarClass::OnLButtonUp (UINT nFlags, CPoint point)
 		return ;
 	}
 
-	int width = Dragged_Width (point);
-	bool moved = (point.x != m_DragOffset);
-	::ReleaseCapture ();
-	if (moved) {
-		Set_Panel_Width (width);
+	if (point.x != m_DragOffset) {
+		Apply_Panel_Width (Dragged_Width (point));
 	}
+	::ReleaseCapture ();
 	return ;
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+bool
+MainDialogBarClass::Cancel_Drag (void)
+{
+	if (!m_IsDragging) {
+		return false;
+	}
+
+	Apply_Panel_Width (m_DragStartWidth);
+	m_PanelWidth = m_DragStartWidth;
+	::ReleaseCapture ();
+	return true;
 }
 
 
@@ -402,9 +408,12 @@ MainDialogBarClass::OnLButtonUp (UINT nFlags, CPoint point)
 void
 MainDialogBarClass::OnCaptureChanged (CWnd* pWnd)
 {
-	m_IsDragging = false;
-	if (m_DragLine.m_hWnd != NULL) {
-		m_DragLine.ShowWindow (SW_HIDE);
+	if (m_IsDragging) {
+		m_IsDragging = false;
+		if (::Get_Main_View () != NULL) {
+			::Get_Main_View ()->Set_Live_Resize (false);
+		}
+		Set_Panel_Width (m_PanelWidth);
 	}
 	CDialogBar::OnCaptureChanged (pWnd);
 	return ;

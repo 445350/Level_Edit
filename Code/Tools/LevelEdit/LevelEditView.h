@@ -100,8 +100,14 @@ protected:
 		//	Painting methods
 		//
 		void							Repaint_View (void);
+
+		void							Set_Live_Resize (bool onoff);
 		void							Start_Update (bool bstart = true);
 		bool							Is_Updating (void) { return (m_TimerID != 0); }
+
+		//
+		//
+		static bool					Is_Step_Frame (void) { return _IsStepFrame; }
 		HHOOK							Get_Hook (void) { return m_hMouseHook; }
 
 		//
@@ -130,7 +136,13 @@ protected:
 		static void					Allow_Repaint (bool active);
 
 	private:
-		
+
+		//
+		//
+		enum { FRAME_TIME = 16, STEP_TIME = 50 };
+		static bool					_IsStepFrame;
+		friend void CALLBACK		fnTimerCallback (UINT, UINT, DWORD, DWORD, DWORD);
+
 		////////////////////////////////////////////////////
 		//	Private member data
 		////////////////////////////////////////////////////
@@ -138,6 +150,7 @@ protected:
 		int							m_iDeviceIndex;
 		int							m_iBitsPerPixel;
 		bool							m_bRenderDeviceInitialized;
+		bool							m_IsLiveResize;
 		class CameraMgr *			m_pCameraMgr;
 		class MouseMgrClass *	m_pMouseMgr;
 		CPoint						m_LastMousePoint;

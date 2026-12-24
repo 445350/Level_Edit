@@ -592,3 +592,19 @@ SoundNodeClass::Load (ChunkLoadClass &cload)
 
 	return true;
 }
+
+
+//////////////////////////////////////////////////////////////////////
+//
+//
+//////////////////////////////////////////////////////////////////////
+void
+SoundNodeClass::Settings_Restored (bool own_settings)
+{
+	OverridePreset = own_settings;
+	Update_Sound ();
+	if (Sphere != NULL) {
+		Sphere->Set_Radius (Get_Attenuation_Radius ());
+	}
+	return ;
+}

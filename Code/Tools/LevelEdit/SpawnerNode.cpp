@@ -587,7 +587,9 @@ SpawnerNodeClass::Add_To_Scene (void)
 		SpawnPointNodeClass *spawn_point	= m_SpawnPointNodes[index];
 		EditorLineClass *line				= m_SpawnPointLines[index];
 		spawn_point->Add_To_Scene ();
-		scene->Add_Dynamic_Object (line);
+		if (line->Get_Culling_System () == NULL) {
+			scene->Add_Dynamic_Object (line);
+		}
 	}
 
 	NodeClass::Add_To_Scene ();
@@ -931,4 +933,52 @@ NodeClass *
 SpawnerNodeClass::Get_Sub_Node (int index)
 {
 	return m_SpawnPointNodes[index];
+}
+
+
+//////////////////////////////////////////////////////////////////////
+//
+//
+//////////////////////////////////////////////////////////////////////
+void
+SpawnerNodeClass::Set_Sub_Nodes (const NODE_LIST &nodes)
+{
+	SceneEditorClass *scene = ::Get_Scene_Editor ();
+	NODE_LIST list (nodes);
+	for (int index = 0; index < list.Count (); index ++) {
+		list[index]->Add_Ref ();
+	}
+
+	for (index = 0; index < m_SpawnPointNodes.Count (); index ++) {
+		SpawnPointNodeClass *node = m_SpawnPointNodes[index];
+		scene->Remove_Object (m_SpawnPointLines[index]);
+		m_SpawnPointLines[index]->Release_Ref ();
+		if (list.ID (node) == -1) {
+			node->Set_Spawner (NULL);
+			node->Remove_From_Scene ();
+		}
+		MEMBER_RELEASE (node);
+	}
+	m_SpawnPointNodes.Delete_All ();
+	m_SpawnPointLines.Delete_All ();
+
+	for (index = 0; index < list.Count (); index ++) {
+		SpawnPointNodeClass *node = (SpawnPointNodeClass *)list[index];
+		EditorLineClass *line = new EditorLineClass;
+		line->Set_Color (Vector3 (0.5F, 0, 0.75F));
+		node->Set_Spawner (this);
+		m_SpawnPointNodes.Add (node);
+		m_SpawnPointLines.Add (line);
+		if (m_IsInScene) {
+			if (!node->In_Scene ()) {
+				node->Add_To_Scene ();
+			}
+			scene->Add_Dynamic_Object (line);
+		}
+	}
+
+	if (m_PhysObj != NULL) {
+		Update_Lines ();
+	}
+	return ;
 }

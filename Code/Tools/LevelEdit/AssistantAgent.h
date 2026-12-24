@@ -129,6 +129,8 @@ AssistantPdfWay	Assistant_Pdf_Way (const AssistantConnection &connection);
 void					Assistant_Parts (const std::vector<AssistantAttachment> &attachments, const AssistantConnection &connection,
 									 std::vector<AssistantPart> &parts);
 
+const char *		Assistant_Picture_Type (const std::string &base64);
+
 class AssistantToolsClass
 {
 public:
@@ -136,6 +138,12 @@ public:
 	static AJson		Responses_Tools (void);
 	static AJson		Chat_Tools (void);
 	static int			Count (void);
+
+	static AJson		Describe_All (void);
+
+	static void			Unwrap (AssistantToolCall &call);
+
+	static std::string	Last_Question (void);
 
 	static void			Run (const AssistantToolCall &call, bool confirm_writes, AssistantToolResult &result);
 
@@ -154,6 +162,15 @@ public:
 	virtual void		Show (char kind, const std::string &utf8) = 0;
 	virtual void		Status (const std::string &utf8) = 0;
 
+	virtual void		Show_Partial (const std::string &utf8) = 0;
+	virtual void		Drop_Partial (void) = 0;
+
+	virtual std::string	Digest (size_t limit) = 0;
+
+	virtual void		Record_Result (const std::string &utf8) = 0;
+
+	virtual void		Save_Point (void) = 0;
+
 	virtual void		Run_Tool (const AssistantToolCall &call, AssistantToolResult &result) = 0;
 };
 
@@ -167,6 +184,10 @@ public:
 	~AssistantAgentClass (void);
 
 	void		Reset (void);
+
+	static std::string	Chat_Key (const AssistantConnection &connection);
+	AJson		Get_State (bool pictures) const;
+	void		Set_State (const std::string &chat_key, const AJson &state);
 
 	bool		Run_Turn (const AssistantConnection &connection, const std::string &api_key, int max_steps,
 						 const std::string &user_text_utf8, const std::vector<AssistantAttachment> &attachments,
@@ -188,13 +209,22 @@ public:
 private:
 	AssistantProviderClass *	Provider;
 	std::string						ProviderKey;
+	AJson								Restored;
 	AssistantNet::HttpClass		Http;
 	volatile long					Cancelled;
 	std::string						ClaudeSession;
 	void * volatile				ClaudeJob;
 
+	void		Make_Provider (const AssistantConnection &connection);
+	bool		Wait (int seconds) const;
+	bool		Ask (const AssistantConnection &connection, const std::string &base_url, const std::string &api_key,
+						 const std::string &user_text, const std::vector<AssistantPart> &parts, const std::string &progress,
+						 AssistantHostClass &host, struct ReplyStruct &reply, std::string &error);
+
 	bool		Run_Claude_Code (const AssistantConnection &connection, int max_steps, const std::string &user_text,
 								 const std::vector<AssistantPart> &parts, AssistantHostClass &host);
+	bool		Run_Claude_Once (const AssistantConnection &connection, int max_steps, const std::string &user_text,
+								 const std::vector<AssistantPart> &parts, AssistantHostClass &host, bool pieces, std::string &problem);
 };
 
 

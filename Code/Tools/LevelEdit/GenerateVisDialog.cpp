@@ -174,6 +174,9 @@ GenerateVisDialogClass::OnOK (void)
 	//
 	if (!finished) {
 		bool restored = kept && scene->Restore_Kept_Vis ();
+		if (!restored) {
+			::Set_Modified (true);
+		}
 		MessageBox (restored ? "VIS generation was cancelled. The level keeps the VIS it had before."
 			: "VIS generation was cancelled. The previous VIS could not be put back, so the level has no VIS now.",
 			"Generate VIS", MB_OK | (restored ? MB_ICONINFORMATION : MB_ICONEXCLAMATION));
@@ -181,6 +184,7 @@ GenerateVisDialogClass::OnOK (void)
 		return ;
 	}
 	scene->Forget_Kept_Vis ();
+	::Set_Modified (true);
 
 	//
 	//	Now make sure each dynamic object has updated visibility

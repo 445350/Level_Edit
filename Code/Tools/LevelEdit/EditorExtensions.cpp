@@ -7,7 +7,10 @@
 #include "textureloader.h"
 #include "editormeshcommands.h"
 #include "editorextensions.h"
+#include "editorlevelcheck.h"
+#include "editorfind.h"
 #include "editorsafety.h"
+#include "editorrecovery.h"
 #include "EditorUpdate.h"
 #include "editorcommands.h"
 #include "editorbatch.h"
@@ -253,6 +256,11 @@ protected:
 	{
 		CDialog::OnInitDialog ();
 		CheckRadioButton (IDC_FIND_PRESETS, IDC_FIND_OBJECTS, IDC_FIND_OBJECTS);
+		CComboBox *where = (CComboBox *)GetDlgItem (IDC_FIND_WHERE);
+		for (int index = 0; index < EditorFindClass::WHERE_COUNT; index ++) {
+			where->AddString (EditorFindClass::Get_Title (index));
+		}
+		where->SetCurSel (EditorFindClass::NAMES);
 		return TRUE;
 	}
 
@@ -269,6 +277,10 @@ protected:
 			return TRUE;
 		}
 		if ((id == IDC_FIND_PRESETS || id == IDC_FIND_OBJECTS) && code == BN_CLICKED) {
+			Refresh ();
+			return TRUE;
+		}
+		if (id == IDC_FIND_WHERE && code == CBN_SELCHANGE) {
 			Refresh ();
 			return TRUE;
 		}
@@ -299,19 +311,6 @@ protected:
 
 	bool Searching_Presets (void) { return IsDlgButtonChecked (IDC_FIND_PRESETS) == BST_CHECKED; }
 
-	static bool Matches (const char *text, const CString &needle)
-	{
-		if (needle.IsEmpty ()) {
-			return true;
-		}
-		if (text == NULL) {
-			return false;
-		}
-		CString haystack = text;
-		haystack.MakeLower ();
-		return haystack.Find (needle) >= 0;
-	}
-
 	void Refresh (void)
 	{
 		CListBox *list = (CListBox *)GetDlgItem (IDC_FIND_RESULTS);
@@ -320,19 +319,26 @@ protected:
 		needle.TrimLeft ();
 		needle.TrimRight ();
 		needle.MakeLower ();
-		uint32 id = (uint32)::strtoul (needle, NULL, 10);
+		EditorFindClass finder (needle, max (0, ((CComboBox *)GetDlgItem (IDC_FIND_WHERE))->GetCurSel ()));
+		std::string why;
+		CString longest;
+		CWaitCursor wait;
 
 		list->SetRedraw (FALSE);
 		list->ResetContent ();
 		int total = 0;
 		if (Searching_Presets ()) {
 			for (PresetClass *preset = PresetMgrClass::Get_First (); preset != NULL; preset = PresetMgrClass::Get_Next (preset)) {
-				if (Matches (preset->Get_Name (), needle) || (id != 0 && preset->Get_ID () == id)) {
+				if (finder.Matches (preset, why)) {
 					total ++;
 					if (list->GetCount () < MAX_RESULTS) {
 						CString line;
 						line.Format ("%s   (%u)", preset->Get_Name (), preset->Get_ID ());
+						if (!why.empty ()) {
+							line += CString ("   ") + why.c_str ();
+						}
 						int index = list->AddString (line);
+						longest = (line.GetLength () > longest.GetLength ()) ? line : longest;
 						list->SetItemData (index, preset->Get_ID ());
 					}
 				}
@@ -341,17 +347,25 @@ protected:
 			for (NodeClass *node = NodeMgrClass::Get_First (); node != NULL; node = NodeMgrClass::Get_Next (node)) {
 				PresetClass *preset = node->Get_Preset ();
 				const char *preset_name = (preset != NULL) ? preset->Get_Name () : "";
-				if (Matches (node->Get_Name (), needle) || Matches (preset_name, needle) || (id != 0 && node->Get_ID () == id)) {
+				if (finder.Matches (node, why)) {
 					total ++;
 					if (list->GetCount () < MAX_RESULTS) {
 						CString line;
 						line.Format ("%s   [%s]   (%u)", node->Get_Name (), preset_name, node->Get_ID ());
+						if (!why.empty ()) {
+							line += CString ("   ") + why.c_str ();
+						}
 						int index = list->AddString (line);
+						longest = (line.GetLength () > longest.GetLength ()) ? line : longest;
 						list->SetItemData (index, node->Get_ID ());
 					}
 				}
 			}
 		}
+		CClientDC dc (list);
+		CFont *old_font = dc.SelectObject (list->GetFont ());
+		list->SetHorizontalExtent (dc.GetTextExtent (longest).cx + 12);
+		dc.SelectObject (old_font);
 		list->SetRedraw (TRUE);
 		list->Invalidate ();
 
@@ -574,11 +588,8 @@ LevelCheckerClass::Run (std::vector<LevelProblemStruct> &problems)
 	DynamicVectorClass<PathfindSectorClass *> sectors;
 	PathfindClass::Get_Instance ()->Get_Sector_List (sectors);
 	if (sectors.Count () == 0) {
-		Add_Problem (problems, LevelProblemStruct::INFO_LEVEL, NULL, "no_pathfind", "Pathfind data has not been generated (Pathfind > Generate Sectors).");
-	}
-
-	if (::Get_Scene_Editor ()->Get_Total_Vis_Points () == 0) {
-		Add_Problem (problems, LevelProblemStruct::INFO_LEVEL, NULL, "no_vis", "VIS has not been generated in this session (VIS > Generate VIS).");
+		Add_Problem (problems, LevelProblemStruct::INFO_LEVEL, NULL, "no_pathfind", ("The level has no pathfind data, so computer-controlled characters and vehicles cannot find their way. Make it with " +
+			Editor_Menu_Path (IDM_GENERATE_OBSTACLE_VOLUMES, "Pathfinding > Generate Sectors") + ".").c_str ());
 	}
 
 	if (counts[NODE_TYPE_TERRAIN] == 0 && counts[NODE_TYPE_TILE] == 0) {
@@ -587,9 +598,15 @@ LevelCheckerClass::Run (std::vector<LevelProblemStruct> &problems)
 
 	if (hidden > 0) {
 		CString message;
-		message.Format ("%d objects are hidden in the editor; they are still part of the level.", hidden);
+		if (hidden == 1) {
+			message = "1 object is hidden in the editor; it is still part of the level.";
+		} else {
+			message.Format ("%d objects are hidden in the editor; they are still part of the level.", hidden);
+		}
 		Add_Problem (problems, LevelProblemStruct::INFO_LEVEL, NULL, "hidden_objects", message);
 	}
+
+	Editor_Level_Check_For_Game (problems);
 
 	std::stable_sort (problems.begin (), problems.end (), [] (const LevelProblemStruct &a, const LevelProblemStruct &b) {
 		return a.severity < b.severity;
@@ -1053,6 +1070,12 @@ Editor_Capture_Next_Frame (const char *path, std::string &error)
 		return false;
 	}
 
+	struct CheckLightingClass
+	{
+		CheckLightingClass (void)	{ PhysClass::CheckLightingAtOnce = true; }
+		~CheckLightingClass (void)	{ PhysClass::CheckLightingAtOnce = false; }
+	} check_lighting;
+
 	TextureLoader::Flush_Pending_Load_Tasks ();
 	if (!Can_Draw (view, error)) {
 		return false;
@@ -1275,6 +1298,10 @@ Editor_Extensions_On_Command (UINT id)
 			}
 			break;
 
+		case IDM_RECOVER_LEVEL:
+			EditorRecoveryClass::Show_Dialog ();
+			break;
+
 		case IDM_EX_CHECK_UPDATES:
 			EditorUpdate_Show ();
 			break;
@@ -1330,7 +1357,7 @@ Editor_Extensions_On_Update_Command (CCmdUI *cmd_ui)
 			break;
 
 		case IDM_EX_AUTOSAVE_NOW:
-			cmd_ui->Enable (Has_Level () && ::Get_Current_Document ()->IsModified ());
+			cmd_ui->Enable ((Has_Level () && ::Get_Current_Document ()->IsModified ()) || PresetMgrClass::Are_Presets_Dirty ());
 			break;
 
 		default:

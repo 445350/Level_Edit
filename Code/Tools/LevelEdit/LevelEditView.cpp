@@ -49,7 +49,11 @@
 #include "heightfieldeditor.h"
 #include "editorextensions.h"
 #include "editorfeatures.h"
+#include "editorcollab.h"
 #include "editorstandindevice.h"
+
+static CPoint	RightClickPoint;
+static bool		RightClick		= false;
 
 extern bool Is_Hidden_Run (void);
 
@@ -101,6 +105,7 @@ CLevelEditView::CLevelEditView (void)
 	  m_iBitsPerPixel (16),
 	  m_iWindowed (1),
 	  m_bRenderDeviceInitialized (FALSE),
+	  m_IsLiveResize (false),
 	  m_pCameraMgr (NULL),
 	  m_pMouseMgr (NULL),
 	  m_bActive (false),
@@ -423,7 +428,7 @@ CLevelEditView::OnSize
 
 	if (m_bRenderDeviceInitialized) {
 		
-		if (m_iWindowed == 1) {
+		if (m_iWindowed == 1 && !m_IsLiveResize) {
 			// Change the resolution of the rendering device to 
 			// match that of the view's current dimensions
 			WW3D::Set_Device_Resolution (cx, cy, bpp, m_iWindowed);
@@ -437,6 +442,34 @@ CLevelEditView::OnSize
 	}
 	
 	return ;	
+}
+
+
+////////////////////////////////////////////////////////////////////////////
+//
+//
+void
+CLevelEditView::Set_Live_Resize (bool onoff)
+{
+	if (m_IsLiveResize == onoff) {
+		return ;
+	}
+	m_IsLiveResize = onoff;
+
+	if (!onoff && m_bRenderDeviceInitialized) {
+		int width = 0;
+		int height = 0;
+		int bits = 0;
+		bool windowed = false;
+		WW3D::Get_Device_Resolution (width, height, bits, windowed);
+
+		CRect rect;
+		GetClientRect (&rect);
+		if (rect.Width () != width || rect.Height () != height) {
+			OnSize (SIZE_RESTORED, rect.Width (), rect.Height ());
+		}
+	}
+	return ;
 }
 
 
@@ -467,6 +500,8 @@ CLevelEditView::Allow_Repaint (bool active)
 //  Repaint_View
 //
 ////////////////////////////////////////////////////////////////////////////
+bool CLevelEditView::_IsStepFrame = true;
+
 void
 CLevelEditView::Repaint_View (void)
 {
@@ -509,13 +544,29 @@ CLevelEditView::Repaint_View (void)
 		WWAudioClass::Get_Instance ()->On_Frame_Update ();
 
 		TimeManager::Update ();
+
+		//
+		//
+		static DWORD last_frame	= ::timeGetTime () - STEP_TIME;
+		static DWORD next_step	= last_frame;
+		DWORD now			= ::timeGetTime ();
+		float frame_steps	= min (1.0F, float (now - last_frame) / STEP_TIME);
+		last_frame			= now;
+		_IsStepFrame		= int (now - next_step) >= -FRAME_TIME / 2;
+		if (_IsStepFrame) {
+			next_step += STEP_TIME;
+			if (int (now - next_step) >= 0) {
+				next_step = now + STEP_TIME;
+			}
+		}
+
 		((CMainFrame *)::AfxGetMainWnd ())->Update_Poly_Count ();
 		((CMainFrame *)::AfxGetMainWnd ())->Update_Texture_Mem ();
 
 		//
 		// Let the camera know to update its animation (if any)
 		//
-		::Get_Camera_Mgr ()->On_Frame ();
+		::Get_Camera_Mgr ()->On_Frame (frame_steps);
 		::Get_Scene_Editor ()->On_Frame ();
 		::Get_Scene_Editor ()->Update_Selection_Boxes ();
 
@@ -633,8 +684,8 @@ CLevelEditView::Start_Update (bool bstart)
 
 		// Kick off a timer that we can use to update
 		// the display (kinda like a game loop iterator)
-		m_TimerID = (UINT)::timeSetEvent (50,
-													 50,
+		m_TimerID = (UINT)::timeSetEvent (FRAME_TIME,
+													 1,
 													 fnTimerCallback,
 													 (DWORD)m_hWnd,
 													 TIME_PERIODIC);
@@ -772,7 +823,9 @@ CLevelEditView::OnRButtonDown
 )
 {
 	// Pass this onto the mouse manager
-	m_pMouseMgr->Handle_RButton_Down (nFlags, point);	
+	m_pMouseMgr->Handle_RButton_Down (nFlags, point);
+	RightClickPoint = point;
+	RightClick = (nFlags & (MK_LBUTTON | MK_CONTROL | MK_SHIFT)) == 0;
 	
 	// Allow the base class to process this message	
 	CView::OnRButtonDown (nFlags, point);
@@ -796,6 +849,14 @@ CLevelEditView::OnRButtonUp
 
 	// Allow the base class to process this message	
 	CView::OnRButtonUp (nFlags, point);
+
+	if (RightClick && (nFlags & MK_LBUTTON) == 0 && EditorCollabClass::Is_Joined ()) {
+		RightClick = false;
+		CPoint screen = point;
+		ClientToScreen (&screen);
+		EditorCollabClass::Right_Click (::Get_Scene_Editor ()->Find_Node_At_Point (point), screen);
+	}
+	RightClick = false;
 	return ;
 }
 
@@ -832,6 +893,9 @@ CLevelEditView::OnMouseMove
 {
 	// Pass this onto the mouse manager
 	m_pMouseMgr->Handle_Mouse_Move (nFlags, point);
+	if (::abs (point.x - RightClickPoint.x) > 3 || ::abs (point.y - RightClickPoint.y) > 3) {
+		RightClick = false;
+	}
 	SetFocus ();
 
 	// Allow the base class to process this message	
@@ -907,6 +971,24 @@ CLevelEditView::Reset_View (void)
 
 ////////////////////////////////////////////////////////////////////////////
 //
+//
+//
+static bool
+Is_Program_In_Front (HWND view)
+{
+	DWORD process_id = 0;
+	::GetWindowThreadProcessId (::GetForegroundWindow (), &process_id);
+	if (process_id == ::GetCurrentProcessId ()) {
+		return !::IsIconic (::GetAncestor (view, GA_ROOT));
+	}
+
+	static bool test = Is_Hidden_Run () && ::GetEnvironmentVariableA ("LEVELEDIT_TEST_IN_FRONT", NULL, 0) > 0;
+	return test;
+}
+
+
+////////////////////////////////////////////////////////////////////////////
+//
 //  fnTimerCallback
 //
 void CALLBACK
@@ -922,11 +1004,18 @@ fnTimerCallback
 	HWND hwnd = (HWND)dwUser;
 	if (hwnd != NULL) {
 
+		static DWORD last_post = 0;
+		DWORD now = ::timeGetTime ();
+		if (!Is_Program_In_Front (hwnd) && (now - last_post) < CLevelEditView::STEP_TIME - CLevelEditView::FRAME_TIME / 2) {
+			return ;
+		}
+
         // Send this event off to the view to process (hackish, but fine for now)
         if ((GetProp (hwnd, "WaitingToProcess") == NULL) &&
             (CLevelEditView::_iPaintingLock == 0))
         {
             SetProp (hwnd, "WaitingToProcess", (HANDLE)1);
+				last_post = now;
 
             // Send the message to the view so it will be in the
 				// same thread (Surrender doesn't seem to be thread-safe)

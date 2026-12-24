@@ -5,10 +5,14 @@
 #include "stdafx.h"
 #include <signal.h>
 #include "editorsafety.h"
+#include <algorithm>
 #include "editorfeatures.h"
 #include "leveledit.h"
 #include "leveleditdoc.h"
 #include "editorsaveload.h"
+#include "editorrecovery.h"
+#include "nodemgr.h"
+#include "presetmgr.h"
 #include "assetpackagemgr.h"
 #include "filemgr.h"
 #include "filelocations.h"
@@ -22,6 +26,8 @@
 
 CString	EditorSafetyClass::SessionFilePath;
 CString	EditorSafetyClass::AutosavePath;
+CString	EditorSafetyClass::PresetsPath;
+unsigned	EditorSafetyClass::PresetsVersion	= 0;
 CString	EditorSafetyClass::LevelPath;
 DWORD		EditorSafetyClass::LastAutosaveTick	= 0;
 DWORD		EditorSafetyClass::LastChangeTick	= 0;
@@ -42,12 +48,30 @@ static LONG				CrashReportWritten = 0;
 static char				CrashFolder[MAX_PATH] = { 0 };
 
 
+
+static int
+Save_Test_Limit (const char *name)
+{
+	char text[32] = { 0 };
+	if (!Is_Hidden_Run () || ::GetEnvironmentVariableA (name, text, sizeof (text)) == 0) {
+		return INT_MAX;
+	}
+	return ::atoi (text);
+}
+
+
 SafeSaveFileClass::SafeSaveFileClass (LPCTSTR final_path, bool keep_backup)
 	:	m_FinalPath (final_path),
 		m_Handle (INVALID_HANDLE_VALUE),
 		m_Error (ERROR_SUCCESS),
 		m_KeepBackup (keep_backup && EditorSafetyClass::Get_Keep_Backups ()),
-		m_Committed (false)
+		m_Committed (false),
+		m_InMemory (true),
+		m_Position (0),
+		m_Length (0),
+		m_Written (0),
+		m_MemoryLimit (Save_Test_Limit ("LEVELEDIT_TEST_SAVE_MEMORY")),
+		m_DiskLimit (Save_Test_Limit ("LEVELEDIT_TEST_SAVE_FAIL"))
 {
 	m_TempPath = m_FinalPath + ".saving";
 	m_Handle = ::CreateFile (m_TempPath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
@@ -68,7 +92,94 @@ SafeSaveFileClass::~SafeSaveFileClass (void)
 		Abort ();
 	}
 
+	Free_Blocks ();
 	return ;
+}
+
+
+bool
+SafeSaveFileClass::Reserve (int size)
+{
+	static const DWORDLONG KEEP_FREE = 256 * 1024 * 1024;
+
+	if (size > m_MemoryLimit) {
+		return false;
+	}
+
+	while (m_Blocks.size () * BLOCK_SIZE < (size_t)size) {
+		MEMORYSTATUSEX memory = { 0 };
+		memory.dwLength = sizeof (memory);
+		if (!::GlobalMemoryStatusEx (&memory) || memory.ullAvailVirtual < KEEP_FREE || memory.ullAvailPageFile < KEEP_FREE) {
+			return false;
+		}
+		BYTE *block = (BYTE *)::VirtualAlloc (NULL, BLOCK_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+		if (block == NULL) {
+			return false;
+		}
+		m_Blocks.push_back (block);
+	}
+
+	return true;
+}
+
+
+void
+SafeSaveFileClass::Free_Blocks (void)
+{
+	for (size_t index = 0; index < m_Blocks.size (); index ++) {
+		::VirtualFree (m_Blocks[index], 0, MEM_RELEASE);
+	}
+	m_Blocks.clear ();
+	return ;
+}
+
+
+void
+SafeSaveFileClass::Write_Blocks (void)
+{
+	if (!m_InMemory) {
+		return ;
+	}
+
+	m_InMemory = false;
+	for (int offset = 0; offset < m_Length && m_Error == ERROR_SUCCESS; offset += BLOCK_SIZE) {
+		Write_To_Disk (m_Blocks[offset / BLOCK_SIZE], min ((int)BLOCK_SIZE, m_Length - offset));
+	}
+	Free_Blocks ();
+	RawFileClass::Seek (m_Position, SEEK_SET);
+	return ;
+}
+
+
+int
+SafeSaveFileClass::Seek (int pos, int dir)
+{
+	if (m_Handle == INVALID_HANDLE_VALUE) {
+		return 0;
+	}
+	if (!m_InMemory) {
+		return RawFileClass::Seek (pos, dir);
+	}
+
+	__int64 target = pos;
+	if (dir == SEEK_CUR) {
+		target += m_Position;
+	} else if (dir == SEEK_END) {
+		target += m_Length;
+	}
+	if (target < 0 || target > INT_MAX) {
+		return -1;
+	}
+
+	m_Position = (int)target;
+	return m_Position;
+}
+
+
+int
+SafeSaveFileClass::Size (void)
+{
+	return (m_InMemory || m_Handle == INVALID_HANDLE_VALUE) ? m_Length : (int)::GetFileSize (m_Handle, NULL);
 }
 
 
@@ -79,7 +190,37 @@ SafeSaveFileClass::Write (void const *buffer, int size)
 		return 0;
 	}
 
-	int written = RawFileClass::Write (buffer, size);
+	if (m_InMemory) {
+		if (size <= INT_MAX - m_Position && Reserve (m_Position + size)) {
+			const BYTE *source = (const BYTE *)buffer;
+			for (int left = size; left > 0; ) {
+				int offset = m_Position % BLOCK_SIZE;
+				int count = min (left, BLOCK_SIZE - offset);
+				::memcpy (m_Blocks[m_Position / BLOCK_SIZE] + offset, source, count);
+				source += count;
+				m_Position += count;
+				left -= count;
+			}
+			m_Length = max (m_Length, m_Position);
+			return size;
+		}
+		Write_Blocks ();
+	}
+
+	return Write_To_Disk (buffer, size);
+}
+
+
+int
+SafeSaveFileClass::Write_To_Disk (void const *buffer, int size)
+{
+	int written = 0;
+	if (size > m_DiskLimit - m_Written) {
+		::SetLastError (ERROR_DISK_FULL);
+	} else {
+		written = RawFileClass::Write (buffer, size);
+		m_Written += written;
+	}
 	if (written != size && m_Error == ERROR_SUCCESS) {
 		m_Error = ::GetLastError ();
 		if (m_Error == ERROR_SUCCESS) {
@@ -112,6 +253,9 @@ SafeSaveFileClass::Commit (bool report_errors)
 		return true;
 	}
 
+	if (m_Handle != INVALID_HANDLE_VALUE) {
+		Write_Blocks ();
+	}
 	bool ok = (m_Handle != INVALID_HANDLE_VALUE) && (m_Error == ERROR_SUCCESS);
 
 	if (m_Handle != INVALID_HANDLE_VALUE) {
@@ -226,12 +370,47 @@ EditorSafetyClass::Report_File_Error (LPCTSTR what, LPCTSTR path, DWORD error)
 	CString message;
 	message.Format ("Could not %s %s: %s (error %lu). The file on disk was not changed.",
 		what, path, (LPCTSTR)text, error);
-	::Output_Message (message + "\r\n");
+	Report_Message (message, "Level Editor", MB_ICONERROR | MB_OK);
+	return ;
+}
 
-	if (!::Is_Silent_Mode () && !::Is_Unattended_Run () && ::AfxGetMainWnd () != NULL) {
-		::MessageBox (::AfxGetMainWnd ()->m_hWnd, message, "Level Editor", MB_ICONERROR | MB_OK);
+
+void
+EditorSafetyClass::Report_Message (LPCTSTR message, LPCTSTR title, UINT flags, HWND owner)
+{
+	::Output_Message (CString (message) + "\r\n");
+	if (EditorToolRunClass::Is_Quiet ()) {
+		EditorToolRunClass::Add_Note (message);
+	} else if (::AfxGetMainWnd () != NULL) {
+		::MessageBox ((owner != NULL) ? owner : ::AfxGetMainWnd ()->m_hWnd, message, title, flags);
 	}
+	return ;
+}
 
+
+int									EditorToolRunClass::Depth = 0;
+std::vector<std::string>		EditorToolRunClass::Notes;
+
+bool
+EditorToolRunClass::Is_Quiet (void)
+{
+	return Depth > 0 || ::Is_Silent_Mode () || ::Is_Unattended_Run ();
+}
+
+
+void
+EditorToolRunClass::Add_Note (LPCTSTR note)
+{
+	const size_t most = 20;
+	if (Depth > 0 && Notes.size () <= most) {
+		std::string text = (Notes.size () < most) ? note : "There was more: the output window has the rest.";
+		while (!text.empty () && (text[text.size () - 1] == '\n' || text[text.size () - 1] == '\r')) {
+			text.erase (text.size () - 1);
+		}
+		if (std::find (Notes.begin (), Notes.end (), text) == Notes.end ()) {
+			Notes.push_back (text);
+		}
+	}
 	return ;
 }
 
@@ -433,7 +612,8 @@ EditorSafetyClass::Write_Crash_Report_Now (EXCEPTION_POINTERS *info)
 		char message[1024];
 		::wsprintf (message, "The Level Editor has crashed.\n\nA crash report was saved to:\n%s\n\n%s",
 			text_path,
-			AutosavePath.IsEmpty () ? "There was no autosave of the level." :
+			AutosavePath.IsEmpty () ? (PresetsPath.IsEmpty () ? "There was no autosave of the level." :
+			"The last autosave of the changed presets will be offered the next time the editor starts.") :
 			"The last autosave of the level will be offered the next time the editor starts.");
 		::MessageBox (NULL, message, "Level Editor", MB_ICONERROR | MB_OK | MB_TASKMODAL | MB_SETFOREGROUND);
 	}
@@ -523,27 +703,41 @@ EditorSafetyClass::Make_Autosave_Path (void)
 void
 EditorSafetyClass::Write_Session_File (void)
 {
-	if (SessionFilePath.IsEmpty ()) {
-		return ;
+	CString package = AssetPackageMgrClass::Get_Current_Package ();
+	if (!SessionFilePath.IsEmpty ()) {
+		EditorRecoveryClass::Write_Info (SessionFilePath, ::GetCurrentProcessId (), package, LevelPath, AutosavePath, PresetsPath);
 	}
 
-	FILE *file = ::fopen (SessionFilePath, "wt");
-	if (file != NULL) {
-		char exe_path[MAX_PATH] = { 0 };
-		::GetModuleFileName (NULL, exe_path, MAX_PATH);
-		::fprintf (file, "pid=%lu\n", ::GetCurrentProcessId ());
-		::fprintf (file, "exe=%s\n", exe_path);
-		::fprintf (file, "package=%s\n", (LPCTSTR)AssetPackageMgrClass::Get_Current_Package ());
-		::fprintf (file, "level=%s\n", (LPCTSTR)LevelPath);
-		::fprintf (file, "autosave=%s\n", (LPCTSTR)AutosavePath);
-		::fclose (file);
+	const CString *copies[] = { &AutosavePath, &PresetsPath };
+	for (int index = 0; index < 2; index ++) {
+		if (!copies[index]->IsEmpty ()) {
+			CString info_path = copies[index]->Left (copies[index]->ReverseFind ('.')) + ".txt";
+			EditorRecoveryClass::Write_Info (info_path, ::GetCurrentProcessId (), package, LevelPath, AutosavePath, PresetsPath);
+		}
 	}
 
 	return ;
 }
 
 
-static bool
+void
+EditorSafetyClass::Delete_Autosave (CString &path)
+{
+	if (!path.IsEmpty ()) {
+		::DeleteFile (path);
+		::DeleteFile (path + ".bak");
+		CString base = path.Left (path.ReverseFind ('.'));
+		path.Empty ();
+		if (::GetFileAttributes (base + ".lvl") == INVALID_FILE_ATTRIBUTES && ::GetFileAttributes (base + ".presets") == INVALID_FILE_ATTRIBUTES) {
+			::DeleteFile (base + ".txt");
+		}
+	}
+
+	return ;
+}
+
+
+bool
 Is_Process_Running (DWORD pid, const CString &exe_path)
 {
 	HANDLE process = ::OpenProcess (PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
@@ -565,7 +759,7 @@ Is_Process_Running (DWORD pid, const CString &exe_path)
 }
 
 
-static CString
+CString
 Read_Session_Value (const CString &text, LPCTSTR key)
 {
 	CString prefix = CString (key) + "=";
@@ -598,10 +792,10 @@ EditorSafetyClass::Startup_Recovery_Check (void)
 		return ;
 	}
 
-	CString best_autosave;
-	CString best_level;
-	FILETIME best_time = { 0 };
+	RecoveryCopyStruct best;
+	std::vector<CString> new_copies;
 	CStringArray stale_sessions;
+	CString package = AssetPackageMgrClass::Get_Current_Package ();
 
 	WIN32_FIND_DATA find_data;
 	HANDLE find = ::FindFirstFile (recovery_folder + "\\session-*.txt", &find_data);
@@ -623,87 +817,49 @@ EditorSafetyClass::Startup_Recovery_Check (void)
 				continue;
 			}
 
+			stale_sessions.Add (text);
 			stale_sessions.Add (session_path);
-
-			CString autosave = Read_Session_Value (text, "autosave");
-			if (	autosave.IsEmpty () || ::GetFileAttributes (autosave) == INVALID_FILE_ATTRIBUTES ||
-					Read_Session_Value (text, "package").CompareNoCase (AssetPackageMgrClass::Get_Current_Package ()) != 0)
-			{
-				if (!autosave.IsEmpty () && ::GetFileAttributes (autosave) != INVALID_FILE_ATTRIBUTES) {
-					::Output_Message (CString ("A recovery copy from another mod package was kept: ") + autosave + "\r\n");
-				}
-				continue;
-			}
-
-			WIN32_FILE_ATTRIBUTE_DATA info;
-			if (::GetFileAttributesEx (autosave, GetFileExInfoStandard, &info) &&
-				::CompareFileTime (&info.ftLastWriteTime, &best_time) > 0)
-			{
-				if (!best_autosave.IsEmpty ()) {
-					::Output_Message (CString ("An older recovery copy was kept: ") + best_autosave + "\r\n");
-				}
-				best_time		= info.ftLastWriteTime;
-				best_autosave	= autosave;
-				best_level		= Read_Session_Value (text, "level");
-			}
 		} while (::FindNextFile (find, &find_data));
 		::FindClose (find);
 	}
 
-	for (int index = 0; index < stale_sessions.GetSize (); index ++) {
-		::DeleteFile (stale_sessions[index]);
+	int others = 0;
+	for (int index = 0; index + 1 < stale_sessions.GetSize (); index += 2) {
+		RecoveryCopyStruct copy;
+		if (!::DeleteFile (stale_sessions[index + 1]) || !EditorRecoveryClass::Take_Session (stale_sessions[index], copy)) {
+			continue;
+		}
+		new_copies.push_back (copy.Base);
+		others ++;
+		if (copy.Package.CompareNoCase (package) == 0 && ::CompareFileTime (&copy.Time, &best.Time) > 0) {
+			best = copy;
+		}
 	}
-
+	EditorRecoveryClass::Clean_Up (new_copies);
 	Write_Session_File ();
 
-	if (best_autosave.IsEmpty ()) {
+	if (best.Base.IsEmpty () ? others > 0 : others > 1) {
+		::Output_Message ("There are recovery copies of other levels: see Tools > Recover Level.\r\n");
+	}
+	if (best.Base.IsEmpty ()) {
 		return ;
 	}
-
-	FILETIME local_time;
-	SYSTEMTIME saved_time;
-	::FileTimeToLocalFileTime (&best_time, &local_time);
-	::FileTimeToSystemTime (&local_time, &saved_time);
 
 	CString question;
 	question.Format ("The Level Editor did not close normally last time.\n\n"
-		"Level: %s\nRecovery copy saved: %04d-%02d-%02d %02d:%02d\n\n"
-		"Open the recovered copy now?  (No keeps it on disk: %s)",
-		best_level.IsEmpty () ? "untitled" : (LPCTSTR)best_level,
-		saved_time.wYear, saved_time.wMonth, saved_time.wDay, saved_time.wHour, saved_time.wMinute,
-		(LPCTSTR)best_autosave);
+		"Level: %s\nContains: %s\nSaved: %s\n\n"
+		"Recover this copy now?  (If you choose No, you can find it later in Tools > Recover Level.)",
+		best.Level.IsEmpty () ? (LPCTSTR)best.Describe_Level () : (LPCTSTR)best.Level,
+		(LPCTSTR)best.Describe_Contents (), (LPCTSTR)best.Describe_Time ());
 
-	if (::MessageBox (::AfxGetMainWnd ()->m_hWnd, question, "Recover level", MB_ICONQUESTION | MB_YESNO) != IDYES) {
-		::Output_Message (CString ("Recovery copy kept: ") + best_autosave + "\r\n");
+	if (::MessageBox (::AfxGetMainWnd ()->m_hWnd, question, "Recover Level", MB_ICONQUESTION | MB_YESNO) != IDYES) {
+		::Output_Message ("The recovery copy was kept: see Tools > Recover Level.\r\n");
 		return ;
 	}
 
-	CLevelEditDoc *doc = ::Get_Current_Document ();
-	CString open_path = best_autosave;
-
-	if (best_level.IsEmpty ()) {
-		SYSTEMTIME now;
-		::GetLocalTime (&now);
-		CString name;
-		name.Format ("%s\\recovered-%04d%02d%02d-%02d%02d.lvl",
-			(LPCTSTR)::Get_File_Mgr ()->Make_Full_Path (LEVELS_ASSET_DIR),
-			now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute);
-		if (::CopyFile (best_autosave, name, TRUE)) {
-			open_path = name;
-		}
-	}
-
-	if (doc->OnOpenDocument (open_path)) {
-		if (!best_level.IsEmpty ()) {
-			doc->SetPathName (best_level, FALSE);
-		} else {
-			doc->SetPathName (open_path, FALSE);
-		}
-		On_Level_Changed (best_level.IsEmpty () ? open_path : best_level);
-		::Set_Modified (true);
-		::Output_Message (CString ("Recovered the level from ") + best_autosave +
-			". It has not been saved yet: use File > Save to keep it.\r\n");
-		::DeleteFile (best_autosave);
+	CString message;
+	if (!EditorRecoveryClass::Recover (best, message)) {
+		::MessageBox (::AfxGetMainWnd ()->m_hWnd, message + "\n\nThe copy was kept: see Tools > Recover Level.", "Recover Level", MB_ICONERROR | MB_OK);
 	}
 
 	return ;
@@ -713,14 +869,12 @@ EditorSafetyClass::Startup_Recovery_Check (void)
 void
 EditorSafetyClass::On_Level_Changed (LPCTSTR path)
 {
-	if (!AutosavePath.IsEmpty ()) {
-		::DeleteFile (AutosavePath);
-	}
+	Delete_Autosave (AutosavePath);
 
 	LevelPath			= (path != NULL) ? path : "";
-	AutosavePath.Empty ();
 	LastAutosaveTick	= ::GetTickCount ();
 	Write_Session_File ();
+	EditorRecoveryClass::On_Level_Changed ();
 	Editor_Features_On_Level_Changed (path);
 	return ;
 }
@@ -731,14 +885,12 @@ EditorSafetyClass::On_Level_Saved (LPCTSTR path)
 {
 	Editor_Features_On_Level_Saved (path);
 
-	if (!AutosavePath.IsEmpty ()) {
-		::DeleteFile (AutosavePath);
-	}
+	Delete_Autosave (AutosavePath);
 
 	LevelPath			= (path != NULL) ? path : "";
-	AutosavePath.Empty ();
 	LastAutosaveTick	= ::GetTickCount ();
 	Write_Session_File ();
+	EditorRecoveryClass::On_Level_Saved ();
 	return ;
 }
 
@@ -747,13 +899,15 @@ bool
 EditorSafetyClass::Autosave_Now (bool force)
 {
 	CLevelEditDoc *doc = ::Get_Current_Document ();
-	if (doc == NULL || (!force && !doc->IsModified ())) {
-		return false;
+	bool presets_ok = (doc != NULL) && Autosave_Presets ();
+	if (doc == NULL || (!doc->IsModified () && (!force || NodeMgrClass::Get_First () == NULL))) {
+		LastAutosaveTick = ::GetTickCount ();
+		return presets_ok;
 	}
 
 	CString path = Make_Autosave_Path ();
-	if (!AutosavePath.IsEmpty () && AutosavePath.CompareNoCase (path) != 0) {
-		::DeleteFile (AutosavePath);
+	if (AutosavePath.CompareNoCase (path) != 0) {
+		Delete_Autosave (AutosavePath);
 	}
 
 	CWaitCursor wait_cursor;
@@ -776,9 +930,45 @@ EditorSafetyClass::Autosave_Now (bool force)
 }
 
 
+bool
+EditorSafetyClass::Autosave_Presets (void)
+{
+	if (!PresetMgrClass::Are_Presets_Dirty ()) {
+		if (!PresetsPath.IsEmpty ()) {
+			Delete_Autosave (PresetsPath);
+			Write_Session_File ();
+		}
+		return false;
+	}
+
+	unsigned version = EditorRecoveryClass::Get_Preset_Version ();
+	if (!PresetsPath.IsEmpty () && PresetsVersion == version) {
+		return true;
+	}
+
+	CString path = Make_Autosave_Path ();
+	path = path.Left (path.ReverseFind ('.')) + ".presets";
+	if (!EditorRecoveryClass::Save_Preset_Changes (path)) {
+		return false;
+	}
+	if (PresetsPath.CompareNoCase (path) != 0) {
+		Delete_Autosave (PresetsPath);
+	}
+	PresetsPath = path;
+	PresetsVersion = version;
+	Write_Session_File ();
+	return true;
+}
+
+
 void
 EditorSafetyClass::On_Idle (void)
 {
+	EditorRecoveryClass::On_Idle ();
+	if (!PresetsPath.IsEmpty () && !PresetMgrClass::Are_Presets_Dirty ()) {
+		Autosave_Presets ();
+	}
+
 	if (SessionFilePath.IsEmpty ()) {
 		return ;
 	}
@@ -801,7 +991,7 @@ EditorSafetyClass::On_Idle (void)
 	}
 
 	CLevelEditDoc *doc = ::Get_Current_Document ();
-	if (doc == NULL || !doc->IsModified ()) {
+	if (doc == NULL || (!doc->IsModified () && !PresetMgrClass::Are_Presets_Dirty ())) {
 		LastAutosaveTick = now;
 		return ;
 	}
@@ -814,10 +1004,8 @@ EditorSafetyClass::On_Idle (void)
 void
 EditorSafetyClass::Shutdown (void)
 {
-	if (!AutosavePath.IsEmpty ()) {
-		::DeleteFile (AutosavePath);
-		AutosavePath.Empty ();
-	}
+	Delete_Autosave (AutosavePath);
+	Delete_Autosave (PresetsPath);
 
 	if (!SessionFilePath.IsEmpty ()) {
 		::DeleteFile (SessionFilePath);

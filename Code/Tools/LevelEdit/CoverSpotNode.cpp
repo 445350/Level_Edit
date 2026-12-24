@@ -599,7 +599,9 @@ CoverSpotNodeClass::Add_To_Scene (void)
 		CoverAttackPointNodeClass *attack_point	= m_AttackPointNodes[index];
 		EditorLineClass *line							= m_AttackPointLines[index];
 		attack_point->Add_To_Scene ();
-		scene->Add_Dynamic_Object (line);
+		if (line->Get_Culling_System () == NULL) {
+			scene->Add_Dynamic_Object (line);
+		}
 	}
 
 	NodeClass::Add_To_Scene ();
@@ -714,4 +716,49 @@ NodeClass *
 CoverSpotNodeClass::Get_Sub_Node (int index)
 {
 	return m_AttackPointNodes[index];
+}
+
+
+//////////////////////////////////////////////////////////////////////
+//
+//
+//////////////////////////////////////////////////////////////////////
+void
+CoverSpotNodeClass::Set_Sub_Nodes (const NODE_LIST &nodes)
+{
+	SceneEditorClass *scene = ::Get_Scene_Editor ();
+	NODE_LIST list (nodes);
+	for (int index = 0; index < list.Count (); index ++) {
+		list[index]->Add_Ref ();
+	}
+
+	for (index = 0; index < m_AttackPointNodes.Count (); index ++) {
+		CoverAttackPointNodeClass *node = m_AttackPointNodes[index];
+		scene->Remove_Object (m_AttackPointLines[index]);
+		m_AttackPointLines[index]->Release_Ref ();
+		if (list.ID (node) == -1) {
+			node->Set_Cover_Spot (NULL);
+			node->Remove_From_Scene ();
+		}
+		MEMBER_RELEASE (node);
+	}
+	m_AttackPointNodes.Delete_All ();
+	m_AttackPointLines.Delete_All ();
+
+	for (index = 0; index < list.Count (); index ++) {
+		CoverAttackPointNodeClass *node = (CoverAttackPointNodeClass *)list[index];
+		EditorLineClass *line = new EditorLineClass;
+		node->Set_Cover_Spot (this);
+		m_AttackPointNodes.Add (node);
+		m_AttackPointLines.Add (line);
+		if (m_IsInScene) {
+			if (!node->In_Scene ()) {
+				node->Add_To_Scene ();
+			}
+			scene->Add_Dynamic_Object (line);
+		}
+	}
+
+	Update_Lines ();
+	return ;
 }

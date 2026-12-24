@@ -40,6 +40,9 @@ namespace AssetLibrary
 	bool			Find_Presets (const std::string &query, const AJson *class_id, int page, bool stock, AJson &result, std::string &error,
 						const volatile long *stop = NULL);
 
+	bool			Find_Packages (const std::string &query, const std::string &type, int page, AJson &result, std::string &error,
+						const volatile long *stop = NULL);
+
 	bool			Find_Files (const std::string &name, const std::string &sha256, const std::string &kind, bool textures_only, int page,
 						AJson &result, std::string &error, const volatile long *stop = NULL);
 

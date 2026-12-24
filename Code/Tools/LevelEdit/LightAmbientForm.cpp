@@ -20,6 +20,7 @@
 //
 
 #include "Stdafx.H"
+#include "editorundosteps.h"
 #include "LevelEdit.H"
 #include "LightAmbientForm.H"
 #include "Vector3.H"
@@ -34,6 +35,9 @@
 #undef THIS_FILE
 static char THIS_FILE[] = __FILE__;
 #endif
+
+
+static bool ShowingSettings = false;
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -143,8 +147,10 @@ LightAmbientFormClass::Update_Settings (void)
 	//
 	//	Pass these colors onto the form
 	//
+	ShowingSettings = true;
 	Set_Form_Original_Color (m_ColorForm, red, green, blue);
 	Set_Form_Color (m_ColorForm, red, green, blue);
+	ShowingSettings = false;
 
 	::Get_Scene_Editor ()->Update_Lighting ();
 	return ;
@@ -159,6 +165,11 @@ LightAmbientFormClass::Update_Settings (void)
 void
 ColorUpdateCallback (int red, int green, int blue, void *arg)
 {
+	if (ShowingSettings) {
+		return ;
+	}
+	EditorUndoScopeClass undo ("Ambient light", EditorUndoScopeClass::SETTINGS, "ambient light");
+
 	//
 	//	Convert the settings to a vector3
 	//

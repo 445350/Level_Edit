@@ -3,6 +3,7 @@
 
 
 #include "stdafx.h"
+#include "editorundosteps.h"
 #include "editormissioncommands.h"
 #include "editorbatch.h"
 #include "editorcommands.h"
@@ -520,13 +521,19 @@ Spawn_Point_Command (const std::string &command, const std::vector<std::string> 
 		tm.Rotate_Z (DEG_TO_RADF (value[3]));
 		tm.Set_Translation (Vector3 (value[0], value[1], value[2]));
 		if (command == "spawn-point-add") {
+			EditorUndoScopeClass undo ("Add point", EditorUndoScopeClass::OBJECTS);
 			spawner->Add_Spawn_Point (tm);
 		} else {
+			NODE_LIST undo_nodes;
+			undo_nodes.Add (spawner->Get_Sub_Node (index));
+			::Get_Scene_Editor ()->Get_Undo_Mgr ().Begin_Operation (OPERATION_MOVE, undo_nodes);
 			spawner->Get_Sub_Node (index)->Set_Transform (tm);
 			spawner->Update_Lines ();
 		}
 		::Set_Modified (true);
 	} else if (command == "spawn-point-remove") {
+		EditorUndoScopeClass undo ("Delete point", EditorUndoScopeClass::OBJECTS);
+		spawner->Get_Sub_Node (index)->Remove_From_Scene ();
 		spawner->Remove_Spawn_Point ((SpawnPointNodeClass *)spawner->Get_Sub_Node (index));
 		::Set_Modified (true);
 	}
@@ -688,6 +695,7 @@ Save_Mission_File (const std::string &path, const std::string &text, std::string
 			found = found || (list[index].CompareNoCase (mask) == 0);
 		}
 		if (!found) {
+			EditorUndoScopeClass undo ("Include files", EditorUndoScopeClass::SETTINGS);
 			list.Add (mask);
 			::Set_Modified (true);
 			included = true;

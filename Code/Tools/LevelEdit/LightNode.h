@@ -149,6 +149,11 @@ public:
 	DefinitionClass *	Get_Instance_Settings (void)		{ return &m_InstanceSettings; }
 	void			Apply_Instance_Settings (void)			{ Update_Light (); m_UsePreset = false; }
 
+	//
+	//
+	bool			Has_Own_Settings (void) const			{ return !m_UsePreset; }
+	void			Settings_Restored (bool own_settings);
+
 protected:
 
 	//////////////////////////////////////////////////////////////////

@@ -570,7 +570,7 @@ InstancesPageClass::OnDelete (void)
 		//
 		//	Build a list of all the nodes we need to delete
 		//
-		DynamicVectorClass<NodeClass *> delete_list;
+		NODE_LIST delete_list;
 		int index = -1;
 		while ((index = m_ListCtrl.GetNextItem (index, LVNI_ALL | LVNI_SELECTED)) >= 0) {
 			NodeClass *node = Get_Item_Node (index);
@@ -580,10 +580,10 @@ InstancesPageClass::OnDelete (void)
 		}
 
 		//
-		//	Delete all the selected nodes
 		//
-		for (index = 0; index < delete_list.Count (); index ++) {
-			::Get_Scene_Editor ()->Delete_Node (delete_list[index]);
+		CString error;
+		if (delete_list.Count () > 0 && !EditorCommandsClass::Delete_Nodes (delete_list, error)) {
+			MessageBox (error, title, MB_ICONEXCLAMATION | MB_OK);
 		}
 		
 		::Refresh_Main_View ();

@@ -36,6 +36,7 @@
 
 
 #include "stdafx.h"
+#include "editorundosteps.h"
 #include "uiscale.h"
 
 #include "leveledit.h"
@@ -661,6 +662,7 @@ ConversationPageClass::OnAdd (void)
 			if (dialog.DoModal () == IDOK) {
 
 				ConversationClass *conversation = dialog.Peek_Conversation ();
+				EditorUndoScopeClass undo ("Add conversation", EditorUndoScopeClass::CONVERSATIONS);
 
 				//
 				//	Determine which folder to put this conversation under
@@ -750,6 +752,7 @@ ConversationPageClass::OnDelete (void)
 
 				//
 				//	Remove this conversation from the manager
+				EditorUndoScopeClass undo ("Delete conversation", EditorUndoScopeClass::CONVERSATIONS);
 				//
 				ConversationMgrClass::Remove_Conversation (conversation);
 
@@ -836,6 +839,7 @@ ConversationPageClass::Edit_Entry (HTREEITEM tree_item)
 				//
 				EditConversationDialogClass dialog;
 				dialog.Set_Conversation (conversation);
+				EditorUndoScopeClass undo ("Change conversation", EditorUndoScopeClass::CONVERSATIONS);
 				if (dialog.DoModal () == IDOK) {
 					m_TreeCtrl.SetItemText (tree_item, conversation->Get_Name ());
 					m_TreeCtrl.UpdateWindow ();

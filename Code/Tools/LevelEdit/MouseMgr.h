@@ -227,6 +227,10 @@ public:
 
 	virtual void			On_Mode_Set (void);
 	virtual void			On_Mode_Exit (void);
+
+private:
+	void						Button_Down (void);
+	void						Button_Up (bool other_button_down);
 };
 
 

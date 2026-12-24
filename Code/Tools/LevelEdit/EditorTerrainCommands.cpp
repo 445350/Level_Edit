@@ -9,6 +9,7 @@
 #include "heightfieldeditor.h"
 #include "heightfieldmgr.h"
 #include "heightfieldpage.h"
+#include "heightfieldundo.h"
 #include "terrainmaterial.h"
 #include "renegadeterrainpatch.h"
 #include "staticphys.h"
@@ -18,6 +19,7 @@
 #include "utils.h"
 #include "node.h"
 #include "nodemgr.h"
+#include "realcrc.h"
 #include "phys.h"
 #include "rendobj.h"
 #include <stdio.h>
@@ -99,6 +101,7 @@ public:
 
 	static void		Set_Heights (EditableHeightfieldClass *field, const std::vector<float> &map, int columns, int rows)
 	{
+		HeightfieldUndoClass::Before_Change (field, HeightfieldUndoClass::HEIGHTS, 0, 0, field->GridPointsX - 1, field->GridPointsY - 1);
 		for (int y = 0; y < field->GridPointsY; y ++) {
 			for (int x = 0; x < field->GridPointsX; x ++) {
 				field->Grid[field->Grid_Index (x, y)].Z = Sample (map, columns, rows, field, x, y);
@@ -109,6 +112,7 @@ public:
 
 	static void		Set_Weights (EditableHeightfieldClass *field, int slot, const std::vector<float> &map, int columns, int rows)
 	{
+		HeightfieldUndoClass::Before_Change (field, HeightfieldUndoClass::WEIGHTS, 0, 0, field->GridPointsX - 1, field->GridPointsY - 1);
 		for (int y = 0; y < field->GridPointsY; y ++) {
 			for (int x = 0; x < field->GridPointsX; x ++) {
 				int index = field->Grid_Index (x, y);
@@ -142,6 +146,33 @@ public:
 		field->Update_Patch_Pos_And_Normals (0, 0, field->GridPointsX - 1, field->GridPointsY - 1);
 		field->Update_UVs ();
 		field->Update_Texture_Quad_List (0, 0, field->GridPointsX - 1, field->GridPointsY - 1);
+	}
+
+	static void		Hash_Json (JsonWriterClass &json, EditableHeightfieldClass *field)
+	{
+		unsigned long heights = 0;
+		for (int index = 0; index < field->GridPointCount; index ++) {
+			heights = CRC_Memory ((const unsigned char *)&field->Grid[index].Z, sizeof (float), heights);
+		}
+		unsigned long weights = 0;
+		for (int layer = 0; layer < EditableHeightfieldClass::MAX_TEXTURE_PASSES; layer ++) {
+			weights = CRC_Memory ((const unsigned char *)field->TextureWeights[layer], field->GridPointCount * sizeof (float), weights);
+		}
+		unsigned long holes = CRC_Memory ((const unsigned char *)field->QuadFlags, (field->GridPointsX - 1) * (field->GridPointsY - 1), 0);
+		std::string materials;
+		for (int layer = 0; layer < EditableHeightfieldClass::MAX_TEXTURE_PASSES; layer ++) {
+			TerrainMaterialClass *material = field->MaterialList[layer];
+			char text[80] = "none;";
+			if (material != NULL) {
+				materials += material->Get_Texture_Name ();
+				::sprintf (text, " %.9g %d %d;", material->Get_Meters_Per_Tile (), material->Are_UVs_Mirrored () ? 1 : 0, material->Get_Surface_Type ());
+			}
+			materials += text;
+		}
+		char text[80];
+		::sprintf (text, "%08lx %08lx %08lx %08lx", heights, weights, holes,
+				CRC_Memory ((const unsigned char *)materials.data (), (int)materials.size (), 0));
+		json.String ("hash", text);
 	}
 
 	static void		Material_Json (JsonWriterClass &json, EditableHeightfieldClass *field)
@@ -318,17 +349,72 @@ EditorTerrain_Run_Command (const std::vector<std::string> &tokens, std::string &
 				error = "the heightmap does not exist: " + tokens[4];
 				return false;
 			}
-			field = HeightfieldMgrClass::Create_Heightfield (tokens[4].c_str (), width, height, density, scale);
-		} else {
-			field = HeightfieldMgrClass::Create_Heightfield (width, height, density);
 		}
+		CString reason;
+		field = HeightfieldUndoClass::Create ((argc == 5) ? tokens[4].c_str () : NULL, width, height, density, scale, reason);
 		if (field == NULL) {
-			error = "the heightfield was not created";
+			error = (LPCTSTR)reason;
 			return false;
 		}
-		HeightfieldMgrClass::Assign_Unique_IDs ();
-		::Set_Modified (true);
 		result = Terrain_Info (field);
+		return true;
+	}
+
+	if (command == "heightfield-list") {
+		if (::Get_Current_Document () == NULL || ::Get_Scene_Editor () == NULL) {
+			error = "no level is open";
+			return false;
+		}
+		JsonWriterClass json;
+		json.Begin_Object ();
+		json.Begin_Array ("heightfields");
+		for (int index = 0; index < HeightfieldMgrClass::Get_Heightfield_Count (); index ++) {
+			field = HeightfieldMgrClass::Get_Heightfield (index);
+			json.Begin_Object ();
+			json.Integer ("number", index + 1);
+			json.Number ("width", field->Get_Width ());
+			json.Number ("height", field->Get_Height ());
+			json.Bool ("current", field == HeightfieldEditorClass::Get_Current_Heightfield ());
+			json.Bool ("chosen", field == HeightfieldUndoClass::Get_Chosen ());
+			EditorTerrainAccessClass::Hash_Json (json, field);
+			json.End_Object ();
+		}
+		json.End_Array ();
+		json.End_Object ();
+		result = json.Get_Text ();
+		return true;
+	}
+
+	if (command == "heightfield-select" || command == "heightfield-delete") {
+		bool is_delete = (command == "heightfield-delete");
+		int number = 0;
+		if (!Terrain_Need_Field (field, error)) {
+			return false;
+		}
+		if (argc > 1 || (argc == 0 && !is_delete)) {
+			error = is_delete ? "usage: heightfield-delete [number]" : "usage: heightfield-select <number|cursor>";
+			return false;
+		}
+		if (argc == 1) {
+			if (!is_delete && ::lstrcmpi (tokens[1].c_str (), "cursor") == 0) {
+				field = NULL;
+			} else if (Terrain_Parse_Int (tokens[1], number) && number >= 1 && number <= HeightfieldMgrClass::Get_Heightfield_Count ()) {
+				field = HeightfieldMgrClass::Get_Heightfield (number - 1);
+			} else {
+				error = "there is no heightfield " + tokens[1] + " (see heightfield-list)";
+				return false;
+			}
+		}
+		JsonWriterClass json;
+		json.Begin_Object ();
+		json.String (is_delete ? "deleted" : "selected", (field != NULL) ? (LPCTSTR)HeightfieldUndoClass::Get_Name (field) : "cursor");
+		json.End_Object ();
+		result = json.Get_Text ();
+		if (is_delete) {
+			HeightfieldUndoClass::Delete (field);
+		} else {
+			HeightfieldUndoClass::Choose (field);
+		}
 		return true;
 	}
 
@@ -354,8 +440,8 @@ EditorTerrain_Run_Command (const std::vector<std::string> &tokens, std::string &
 		if (!Terrain_Read_Map (tokens[1], columns, rows, map, error)) {
 			return false;
 		}
+		HeightfieldStrokeClass stroke ("Import Heights");
 		EditorTerrainAccessClass::Set_Heights (field, map, columns, rows);
-		::Set_Modified (true);
 		result = Terrain_Info (field);
 		return true;
 	}
@@ -379,18 +465,19 @@ EditorTerrain_Run_Command (const std::vector<std::string> &tokens, std::string &
 		TerrainMaterialClass *material = new TerrainMaterialClass;
 		material->Set_Texture (tokens[2].c_str ());
 		material->Set_Meters_Per_Tile (metres);
-		bool loaded = (material->Peek_Texture () != NULL);
+		if (material->Peek_Texture () == NULL) {
+			material->Release_Ref ();
+			error = "the texture " + tokens[2] + " was not found";
+			return false;
+		}
+		HeightfieldStrokeClass stroke ("Terrain Texture");
+		HeightfieldUndoClass::Before_Material (field, slot);
 		HeightfieldEditorClass::Set_Material (slot, material);
 		field->Set_Material (slot, material);
 		if (HeightfieldPageClass::Get_Instance () != NULL && field == HeightfieldEditorClass::Get_Current_Heightfield ()) {
 			HeightfieldPageClass::Get_Instance ()->Update_Material_Button (slot);
 		}
 		material->Release_Ref ();
-		if (!loaded) {
-			error = "the texture " + tokens[2] + " was not found";
-			return false;
-		}
-		::Set_Modified (true);
 		result = Terrain_Info (field);
 		return true;
 	}
@@ -416,8 +503,8 @@ EditorTerrain_Run_Command (const std::vector<std::string> &tokens, std::string &
 		if (!Terrain_Read_Map (tokens[2], columns, rows, map, error)) {
 			return false;
 		}
+		HeightfieldStrokeClass stroke ("Import Texture Weights");
 		EditorTerrainAccessClass::Set_Weights (field, slot, map, columns, rows);
-		::Set_Modified (true);
 		result = Terrain_Info (field);
 		return true;
 	}
@@ -467,6 +554,8 @@ EditorTerrain_Run_Command (const std::vector<std::string> &tokens, std::string &
 			return false;
 		}
 		Vector3 center (x, y, EditorTerrainAccessClass::Height_At (field, x, y));
+		HeightfieldStrokeClass stroke (	(mode == "smooth") ? "Smooth Terrain" : (mode == "flatten") ? "Flatten Terrain" :
+													(mode == "paint") ? "Paint Terrain" : (mode == "hole" || mode == "unhole") ? "Cut Out Terrain" : "Shape Terrain");
 		if (mode == "raise") {
 			field->Deform_Heightfield (center, amount, inner, outer);
 		} else if (mode == "lower") {
@@ -489,7 +578,6 @@ EditorTerrain_Run_Command (const std::vector<std::string> &tokens, std::string &
 			error = "unknown brush " + mode + " (raise, lower, smooth, flatten, paint, hole, unhole)";
 			return false;
 		}
-		::Set_Modified (true);
 		char text[64];
 		::sprintf (text, "%.3f", EditorTerrainAccessClass::Height_At (field, x, y));
 		result = text;

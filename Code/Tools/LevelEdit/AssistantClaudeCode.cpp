@@ -198,6 +198,7 @@ Mcp_Answer (McpServerStruct *server, const AJson &request)
 		char id[32];
 		::sprintf (id, "mcp%ld", ::InterlockedIncrement (&server->Calls));
 		call.Id = id;
+		AssistantToolsClass::Unwrap (call);
 
 		AssistantToolResult tool_result;
 		server->Host->Status (Progress_Text (*server, "Running " + call.Name + "..."));
@@ -205,6 +206,7 @@ Mcp_Answer (McpServerStruct *server, const AJson &request)
 		std::string line = call.Name + " " + Short_Line (call.ArgumentsText, 160);
 		line += tool_result.IsError ? "  ->  failed: " + Short_Line (tool_result.Text, 300) : "  ->  ok";
 		server->Host->Show ('t', line);
+		server->Host->Record_Result (tool_result.Text);
 		server->Host->Status (Progress_Text (*server, "Claude is thinking..."));
 
 		AJson content = AJson::Make_Array ();
@@ -216,7 +218,7 @@ Mcp_Answer (McpServerStruct *server, const AJson &request)
 			AJson image = AJson::Make_Object ();
 			image.Set ("type", AJson::Make_String ("image"));
 			image.Set ("data", AJson::Make_String (tool_result.ImageBase64));
-			image.Set ("mimeType", AJson::Make_String ("image/jpeg"));
+			image.Set ("mimeType", AJson::Make_String (Assistant_Picture_Type (tool_result.ImageBase64)));
 			content.Add (image);
 		}
 		result.Set ("content", content);
@@ -426,6 +428,47 @@ AssistantAgentClass::Run_Claude_Code
 	AssistantHostClass &				host
 )
 {
+	bool pieces = true;
+	std::string text = user_text;
+	for (int attempt = 0; attempt < 3; attempt ++) {
+		std::string problem;
+		bool ok = Run_Claude_Once (connection, max_steps, text, parts, host, pieces, problem);
+		if (problem.empty () || Cancelled != 0) {
+			return ok;
+		}
+		if (pieces && problem.find ("include-partial-messages") != std::string::npos) {
+			pieces = false;
+			continue;
+		}
+		bool lost = problem.find ("No conversation found") != std::string::npos;
+		bool full = problem.find ("rompt is too long") != std::string::npos || problem.find ("context window") != std::string::npos;
+		std::string digest = (!ClaudeSession.empty () && (lost || full)) ? host.Digest (30000) : std::string ();
+		if (digest.empty ()) {
+			host.Show ('e', problem);
+			return false;
+		}
+		host.Show ('n', lost ? "Claude Code no longer has this conversation, so it goes on from a short summary of it." :
+			"The conversation no longer fitted in the model's memory, so it goes on from a short summary of the earlier part. The chat above is still complete.");
+		ClaudeSession.clear ();
+		text = "[The earlier part of this conversation is no longer available. This is a short record of it, oldest first. It may already include "
+			"work on the message below.]\n" + digest + "\n[End of the record]\n\nThe user's message:\n" + user_text;
+	}
+	return false;
+}
+
+
+bool
+AssistantAgentClass::Run_Claude_Once
+(
+	const AssistantConnection &	connection,
+	int									max_steps,
+	const std::string &				user_text,
+	const std::vector<AssistantPart> &	parts,
+	AssistantHostClass &				host,
+	bool									pieces,
+	std::string &						problem
+)
+{
 	std::wstring claude = Find_Claude (connection);
 	if (claude.empty () || !File_Exists (claude)) {
 		host.Show ('e', "Claude Code was not found. Install it from claude.com/claude-code and sign in once by running "
@@ -480,6 +523,9 @@ AssistantAgentClass::Run_Claude_Code
 
 	std::wstring command = Quote_Argument (claude);
 	command += L" -p --output-format stream-json --verbose";
+	if (pieces) {
+		command += L" --include-partial-messages";
+	}
 	if (!parts.empty ()) {
 		command += L" --input-format stream-json";
 	}
@@ -556,6 +602,9 @@ AssistantAgentClass::Run_Claude_Code
 		std::string pending;
 		std::string tail;
 		std::vector<std::string> tool_messages;
+		std::string partial;
+		size_t shown = 0;
+		DWORD last_shown = 0;
 		bool got_result = false;
 		bool paused = false;
 		char buffer[16384];
@@ -579,8 +628,36 @@ AssistantAgentClass::Run_Claude_Code
 				}
 				std::string type = event.Get_String ("type");
 				std::string session = event.Get_String ("session_id");
-				if (!session.empty ()) {
+				if (!session.empty () && (type != "result" || !event.Get_Bool ("is_error"))) {
 					ClaudeSession = session;
+				}
+				bool own = !event.Has ("parent_tool_use_id") || event.Get_String ("parent_tool_use_id").empty ();
+
+				if (type == "stream_event" && own) {
+					const AJson *inner = event.Get ("event");
+					const AJson *delta = (inner != NULL) ? inner->Get ("delta") : NULL;
+					if (inner != NULL && inner->Get_String ("type") == "message_start" && !partial.empty ()) {
+						host.Drop_Partial ();
+						partial.clear ();
+						shown = 0;
+					}
+					if (delta != NULL && delta->Get_String ("type") == "text_delta") {
+						partial += delta->Get_String ("text");
+						DWORD now = ::GetTickCount ();
+						if (now - last_shown >= 60) {
+							host.Show_Partial (partial.substr (shown));
+							shown = partial.size ();
+							last_shown = now;
+						}
+					}
+					continue;
+				}
+				if (type == "system" && event.Get_String ("subtype") == "api_retry") {
+					char text[128];
+					::sprintf (text, "The service is busy (%d). Claude Code tries again in %d s (%d of %d)...", (int)event.Get_Number ("error_status"),
+						(int)((event.Get_Number ("retry_delay_ms") + 999) / 1000), (int)event.Get_Number ("attempt"), (int)event.Get_Number ("max_retries"));
+					host.Status (text);
+					continue;
 				}
 
 				if (type == "system" && event.Get_String ("subtype") == "init") {
@@ -600,6 +677,8 @@ AssistantAgentClass::Run_Claude_Code
 						std::string kind = block.Get_String ("type");
 						if (kind == "text" && !block.Get_String ("text").empty ()) {
 							host.Show ('a', block.Get_String ("text"));
+							partial.clear ();
+							shown = 0;
 						} else if (kind == "tool_use") {
 							std::string name = block.Get_String ("name");
 							if (name.compare (0, 15, "mcp__leveledit_") != 0) {
@@ -626,10 +705,14 @@ AssistantAgentClass::Run_Claude_Code
 					got_result = true;
 					if (event.Get_Bool ("is_error")) {
 						std::string text = event.Get_String ("result");
+						const AJson *errors = event.Get ("errors");
+						if (text.empty () && errors != NULL && !errors->Items.empty ()) {
+							text = errors->Items[0].String;
+						}
 						if (text.empty ()) {
 							text = event.Get_String ("subtype");
 						}
-						host.Show ('e', "Claude Code: " + text);
+						problem = "Claude Code: " + text;
 					} else {
 						ok = true;
 					}
@@ -638,6 +721,9 @@ AssistantAgentClass::Run_Claude_Code
 		}
 		::WaitForSingleObject (process.hProcess, 10000);
 
+		if (!partial.empty ()) {
+			host.Show ('a', partial);
+		}
 		if (Cancelled) {
 			host.Show ('n', "Stopped.");
 			ok = false;
@@ -647,7 +733,7 @@ AssistantAgentClass::Run_Claude_Code
 			host.Show ('n', text);
 			ok = true;
 		} else if (!got_result) {
-			host.Show ('e', "Claude Code stopped without an answer" + (tail.empty () ? std::string (".") : ": " + tail));
+			problem = "Claude Code stopped without an answer" + (tail.empty () ? std::string (".") : ": " + tail);
 		}
 		::CloseHandle (process.hThread);
 		::CloseHandle (process.hProcess);

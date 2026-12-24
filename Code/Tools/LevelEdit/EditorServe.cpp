@@ -3,6 +3,7 @@
 
 
 #include "stdafx.h"
+#include "editorfind.h"
 #include "editorserve.h"
 #include "editorpresetcommands.h"
 #include "editorservetools.h"
@@ -29,6 +30,7 @@
 #include "simpleparameter.h"
 #include "phys.h"
 #include "rendobj.h"
+#include "editorsafety.h"
 #include <stdio.h>
 #include <math.h>
 #include <deque>
@@ -305,13 +307,25 @@ EditorServeClass::Forward_Event (const std::string &json_object)
 }
 
 
+static EditorServeClass::CloseType	CloseType = EditorServeClass::CLOSE_ASK;
+
+EditorServeClass::CloseType
+EditorServeClass::Take_Close_Type (void)
+{
+	CloseType type = ::CloseType;
+	::CloseType = CLOSE_ASK;
+	return type;
+}
+
+
 static void
-Close_Editor (void)
+Close_Editor (EditorServeClass::CloseType type)
 {
 	if (Closing) {
 		return ;
 	}
 	Closing = true;
+	CloseType = type;
 	::Set_Modified (false);
 	if (::AfxGetMainWnd () != NULL) {
 		::AfxGetMainWnd ()->PostMessage (WM_CLOSE);
@@ -356,6 +370,7 @@ EditorServeClass::On_Idle (void)
 		DWORD start = ::GetTickCount ();
 		std::string result;
 		std::string error;
+		EditorToolRunClass quiet;
 		bool ok = EditorBatchClass::Run_Command (command.c_str (), result, error);
 		DWORD elapsed = ::GetTickCount () - start;
 		if (!ok && error.empty ()) {
@@ -378,6 +393,14 @@ EditorServeClass::On_Idle (void)
 		} else {
 			json.String ("error", error.c_str ());
 		}
+		const std::vector<std::string> &notes = EditorToolRunClass::Get_Notes ();
+		if (!notes.empty ()) {
+			json.Begin_Array ("notes");
+			for (size_t index = 0; index < notes.size (); index ++) {
+				json.String (NULL, notes[index].c_str ());
+			}
+			json.End_Array ();
+		}
 		json.End_Object ();
 		Send_Line (json.Get_Text ());
 
@@ -385,15 +408,15 @@ EditorServeClass::On_Idle (void)
 		message.Format ("[mcp %ld] %s: %s (%lu ms)\r\n", id, command.c_str (), ok ? "ok" : error.c_str (), elapsed);
 		::Output_Message (message);
 
-		if (::lstrcmpi (command.c_str (), "quit") == 0) {
-			Close_Editor ();
+		if (ok && (::lstrcmpi (command.c_str (), "quit") == 0 || ::lstrcmpi (command.c_str (), "quit discard") == 0)) {
+			Close_Editor ((command.size () > 4) ? EditorServeClass::CLOSE_DROP : EditorServeClass::CLOSE_SAVE);
 			return ;
 		}
 	}
 
 	if (Disconnected != 0) {
 		::Output_Message ("The MCP client went away; closing the editor.\r\n");
-		Close_Editor ();
+		Close_Editor (EditorServeClass::CLOSE_SAVE);
 	}
 	return ;
 }
@@ -1057,13 +1080,37 @@ EditorServeClass::Run_Extra_Command (const std::vector<std::string> &tokens, std
 			error = "quit only works over the MCP pipe";
 			return false;
 		}
-		result = "\"closing\"";
+
+		bool discard = (argc >= 1 && tokens[1] == "discard");
+		if (argc > (discard ? 1 : 0)) {
+			error = "usage: quit [discard]";
+			return false;
+		}
+		bool dirty = PresetMgrClass::Are_Presets_Dirty ();
+		if (dirty && !discard && !PresetMgrClass::Check_In_Presets (true)) {
+			error = "could not save the changed presets, so the editor stays open (the output window says why); \"quit discard\" closes it without them";
+			return false;
+		}
+		JsonWriterClass json;
+		json.Begin_Object ();
+		json.Bool ("presets_saved", dirty && !discard);
+		json.Bool ("preset_changes_dropped", dirty && discard);
+		json.Bool ("level_changes_dropped", ::Get_Current_Document () != NULL && ::Get_Current_Document ()->IsModified () != FALSE);
+		json.End_Object ();
+		result = json.Get_Text ();
 		return true;
 	}
 
 	if (command == "presets") {
 		std::string filter = (argc >= 1) ? tokens[1] : "";
+		int where = EditorFindClass::NAMES;
+		if (!Editor_Find_Take_Where (tokens, argc, where, error)) {
+			return false;
+		}
+		filter = (argc >= 1) ? filter : "";
 		int limit = (argc >= 2) ? ::atoi (tokens[2].c_str ()) : 200;
+		EditorFindClass finder (filter.c_str (), where);
+		std::vector<std::pair<uint32, std::string> > reasons;
 		for (size_t index = 0; index < filter.size (); index ++) {
 			filter[index] = (char)::tolower (filter[index]);
 		}
@@ -1073,7 +1120,12 @@ EditorServeClass::Run_Extra_Command (const std::vector<std::string> &tokens, std
 		json.Begin_Object ();
 		json.Begin_Array ("presets");
 		for (PresetClass *preset = PresetMgrClass::Get_First (); preset != NULL; preset = PresetMgrClass::Get_Next (preset)) {
-			if (!filter.empty ()) {
+			std::string reason;
+			bool by_text = (where != EditorFindClass::NAMES && finder.Matches (preset, reason));
+			if (!by_text && where != EditorFindClass::NAMES && where != EditorFindClass::EVERYTHING) {
+				continue;
+			}
+			if (!by_text && !filter.empty ()) {
 				std::string name = (preset->Get_Name () != NULL) ? preset->Get_Name () : "";
 				std::string class_name = Class_Name (preset->Get_Class_ID ());
 				for (size_t index = 0; index < name.size (); index ++) {
@@ -1088,10 +1140,14 @@ EditorServeClass::Run_Extra_Command (const std::vector<std::string> &tokens, std
 			}
 			if (limit <= 0 || matched < limit) {
 				Preset_Summary_Json (json, preset);
+				if (!reason.empty ()) {
+					reasons.push_back (std::make_pair (preset->Get_ID (), reason));
+				}
 			}
 			matched ++;
 		}
 		json.End_Array ();
+		Editor_Find_Reasons_Json (json, reasons);
 		json.Integer ("matched", matched);
 		json.End_Object ();
 		result = json.Get_Text ();
@@ -1159,8 +1215,10 @@ EditorServeClass::Run_Extra_Command (const std::vector<std::string> &tokens, std
 			error = "the presets window is not available";
 			return false;
 		}
-		form->Save_Temp_Presets ();
-		PresetMgrClass::Check_In_Presets ();
+		if (!PresetMgrClass::Check_In_Presets (true)) {
+			error = "could not save the presets; they are still marked as changed (the output window says why)";
+			return false;
+		}
 		result = "true";
 		return true;
 	}

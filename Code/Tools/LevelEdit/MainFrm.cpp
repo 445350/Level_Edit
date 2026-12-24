@@ -39,7 +39,13 @@
 #include "textureloader.h"
 #include "uiscale.h"
 #include "editorsafety.h"
+#include "editorlevelfile.h"
 #include "editorextensions.h"
+#include "editoredithistory.h"
+#include "editorundosteps.h"
+#include "editorfeatures.h"
+#include "EditorWindow.h"
+#include "EditorPathTest.h"
 #include "leveledit.h"
 #include "EditorUpdate.h"
 #include "mainfrm.h"
@@ -142,6 +148,7 @@
 #include "mixfiledatabase.h"
 #include "assetpackagemgr.h"
 #include "lightsolveoptionsdialog.h"
+#include "editorserve.h"
 
 
 #ifdef _DEBUG
@@ -214,6 +221,7 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_COMMAND(IDM_VIEW_TOOLBAR_CAMERA_SETTINGS, OnViewToolbarCameraSettings)
 	ON_COMMAND(IDM_CAMERA_DEPTH_LESS, OnCameraDepthLess)
 	ON_COMMAND(IDM_CAMERA_DEPTH_MORE, OnCameraDepthMore)
+	ON_COMMAND(IDM_HELP_SHORTCUTS, OnHelpShortcuts)
 	ON_COMMAND(IDM_SAVE_PRESETS, OnSavePresets)
 	ON_UPDATE_COMMAND_UI(IDM_SAVE_PRESETS, OnUpdateSavePresets)
 	ON_COMMAND(IDM_TOGGLE_SNAPPOINTS, OnToggleSnappoints)
@@ -225,7 +233,6 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_COMMAND(IDM_CAM_SPEED_DECREASE, OnCamSpeedDecrease)
 	ON_COMMAND(IDM_CAM_RESET, OnCamReset)
 	ON_WM_KEYDOWN()
-	ON_COMMAND(IDM_GEN_VIS, OnGenVis)
 	ON_COMMAND(IDM_TOGGLE_VIS_WINDOW, OnToggleVisWindow)
 	ON_COMMAND(IDM_ANI_BACK_FRAME, OnAniBackFrame)
 	ON_COMMAND(IDM_ANI_FIRST_FRAME, OnAniFirstFrame)
@@ -288,6 +295,7 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_UPDATE_COMMAND_UI(IDM_TOGGLE_WIREFRAME_MODE, OnUpdateToggleWireframeMode)
 	ON_COMMAND(IDM_VIEW_VIS_ERRORS, OnViewVisErrors)
 	ON_COMMAND(IDM_VIS_CHECK, OnVisCheck)
+	ON_COMMAND_RANGE(IDM_RECOVER_LEVEL, IDM_RECOVER_LEVEL, OnExtraCommand)
 	ON_COMMAND(IDM_USE_VIS_CAMERA, OnUseVisCamera)
 	ON_UPDATE_COMMAND_UI(IDM_USE_VIS_CAMERA, OnUpdateUseVisCamera)
 	ON_COMMAND(IDM_GENERATE_OBSTACLE_VOLUMES, OnGenerateObstacleVolumes)
@@ -412,6 +420,8 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_COMMAND(IDM_IMPORT_TRANSLATION_DATA, OnImportTranslationData)
 	ON_COMMAND(IDM_COMPRESS_TEXTURES, OnCompressTextures)
 	ON_UPDATE_COMMAND_UI(IDM_COMPRESS_TEXTURES, OnUpdateCompressTextures)
+	ON_COMMAND(IDM_PACK_FROM_MAPS, OnPackFromMaps)
+	ON_UPDATE_COMMAND_UI(IDM_PACK_FROM_MAPS, OnUpdatePackFromMaps)
 	ON_COMMAND(IDM_EXPORT_FILE_USAGE_REPORT, OnExportFileUsageReport)
 	ON_COMMAND(IDM_EXPORT_MISSING_TRANSLATION_REPORT, OnExportMissingTranslationReport)
 	ON_COMMAND(IDM_EXPORT_LANGUAGE, OnExportLanguage)
@@ -595,25 +605,6 @@ CMainFrame::Create_Camera_Menu (void)
 void
 CMainFrame::Restore_Window_State (void)
 {
-	//
-	// Read the cached window information from the registry
-	//
-	/*CRect rect;
-	rect.left	= theApp.GetProfileInt ("Window", "Left", -1);
-	rect.right	= theApp.GetProfileInt ("Window", "Right", -1);
-	rect.top		= theApp.GetProfileInt ("Window", "Top", -1);
-	rect.bottom	= theApp.GetProfileInt ("Window", "Bottom", -1);
-	bool is_max	= (theApp.GetProfileInt ("Window", "Maximized", -1) == 1);
-
-	if (is_max) {
-		::ShowWindow (m_hWnd, SW_MAXIMIZE);
-	} else if (rect.left > 0 && rect.right > 0 && rect.top > 0 && rect.bottom > 0) {		
-		::SetWindowPos (m_hWnd, NULL, rect.left, rect.top, rect.Width (), rect.Height (), SWP_NOZORDER);
-	}*/
-
-	//
-	//	Always show the editor maximized
-	//
 	if (::Is_Background_Run ()) {
 
 		//
@@ -624,7 +615,7 @@ CMainFrame::Restore_Window_State (void)
 		area.InflateRect (::GetSystemMetrics (SM_CXSIZEFRAME) + border, ::GetSystemMetrics (SM_CYSIZEFRAME) + border);
 		::SetWindowPos (m_hWnd, NULL, area.left, area.top, area.Width (), area.Height (), SWP_NOZORDER | SWP_NOACTIVATE);
 	} else if (!Is_Hidden_Run ()) {
-		::ShowWindow (m_hWnd, SW_MAXIMIZE);
+		EditorWindow_Restore_Placement (this);
 	}
 	return ;
 }
@@ -973,10 +964,20 @@ CMainFrame::OnClose (void)
 	if (PresetMgrClass::Are_Presets_Dirty ()) {
 
 		//
-		//	Does the user want to save the preset changes?
 		//
-		if (::Message_Box (m_hWnd, IDS_SAVE_PRESETS_MSG, IDS_SAVE_PRESETS_TITLE, MB_ICONQUESTION | MB_YESNO) == IDYES) {
-			PresetMgrClass::Check_In_Presets ();
+		EditorServeClass::CloseType type = EditorServeClass::Take_Close_Type ();
+		if (type == EditorServeClass::CLOSE_SAVE || (type == EditorServeClass::CLOSE_ASK &&
+			 ::Message_Box (m_hWnd, IDS_SAVE_PRESETS_MSG, IDS_SAVE_PRESETS_TITLE, MB_ICONQUESTION | MB_YESNO) == IDYES)) {
+			if (!PresetMgrClass::Check_In_Presets ()) {
+
+				//
+				//
+				if (::Is_Unattended_Run ()) {
+					::MessageBox (m_hWnd, "The presets could not be saved, so the editor stays open. The output window says why.",
+						"Save Presets", MB_OK | (Is_Hidden_Run () ? MB_ICONQUESTION : MB_ICONERROR));
+				}
+				return ;
+			}
 		} else {
 			PresetMgrClass::Discard_Preset_Changes ();
 		}
@@ -998,7 +999,35 @@ CMainFrame::ActivateFrame (int cmd_show)
 	bool minimized = ::Is_Background_Run () && (IsIconic () || !IsWindowVisible ());
 	if (!Is_Hidden_Run () && !minimized) {
 		CFrameWnd::ActivateFrame (cmd_show);
+		EditorWindow_Finish_Restore (this);
 	}
+	return ;
+}
+
+
+//////////////////////////////////////////////////////////////////////////
+//
+//
+//
+//////////////////////////////////////////////////////////////////////////
+BOOL
+CMainFrame::PreTranslateMessage (MSG *message)
+{
+	if (EditorWindow_Is_Text_Key (message)) {
+		return CWnd::PreTranslateMessage (message);
+	}
+	return CFrameWnd::PreTranslateMessage (message);
+}
+
+
+//////////////////////////////////////////////////////////////////////////
+//
+//
+//////////////////////////////////////////////////////////////////////////
+void
+CMainFrame::OnHelpShortcuts (void)
+{
+	EditorWindow_Show_Shortcuts (this);
 	return ;
 }
 
@@ -1536,6 +1565,7 @@ CMainFrame::OnLevelExport (void)
 
 		ExporterClass exporter;
 		exporter.Export_Level (saveFileDialog.GetPathName ());
+		exporter.Get_Report ().Show ();
 	}
 	
 	return ;
@@ -1646,6 +1676,7 @@ CMainFrame::OnCameraDepthLess (void)
 
 		if (far_plane - 50 > 20) {
 			// Set the new 'far' clip plane
+			EditorUndoScopeClass undo ("Camera depth", EditorUndoScopeClass::SETTINGS, "camera depth");
 			pcamera_mgr->Get_Camera ()->Set_Clip_Planes (near_plane, far_plane - 50);
 		}
 
@@ -1674,6 +1705,7 @@ CMainFrame::OnCameraDepthMore (void)
 
 		if (far_plane + 50 < 4000) {
 			// Set the new 'far' clip plane
+			EditorUndoScopeClass undo ("Camera depth", EditorUndoScopeClass::SETTINGS, "camera depth");
 			pcamera_mgr->Get_Camera ()->Set_Clip_Planes (near_plane, far_plane + 50);
 		}
 
@@ -1694,12 +1726,15 @@ void
 CMainFrame::OnSavePresets (void)
 {
 	//
-	//	Reload the presets into the form
 	//
-	/*PresetsFormClass *presets_form = ::Get_Presets_Form ();
-	if (presets_form != NULL) {
-		presets_form->Save_Presets ();
-	}*/
+	CWaitCursor wait_cursor;
+	PresetMgrClass::Check_In_Presets ();
+	wait_cursor.Restore ();
+	if (PresetMgrClass::Are_Presets_Dirty ()) {
+		EditorWindow_Notify ("Save Presets", "The presets were not saved. Your changes are still open in the editor. The output window says what went wrong.", true);
+	} else {
+		::Output_Message ("Saved the presets.\r\n");
+	}
 
 	return ;
 }
@@ -1713,7 +1748,7 @@ CMainFrame::OnSavePresets (void)
 void
 CMainFrame::OnUpdateSavePresets (CCmdUI *pCmdUI)
 {
-	pCmdUI->Enable (false);
+	pCmdUI->Enable (PresetMgrClass::Are_Presets_Dirty ());
 	return ;	
 }
 
@@ -1733,27 +1768,13 @@ CMainFrame::OnCommand
 	    (LOWORD (wParam) == ID_FILE_SAVE) ||
 	    (LOWORD (wParam) == ID_FILE_OPEN)) {
 		
-		// Set the current working directory to point to the last directory where
-		// we saved a file...
 		CString full_path = theApp.GetProfileString (CONFIG_KEY, LAST_SAVE_DIR_VALUE);
+		if (LOWORD (wParam) != ID_FILE_OPEN && !::Get_Current_Document ()->GetPathName ().IsEmpty ()) {
+			full_path = ::Strip_Filename_From_Path (::Get_Current_Document ()->GetPathName ());
+		}
 		if (full_path.GetLength () != 0) {
 			::SetCurrentDirectory (full_path);
 			_pThe3DAssetManager->Set_Current_Directory (full_path);
-			
-
-			if (LOWORD (wParam) != ID_FILE_OPEN) {
-				//
-				//	Compose a default save name
-				//
-				Delimit_Path (full_path);
-				full_path += ::Get_Current_Document ()->GetTitle ();
-				CString temp_path = full_path;
-				temp_path.MakeLower ();
-				if (temp_path.Find (".lvl") == -1) {
-					full_path += ".lvl";
-				}
-				::Get_Current_Document ()->Set_Current_Path (full_path);
-			}
 		}
 	} else if (LOWORD (wParam) >= IDM_FIRST_CAM_PROFILE && LOWORD (wParam) <= IDM_LAST_CAM_PROFILE) {
 
@@ -1828,6 +1849,7 @@ CMainFrame::OnAlwaysExport (void)
 		
 		ExporterClass exporter;
 		exporter.Export_Always_Files (path);
+		exporter.Get_Report ().Show ();
 
 		//
 		//	Cache this path in the registry
@@ -1849,21 +1871,7 @@ CMainFrame::OnDestroy (void)
 	// Don't allow any more repaints
 	CLevelEditView::Allow_Repaint (false);
 
-	CRect rect;	
-	WINDOWPLACEMENT wnd_info = { sizeof (WINDOWPLACEMENT), 0 };
-	::GetWindowPlacement (m_hWnd, &wnd_info);
-	::GetWindowRect (m_hWnd, &rect);
-
-	//
-	// Cache this information in the registry
-	//
-	if (!Is_Hidden_Run ()) {
-		theApp.WriteProfileInt ("Window", "Left", rect.left);
-		theApp.WriteProfileInt ("Window", "Right", rect.right);
-		theApp.WriteProfileInt ("Window", "Top", rect.top);
-		theApp.WriteProfileInt ("Window", "Bottom", rect.bottom);
-		theApp.WriteProfileInt ("Window", "Maximized", int(wnd_info.showCmd == SW_SHOWMAXIMIZED));
-	}
+	EditorWindow_Save_Placement (this);
 
 	//
 	//
@@ -1992,27 +2000,6 @@ CMainFrame::OnKeyDown
 
 	// Allow the base class to process this message
 	CFrameWnd::OnKeyDown(nChar, nRepCnt, nFlags);
-	return ;
-}
-
-
-//////////////////////////////////////////////////////////////////////////
-//
-//  OnGenVis
-//
-void
-CMainFrame::OnGenVis (void)
-{
-	// Get a pointer to the mouse manager for the editor
-	MouseMgrClass *pmousemgr = ::Get_Mouse_Mgr ();
-
-	// Were we succesful in getting the mouse manager?
-	/*ASSERT (pmousemgr != NULL);
-	if ((pmousemgr != NULL) &&
-	    (pmousemgr->Get_Mouse_Mode () == MouseMgrClass::MODE_CAMERA_WALK)) {		
-		::Get_Scene_Editor ()->Record_Vis_Info ();
-	}*/
-
 	return ;
 }
 
@@ -2279,7 +2266,7 @@ CMainFrame::Update_Camera_Location (const Vector3 &position)
 void
 CMainFrame::OnEditUndo (void)
 {
-	::Get_Scene_Editor ()->Undo ();
+	EditorEditHistoryClass::On_Menu (true);
 	return ;
 }
 
@@ -2292,14 +2279,16 @@ void
 CMainFrame::OnUpdateEditUndo (CCmdUI *pCmdUI) 
 {
 	// Enable/disable the menu option
-	pCmdUI->Enable (BOOL(::Get_Scene_Editor ()->Get_Undo_Mgr ().Get_Possible_Undo_Count () > 0));
+	CString name = EditorEditHistoryClass::Get_Name (true).c_str ();
+	pCmdUI->Enable (!name.IsEmpty ());
 
 	// Determine what text to display for the undo operation
 	CString text;	
-	if (::Get_Scene_Editor ()->Get_Undo_Mgr ().Get_Possible_Undo_Count () > 0) {
-		text.Format ("Undo (%s)\tAlt+Backspace", ::Get_Scene_Editor ()->Get_Undo_Mgr ().Get_Next_Undo_Name ());
+	name.Replace ("&", "&&");
+	if (!name.IsEmpty ()) {
+		text.Format ("Undo (%s)\tCtrl+Z", (LPCTSTR)name);
 	} else {
-		text.Format ("Undo\tAlt+Backspace");
+		text.Format ("Undo\tCtrl+Z");
 	}
 
 	// Change the text of the menu option
@@ -2315,7 +2304,7 @@ CMainFrame::OnUpdateEditUndo (CCmdUI *pCmdUI)
 void
 CMainFrame::OnEditRedo (void)
 {
-	::Get_Scene_Editor ()->Redo ();
+	EditorEditHistoryClass::On_Menu (false);
 	return ;
 }
 
@@ -2327,16 +2316,16 @@ CMainFrame::OnEditRedo (void)
 void
 CMainFrame::OnUpdateEditRedo (CCmdUI *pCmdUI) 
 {
-	UndoMgrClass &undo_mgr = ::Get_Scene_Editor ()->Get_Undo_Mgr ();
-	pCmdUI->Enable (BOOL(undo_mgr.Get_Possible_Redo_Count () > 0));
+	CString name = EditorEditHistoryClass::Get_Name (false).c_str ();
+	pCmdUI->Enable (!name.IsEmpty ());
 
 	CString text;	
-	if (undo_mgr.Get_Possible_Redo_Count () > 0) {
-		text.Format ("Redo (%s)\tCtrl+Shift+Z", undo_mgr.Get_Next_Redo_Name ());
+	name.Replace ("&", "&&");
+	if (!name.IsEmpty ()) {
+		text.Format ("Redo (%s)\tCtrl+Y", (LPCTSTR)name);
 	} else {
-		text.Format ("Redo\tCtrl+Shift+Z");
+		text.Format ("Redo\tCtrl+Y");
 	}
-
 	pCmdUI->SetText (text);
 	return ;
 }
@@ -2496,6 +2485,7 @@ CMainFrame::OnRepartition (void)
 	::Get_Scene_Editor ()->Re_Partition_Static_Objects ();
 	::Get_Scene_Editor ()->Re_Partition_Static_Lights ();	
 	::Get_Scene_Editor ()->Re_Partition_Audio_System ();
+	::Set_Modified (true);
 	return ;
 }
 
@@ -2533,6 +2523,12 @@ CMainFrame::OnUpdateAllowAutoUpdates (CCmdUI *pCmdUI)
 void
 CMainFrame::OnRotateLeft (void)
 {
+	NODE_LIST list;
+	::Get_Scene_Editor ()->Build_Node_List (list);
+	if (list.Count () == 0) {
+		return ;
+	}
+	EditorUndo_Begin_Merged (OPERATION_ROTATE, list, "Rotate");
 	MoverClass::Rotate_Nodes_Z (-1.0F);
 	return ;
 }
@@ -2546,6 +2542,12 @@ CMainFrame::OnRotateLeft (void)
 void
 CMainFrame::OnRotateRight (void) 
 {
+	NODE_LIST list;
+	::Get_Scene_Editor ()->Build_Node_List (list);
+	if (list.Count () == 0) {
+		return ;
+	}
+	EditorUndo_Begin_Merged (OPERATION_ROTATE, list, "Rotate");
 	MoverClass::Rotate_Nodes_Z (1.0F);
 	return ;
 }
@@ -2656,6 +2658,7 @@ CMainFrame::OnUpdateUnlockObjects (CCmdUI *pCmdUI)
 void
 CMainFrame::OnEditIncludes (void)
 {
+	EditorUndoScopeClass undo ("Include files", EditorUndoScopeClass::SETTINGS);
 	IncludeFilesDialogClass dialog (this);
 	dialog.DoModal ();
 	return ;
@@ -2712,7 +2715,10 @@ CMainFrame::OnBackgroundSettings (void)
 	backgroundsettingspropsheet.AddPage (skyproppageptr);
 	backgroundsettingspropsheet.AddPage (weatherproppageptr);
 
-	backgroundsettingspropsheet.DoModal();
+	{
+		EditorUndoScopeClass undo ("Background settings", EditorUndoScopeClass::SETTINGS);
+		backgroundsettingspropsheet.DoModal();
+	}
 
 	// Clean-up.
 	delete musicproppageptr;
@@ -2805,6 +2811,7 @@ CMainFrame::OnUpdateViewAggregateChildren (CCmdUI *pCmdUI)
 void
 CMainFrame::OnToggleSunlight (void)
 {
+	EditorUndoScopeClass undo ("Sunlight", EditorUndoScopeClass::SETTINGS);
 	bool enabled = ::Get_Scene_Editor ()->Is_Sun_Light_Enabled ();
 	::Get_Scene_Editor ()->Enable_Sun_Light (!enabled);
 	::Get_Scene_Editor ()->Update_Lighting ();
@@ -2831,6 +2838,7 @@ CMainFrame::OnUpdateToggleSunlight (CCmdUI *pCmdUI)
 void
 CMainFrame::OnEditSunlight (void) 
 {
+	EditorUndoScopeClass undo ("Sunlight", EditorUndoScopeClass::SETTINGS);
 	SunlightDialogClass dialog (this);
 	dialog.DoModal ();
 	return ;
@@ -3063,6 +3071,7 @@ CMainFrame::OnViewVisErrors (void)
 void
 CMainFrame::OnUseVisCamera (void)
 {
+	Editor_Features_On_Command (IDM_EX_VIS_CAMERA);
 	return ;
 }
 
@@ -3075,6 +3084,7 @@ CMainFrame::OnUseVisCamera (void)
 void
 CMainFrame::OnUpdateUseVisCamera (CCmdUI *pCmdUI) 
 {
+	Editor_Features_Update_Vis_Camera (pCmdUI);
 	return ;
 }
 
@@ -3103,6 +3113,7 @@ void
 CMainFrame::OnGenerateObstacleVolumes (void)
 {
 	::Get_Scene_Editor ()->Generate_Pathfind_Portals ();
+	::Set_Modified (true);
 	return ;
 }
 
@@ -3156,106 +3167,7 @@ CMainFrame::OnUpdateDisplayPaths (CCmdUI *pCmdUI)
 void
 CMainFrame::OnTestPathfind (void) 
 {
-	CWaitCursor wait_cursor;
-
-	PathDebugPlotterClass::Get_Instance ()->Reset ();
-
-	NodeClass *node1 = NodeMgrClass::Find_Node ("PathStart");
-	NodeClass *node2 = NodeMgrClass::Find_Node ("PathEnd");
-
-	if ((node1 == NULL) || (node2 == NULL)) {
-		node1 = NodeMgrClass::Find_Node ("GotoStart");
-		node2 = NodeMgrClass::Find_Node ("GotoEnd");
-	}
-
-	if ((node1 != NULL) && (node2 != NULL)) {
-
-		//
-		//	Register all the waypaths with the pathfinding system
-		//
-		for (	NodeClass *node = NodeMgrClass::Get_First (NODE_TYPE_WAYPATH);
-				node != NULL;
-				node = NodeMgrClass::Get_Next (node, NODE_TYPE_WAYPATH))
-		{
-			node->Pre_Export ();
-		}
-
-		//
-		//	Force the pathfind system to use any available waypath data
-		// in its evaluation
-		//
-		PathfindClass::Get_Instance ()->Generate_Waypath_Sectors_And_Portals ();
-		
-		//
-		//	Find the path
-		//
-		Vector3 start_pos	= node1->Get_Transform ().Get_Translation ();
-		Vector3 end_pos	= node2->Get_Transform ().Get_Translation ();
-
-		PathObjectClass path_obj;
-		path_obj.Initialize (*(node1->Peek_Physics_Obj ()));
-		path_obj.Set_Max_Speed (10);				
-
-		//
-		//	Determine the turn radius for the starting object...
-		//
-		float turn_radius = 0;
-		if (node1->Get_Type () == NODE_TYPE_OBJECT) {
-			PhysicalGameObj *game_obj = ((ObjectNodeClass *)node1)->Peek_Game_Obj ();
-			if (game_obj != NULL) {
-				VehicleGameObj *vehicle_obj = game_obj->As_VehicleGameObj ();
-				if (vehicle_obj != NULL) {
-					turn_radius = vehicle_obj->Get_Turn_Radius ();
-				}
-
-				path_obj.Set_Flag (PathObjectClass::IS_VEHICLE, bool(vehicle_obj != NULL));
-			}
-		}
-		path_obj.Set_Turn_Radius (turn_radius);		
-
-		PathSolveClass *path = PathMgrClass::Request_Path_Object ();
-		path->Set_Path_Object (path_obj);
-		path->Reset (start_pos, end_pos, 3);
-		Vector3 curr_pos = start_pos;
-		Vector3 new_pos (0, 0, 0);
-
-		path->Process_Initial_Sector ();
-		
-		//
-		//	Solve the path
-		//
-		while (path->Timestep () == PathSolveClass::THINKING) ;
-
-		path->Unlink_Pathfind_Hooks ();
-
-		//
-		//	Did we find a path?
-		//	
-		if (path->Get_State () == PathSolveClass::SOLVED_PATH) {
-			
-			//
-			//	Display the path
-			//
-			PathClass *solved_path = new PathClass;
-			solved_path->Set_Path_Object (path_obj);
-			solved_path->Initialize (*path);
-			solved_path->Display_Path (true);
-			REF_PTR_RELEASE (solved_path);
-		}		
-		
-		PathMgrClass::Return_Path_Object (path);
-
-		//
-		//	Unregister all the waypaths with the pathfinding system
-		//
-		for (	node = NodeMgrClass::Get_First (NODE_TYPE_WAYPATH);
-				node != NULL;
-				node = NodeMgrClass::Get_Next (node, NODE_TYPE_WAYPATH))
-		{
-			node->Post_Export ();
-		}
-	}
-	
+	Editor_Test_Pathfind ();
 	return ;
 }
 
@@ -3414,6 +3326,7 @@ CMainFrame::OnImportPathfind (void)
 		//
 		CString filename = dialog.GetPathName ();
 		PathfindImportExportSaveLoadClass::Import_Pathfind (filename);
+		::Set_Modified (true);
 	}
 
 	return ;
@@ -3482,6 +3395,7 @@ CMainFrame::OnImportVis (void)
 				//
 				if (files_loaded == 0) {
 					::Get_Scene_Editor ()->Import_Vis_Data (chunk_load);
+					::Set_Modified (true);
 					files_loaded ++;
 				} else if (::Get_Scene_Editor ()->Merge_Vis_Data (chunk_load)) {
 					files_loaded ++;
@@ -3612,14 +3526,44 @@ CMainFrame::OnUpdateToggleManVisPoints (CCmdUI *pCmdUI)
 
 //////////////////////////////////////////////////////////////////////////
 //
+//
+//
+//////////////////////////////////////////////////////////////////////////
+static bool
+Ask_Discard (HWND parent, bool has_data, LPCTSTR title, LPCTSTR nothing_text, LPCTSTR question)
+{
+	bool ask = !::Is_Silent_Mode () && !::Is_Unattended_Run ();
+	if (!has_data) {
+		::Output_Message (CString (nothing_text) + "\r\n");
+		if (ask) {
+			::MessageBox (parent, nothing_text, title, MB_ICONINFORMATION | MB_OK);
+		}
+		return false;
+	}
+	return !ask || ::MessageBox (parent, question, title, MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) == IDYES;
+}
+
+
+//////////////////////////////////////////////////////////////////////////
+//
 //  OnDiscardPathfind
 //
 //////////////////////////////////////////////////////////////////////////
 void
 CMainFrame::OnDiscardPathfind (void)
 {
+	DynamicVectorClass<PathfindSectorClass *> sectors;
+	PathfindClass::Get_Instance ()->Get_Sector_List (sectors);
+	if (!Ask_Discard (m_hWnd, sectors.Count () > 0, "Discard Pathfind Data", "This level has no pathfind data to discard.",
+		"Discard the pathfind data of this level?\n\nThis can't be undone. To make it again, use Pathfinding > Generate Sectors."))
+	{
+		return ;
+	}
+
 	PathfindClass::Get_Instance ()->Reset_Sectors ();
 	PathfindClass::Get_Instance ()->Reset_Portals ();
+	::Set_Modified (true);
+	::Output_Message ("The pathfind data was discarded.\r\n");
 	return ;
 }
 
@@ -3846,17 +3790,7 @@ CMainFrame::OnExportDynObjs (void)
 void
 CMainFrame::OnTestGoto (void)
 {
-	CWaitCursor wait_cursor;
-
-	PathDebugPlotterClass::Get_Instance ()->Reset ();
-
-	NodeClass *node1 = NodeMgrClass::Find_Node ("GotoStart");
-	NodeClass *node2 = NodeMgrClass::Find_Node ("GotoEnd");
-	if ((node1 != NULL) && (node2 != NULL)) {
-		
-		::Get_Scene_Editor ()->DoObjectGoto (node1, node2);
-	}
-	
+	Editor_Test_Goto ();
 	return ;
 }
 
@@ -3910,10 +3844,12 @@ CMainFrame::OnImportStatic (void)
 			//
 			//	Remove all static nodes from the level
 			//
+			EditorUndoScopeClass undo ("Import static objects", EditorUndoScopeClass::OBJECTS | EditorUndoScopeClass::IDS | EditorUndoScopeClass::SETTINGS | EditorUndoScopeClass::STATIC_DATA);
 			NODE_LIST obj_list;
 			NodeMgrClass::Remove_Static_Objects (obj_list);
 			for (int index = 0; index < obj_list.Count (); index ++) {
 				NodeClass *node = obj_list[index];
+				node->Remove_From_Scene ();
 				MEMBER_RELEASE (node);
 			}
 
@@ -4293,6 +4229,7 @@ CMainFrame::OnImportLights (void)
 			filename_list.Add ((LPCTSTR)dialog.GetNextPathName (pos));
       }
 
+		EditorUndoScopeClass undo ("Import lights", EditorUndoScopeClass::OBJECTS);
 		::Get_Scene_Editor ()->Import_Lights (filename_list);
 	}
 		
@@ -4394,7 +4331,21 @@ CMainFrame::OnImportSunlight (void)
 void
 CMainFrame::OnDiscardVis (void)
 {
+	//
+	//
+	int tables = 0;
+	int bits = 0;
+	::Get_Scene_Editor ()->Hash_Vis_State (&tables, &bits);
+	bool has_data = (tables > 0 || ::Get_Scene_Editor ()->Get_Total_Vis_Points () > 0);
+	if (!Ask_Discard (m_hWnd, has_data, "Discard Vis Data", "This level has no Vis data to discard.",
+		"Discard the Vis data of this level?\n\nThis can't be undone. To make it again, use Vis > Auto Generate Vis, which can take a long time."))
+	{
+		return ;
+	}
+
 	::Get_Scene_Editor ()->Reset_Vis (true);
+	::Set_Modified (true);
+	::Output_Message ("The Vis data was discarded.\r\n");
 	return ;
 }
 
@@ -4408,6 +4359,18 @@ void
 CMainFrame::Expand_Attenuation_Spheres (float amount)
 {
 	SelectionMgrClass &sel_mgr = ::Get_Scene_Editor ()->Get_Selection_Mgr ();
+
+	NODE_LIST list;
+	for (int item = 0; item < sel_mgr.Get_Count (); item ++) {
+		NodeClass *node = sel_mgr.Get_At (item);
+		if (node != NULL && (node->Get_Type () == NODE_TYPE_LIGHT || node->Get_Type () == NODE_TYPE_SOUND)) {
+			list.Add (node);
+		}
+	}
+	if (list.Count () == 0) {
+		return ;
+	}
+	EditorUndo_Begin_Merged (OPERATION_PROPERTIES, list, "Sphere size");
 
 	//
 	//	Loop over the currently selected nodes
@@ -4427,6 +4390,7 @@ CMainFrame::Expand_Attenuation_Spheres (float amount)
 			}
 		}
 	}
+	::Set_Modified (true);
 	return ;
 }
 
@@ -4532,6 +4496,7 @@ CMainFrame::OnRunJob (void)
 	//
 	if (dialog.DoModal () == IDOK) {
 		::Perform_Job (dialog.GetPathName (), false);
+		::Set_Modified (true);
 	}
 
 	return ;
@@ -4645,6 +4610,7 @@ CMainFrame::OnBuildDynaCullsys (void)
 	//
 	builder.Shutdown ();
 	::Get_Scene_Editor ()->Reset_Dynamic_Object_Visibility_Status ();
+	::Set_Modified (true);
 	return ;
 }
 
@@ -4705,6 +4671,7 @@ CMainFrame::OnImportVisRemapData (void)
 			//	Import the data
 			//
 			VisMgrClass::Import_Remap_Data (chunk_load);
+			::Set_Modified (true);
 		}
 	}
 
@@ -4886,6 +4853,7 @@ void
 CMainFrame::OnOptimizeVisData (void)
 {
 	OptimizingVisDialogClass::Optimize ();
+	::Set_Modified (true);
 /*
 	StringClass message;
 	message.Format("Starting Bit Count: %d\nEnding Bit Count: %d\nDynamic Object Cells Removed: %d\nObjects Merged: %d\nSectors Merged: %d\nTotal Bits Removed: %d\nFinal Vis Sector Count: %d\nFinal Vis Object Count: %d\n",
@@ -5018,6 +4986,7 @@ CMainFrame::OnBuildFlightInfo (void)
 	CWaitCursor wait_cursor;
 
 	HeightDBClass::Generate ();	
+	::Set_Modified (true);
 	return ;
 }
 
@@ -5081,6 +5050,7 @@ CMainFrame::OnFixIdCollisions (void)
 		//	Remap all the IDs
 		//
 		int count = 0;
+		EditorUndoScopeClass undo ("Change IDs", EditorUndoScopeClass::IDS);
 		for (int index = 0; index < node_list.Count (); index ++) {
 			NodeClass *node = node_list[index];
 			if (node != NULL) {
@@ -5114,6 +5084,7 @@ void
 CMainFrame::OnResetDynaCullSystem (void)
 {
 	::Get_Scene_Editor ()->Re_Partition_Dynamic_Culling_System ();
+	::Set_Modified (true);
 	return ;
 }
 
@@ -5182,6 +5153,7 @@ CMainFrame::OnUpdateDisplayStaticAnimObjects (CCmdUI *pCmdUI)
 void
 CMainFrame::OnEditConversations (void)
 {
+	EditorUndoScopeClass undo ("Conversations", EditorUndoScopeClass::CONVERSATIONS);
 	EditConversationListDialogClass dialog (this);
 	dialog.DoModal ();
 	return ;
@@ -5306,6 +5278,7 @@ void
 CMainFrame::OnRemapIds (void)
 {
 	if (::MessageBox (NULL, "Are you sure you want to remap the IDs of the currently selected objects into the current ID range?", "ID Remap", MB_ICONQUESTION | MB_YESNO) == IDYES) {
+		EditorUndoScopeClass undo ("Change IDs", EditorUndoScopeClass::IDS);
 		SelectionMgrClass &sel_mgr = ::Get_Scene_Editor ()->Get_Selection_Mgr ();
 
 		//
@@ -5401,6 +5374,7 @@ CMainFrame::OnRunManualVisPoints (void)
 	CWaitCursor wait_cursor ();
 
 	VisMgrClass::Render_Manual_Vis_Points ();
+	::Set_Modified (true);
 	return ;
 }
 
@@ -5462,7 +5436,11 @@ CMainFrame::OnAddChildNode (void)
 			//
 			//	Add a child node and start moving it around
 			//
-			NodeClass *child_node = node->Add_Child_Node (Matrix3D(1));
+			NodeClass *child_node = NULL;
+			{
+				EditorUndoScopeClass undo ("Add point", EditorUndoScopeClass::OBJECTS);
+				child_node = node->Add_Child_Node (Matrix3D(1));
+			}
 			if (child_node != NULL) {
 				::Get_Mouse_Mgr ()->Move_Node (child_node);
 			}
@@ -5673,10 +5651,12 @@ CMainFrame::OnBatchExport (void)
 			//
 			::Get_Main_View ()->Allow_Repaint (false);
 			CLevelEditDoc::Set_Is_Batch_Export_Mode (true);
+			std::vector<ExportReportClass> reports;
 
 			//
 			// Loop through all the selected files
 			//
+			CString not_exported;
 			POSITION pos = dialog.GetStartPosition (); 
 			while (pos != NULL) {
 
@@ -5689,7 +5669,12 @@ CMainFrame::OnBatchExport (void)
 				// Load the level
 				//
 				CString lvl_filename = dialog.GetNextPathName (pos);
-				EditorSaveLoadClass::Load_Level (lvl_filename);
+				if (!EditorSaveLoadClass::Load_Level (lvl_filename)) {
+					not_exported += CString ("\n") + EditorLevelFileClass::Get_Last_Error ();
+					::Get_Current_Document ()->OnNewDocument ();
+					::Get_Main_View ()->Allow_Repaint (false);
+					continue;
+				}
 				::Get_Current_Document ()->SetModifiedFlag (false);
 
 				//
@@ -5720,7 +5705,7 @@ CMainFrame::OnBatchExport (void)
 				//
 				ExporterClass exporter;
 				exporter.Export_Level (full_path);
-
+				reports.push_back (exporter.Get_Report ());
 			}
 
 			//
@@ -5728,6 +5713,10 @@ CMainFrame::OnBatchExport (void)
 			//
 			::Get_Main_View ()->Allow_Repaint (true);
 			CLevelEditDoc::Set_Is_Batch_Export_Mode (false);
+			ExportReportClass::Show (reports);
+			if (!not_exported.IsEmpty ()) {
+				::MessageBox (m_hWnd, "These levels were not exported:\n" + not_exported, "Batch Export", MB_ICONERROR | MB_OK);
+			}
 		}
 	}
 
@@ -5963,6 +5952,7 @@ CMainFrame::OnRemapUnimportantIds (void)
 		//	Remap all the IDs
 		//
 		int count = 0;
+		EditorUndoScopeClass undo ("Change IDs", EditorUndoScopeClass::IDS);
 		for (int index = 0; index < node_list.Count (); index ++) {
 			NodeClass *node = node_list[index];
 			if (node != NULL) {
@@ -5995,6 +5985,7 @@ CMainFrame::OnRemapUnimportantIds (void)
 void
 CMainFrame::OnEditLevelSettings (void)
 {
+	EditorUndoScopeClass undo ("Level settings", EditorUndoScopeClass::SETTINGS);
 	LevelSettingsDialogClass dialog;
 	dialog.DoModal ();
 	return ;
@@ -6082,6 +6073,25 @@ CMainFrame::OnUpdateCompressTextures (CCmdUI *pCmdUI)
 {
 	bool enabled = EditorMixFileCreator::Are_Textures_Compressed();
 	pCmdUI->SetCheck (enabled);
+	return ;
+}
+
+
+//////////////////////////////////////////////////////////////////////////
+//
+//
+//////////////////////////////////////////////////////////////////////////
+void
+CMainFrame::OnPackFromMaps (void)
+{
+	EditorMixFileCreator::Set_Pack_From_Maps (!EditorMixFileCreator::Is_Packing_From_Maps ());
+	return ;
+}
+
+void
+CMainFrame::OnUpdatePackFromMaps (CCmdUI *pCmdUI)
+{
+	pCmdUI->SetCheck (EditorMixFileCreator::Is_Packing_From_Maps ());
 	return ;
 }
 
@@ -6229,6 +6239,7 @@ CMainFrame::OnAlwaysLocalExport (void)
 		ExporterClass exporter;
 		exporter.Dont_Get_Latest_Versions (true);
 		exporter.Export_Always_Files (path);
+		exporter.Get_Report ().Show ();
 
 		//
 		//	Cache this path in the registry
@@ -6468,6 +6479,7 @@ CMainFrame::OnModExport (void)
 	if (dialog.DoModal () == IDOK) {
 		ExporterClass exporter;
 		exporter.Export_Package (dialog.GetPathName ());
+		exporter.Get_Report ().Show ();
 	}
 
 	return ;
@@ -6523,6 +6535,7 @@ CMainFrame::OnSaveLevel (void)
 		//
 		ExporterClass exporter;
 		exporter.Export_Level_Only (dialog.GetPathName ());
+		exporter.Get_Report ().Show ();
 	}
 
 	return ;
@@ -6537,6 +6550,7 @@ void CMainFrame::OnComputeVertexSolve()
 		SceneEditorClass *scene = ::Get_Scene_Editor ();
 		if (scene != NULL) {
 			scene->Update_Lighting();
+			::Set_Modified (true);
 		}
 	}
 }

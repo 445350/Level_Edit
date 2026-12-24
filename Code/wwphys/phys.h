@@ -397,6 +397,10 @@ public:
 	void								Invalidate_Static_Lighting_Cache(void);
 	LightEnvironmentClass *		Get_Static_Lighting_Environment(void);
 
+#ifdef PARAM_EDITING_ON
+	static bool						CheckLightingAtOnce;
+#endif
+
 	/*
 	** This is a debugging feature which causes all vis-sector meshes to be rendered
 	*/

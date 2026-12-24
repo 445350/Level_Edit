@@ -234,9 +234,13 @@ long Targa::Open(const char* name, long mode)
 					}
 				}
 
+				if (!error) {
+					error = Check_Header();
+				}
+
 				/* Skip the ID field */
 				if (!error && (Header.IDLength != 0)) {
-					if (File_Seek(Header.IDLength, SEEK_CUR) == -1) {
+					if (File_Seek(sizeof(TGAHeader) + (unsigned char)Header.IDLength, SEEK_SET) == -1) {
 						error = TGAERR_READ;
 					}
 				}
@@ -284,6 +288,39 @@ long Targa::Open(const char* name, long mode)
 	}
 
 	return (error);
+}
+
+
+
+long Targa::Check_Header(void)
+{
+	const double	max_size = 512.0 * 1024.0 * 1024.0;
+	long				depth = TGA_BytesPerPixel((unsigned char)Header.PixelDepth);
+
+	if (Header.ImageType == TGA_NOIMAGE) {
+		return (0);
+	}
+	if (Header.Width < 1 || Header.Height < 1 || depth < 1 || depth > 4) {
+		return (TGAERR_NOTSUPPORTED);
+	}
+
+	double pixels = (double)Header.Width * (double)Header.Height;
+	double needed = pixels * depth;
+	if (needed > max_size) {
+		return (TGAERR_NOTSUPPORTED);
+	}
+	if (Header.ImageType >= TGA_CMAPPED_ENCODED) {
+		needed = (pixels / 128.0) * (depth + 1);
+	}
+
+	int file_size = File_Seek(0, SEEK_END);
+	if ((double)file_size < needed + sizeof(TGAHeader)) {
+		return (TGAERR_READ);
+	}
+	if (File_Seek(sizeof(TGAHeader), SEEK_SET) == -1) {
+		return (TGAERR_READ);
+	}
+	return (0);
 }
 
 
@@ -362,13 +399,17 @@ long Targa::Load(const char* name, char* palette, char* image,bool invert_image)
 		/* Process ColorMap (palette) */
 		if (Header.ColorMapType == 1) {
 
-			depth = (Header.CMapDepth >> 3);
-			size = (Header.CMapLength * depth);
+			depth = ((unsigned char)Header.CMapDepth >> 3);
+			size = ((unsigned short)Header.CMapLength * depth);
 
 			/* Load the palette from the TGA if a palette buffer is provided
-			 * otherwise we will skip it.
+			 * otherwise we will skip it. A buffer has room for 256 entries of
+			 * at most 4 bytes.
 			 */
-			if ((palette != NULL) && (Header.CMapLength > 0)) {
+			bool fits = (depth <= 4) && (((unsigned short)Header.CMapStart + (unsigned short)Header.CMapLength) <= 256);
+			if ((palette != NULL) && !fits && (Header.PixelDepth == 8)) {
+				error = TGAERR_NOTSUPPORTED;
+			} else if ((palette != NULL) && fits && (Header.CMapLength > 0)) {
 
 				/* Adjust palette to the starting color entry. */
 				palette += (Header.CMapStart * depth);
@@ -506,11 +547,11 @@ long Targa::Load(const char* name, long flags, bool invert_image)
 			if ((mPalette == NULL) && !(mFlags & TGAF_PAL)) {
 
 				/* Compute the size of the palette from the targa header. */
-				size = (Header.CMapLength * (Header.CMapDepth >> 3));
+				size = 256 * 4;
 
-				if (size != 0) {
+				if (Header.CMapLength != 0) {
 					/* Allocate memory for the palette. */
-					if ((mPalette = (char *)malloc(size)) != NULL) {
+					if ((mPalette = (char *)calloc(size, 1)) != NULL) {
 						mFlags |= TGAF_PAL; /* We allocated the palette. */
 					} else {
 						error = TGAERR_NOMEM;
@@ -1036,6 +1077,7 @@ long Targa::DecodeImage()
 				{
 				count &= 0x7F;
 				count++;
+				if (count > pixel_count) count = (unsigned char)pixel_count;
 
 				/* Read in run pixel. */
 				if (File_Read(image, depth) == depth)
@@ -1054,6 +1096,7 @@ long Targa::DecodeImage()
 			else
 				{
 				count++;
+				if (count > pixel_count) count = (unsigned char)pixel_count;
 				size = (count * depth);
 
 				/* Read in raw pixels. */

@@ -5,6 +5,7 @@
 #include "stdafx.h"
 #include "editorkeptsettings.h"
 #include "editorpresetpackage.h"
+#include "editorcollab.h"
 #include "editorpresetcommands.h"
 #include "editorcommands.h"
 #include "editorbatch.h"
@@ -39,6 +40,7 @@
 #include "tdbcategory.h"
 #include "stringsmgr.h"
 #include "texture.h"
+#include "EditorTextures.h"
 #include "utils.h"
 #include "filemgr.h"
 #include <stdio.h>
@@ -313,6 +315,8 @@ struct W3dInfo
 	std::set<std::string>	Models;
 	std::set<std::string>	NeedSkeletons;
 	std::vector<std::string>	Proxies;
+	std::set<std::string>	TexturePaths;
+	std::set<std::string>	BumpTextures;
 
 	W3dInfo (void) : Ok (false) {}
 };
@@ -397,6 +401,20 @@ W3dReader::Read (const std::vector<MeshEdit::Chunk> &chunks, const std::string &
 					std::string container = Fixed_Text (data, 24, 16);
 					Define (container.empty () ? mesh : container + "." + mesh);
 					Info.Meshes.push_back (mesh);
+				}
+				break;
+			case 0x31:
+				{
+					std::string texture;
+					for (size_t child = 0; child < chunk.Children.size (); child ++) {
+						const MeshEdit::Chunk &part = chunk.Children[child];
+						if (part.Id == 0x32) {
+							texture = Lower (Fixed_Text (part.Data, 0, part.Data.size ()));
+							Info.TexturePaths.insert (texture);
+						} else if (part.Id == 0x33 && part.Data.size () >= 2 && (part.Data[1] & 0x10) != 0) {
+							Info.BumpTextures.insert (File_Part (texture));
+						}
+					}
 				}
 				break;
 			case 0x32:
@@ -774,6 +792,11 @@ public:
 	NeedsClass (FinderClass &finder, bool deep) : Finder (finder), Deep (deep) {}
 
 	void		Add_Preset (PresetClass *preset);
+	void		Add_Node_Script (const std::string &owner, const char *name, const char *params)
+	{
+		Current = owner;
+		Add_Script (name, params);
+	}
 
 	FinderClass &						Finder;
 	bool									Deep;
@@ -781,6 +804,7 @@ public:
 	std::vector<PresetClass *>		Presets;
 	std::vector<StringStruct>		Strings;
 	std::set<std::string>			Scripts;
+	std::vector<std::pair<std::string, std::string> >	ScriptUses;
 	std::vector<std::string>		Broken;
 
 private:
@@ -905,6 +929,7 @@ NeedsClass::Add_Script (const char *name, const char *params)
 {
 	if (name != NULL && name[0] != 0) {
 		Scripts.insert (name);
+		ScriptUses.push_back (std::make_pair (std::string (name), Current));
 	}
 	std::string text = (params != NULL) ? params : "";
 	std::string value;
@@ -1476,6 +1501,7 @@ Show_New_Files (const std::vector<CopyStruct> &copies, int &rebuilt, bool &resta
 			continue;
 		}
 		std::string name = Lower (File_Part (copies[index].Target));
+		EditorTextures_Forget (name);
 		changed.insert (name);
 		if (assets == NULL) {
 			continue;
@@ -1537,6 +1563,28 @@ Show_New_Files (const std::vector<CopyStruct> &copies, int &rebuilt, bool &resta
 	::Refresh_Main_View ();
 	return ;
 }
+
+void
+Check_New_Textures (const std::vector<CopyStruct> &copies, std::vector<std::string> &warnings)
+{
+	int count = 0;
+	for (size_t index = 0; index < copies.size (); index ++) {
+		std::string warning;
+		if (Is_Texture_Name (copies[index].Target) && !EditorTextures_Check (Join_Path (Mod_Folder (), copies[index].Target), warning)) {
+			count ++;
+			if (count <= 20) {
+				warnings.push_back (warning);
+			}
+		}
+	}
+	if (count > 20) {
+		char text[80];
+		::sprintf (text, "%d more textures cannot be used", count - 20);
+		warnings.push_back (text);
+	}
+	return ;
+}
+
 
 void
 Still_Missing_Json (JsonWriterClass &json, const std::vector<CopyStruct> &copies)
@@ -1726,6 +1774,7 @@ Import_Files (const std::vector<std::string> &tokens, std::string &result, std::
 	Show_New_Files (copies, rebuilt, restart_needed);
 
 	std::vector<std::string> warnings;
+	Check_New_Textures (copies, warnings);
 	JsonWriterClass json;
 	json.Begin_Object ();
 	Copies_Json (json, copies);
@@ -2316,7 +2365,7 @@ Import_Package (const std::vector<std::string> &tokens, std::string &result, std
 			}
 			uint32 old_id = own[each]->Get_ID ();
 			uint32 new_id = old_id;
-			if (temporary || !Preset_Id_Is_Free (old_id) || old_id < own[each]->Get_Class_ID ()) {
+			if (temporary || !Preset_Id_Is_Free (old_id) || old_id < own[each]->Get_Class_ID () || !EditorCollabClass::May_Take_Preset_ID (old_id)) {
 				new_id = Preset_New_Id (own[each]->Get_Class_ID (), temporary);
 			}
 			own[each]->Set_ID (new_id);
@@ -2380,6 +2429,7 @@ Import_Package (const std::vector<std::string> &tokens, std::string &result, std
 	int rebuilt = 0;
 	bool restart_needed = false;
 	Show_New_Files (copies, rebuilt, restart_needed);
+	Check_New_Textures (copies, warnings);
 	for (std::set<int>::iterator each = unknown.begin (); each != unknown.end (); ++ each) {
 		char number[96];
 		::sprintf (number, "a preset refers to preset %d, which was not in the package", *each);
@@ -2556,6 +2606,125 @@ EditorPresetFiles_Of (PresetClass *preset, std::vector<std::string> &paths)
 		}
 	}
 	return ;
+}
+
+
+static bool
+Is_Lightmap_Page (const FileStruct &file)
+{
+	std::string name = File_Part (file.Name);
+	size_t digits = 0;
+	while (digits < name.size () && ::isdigit ((unsigned char)name[digits])) {
+		digits ++;
+	}
+	return file.Kind == "texture" && digits > 0 && digits < name.size () && name[digits] == '.' && Lower (file.NeededBy).find (".w3d") != std::string::npos;
+}
+
+
+static bool
+Lightmap_Page_Exists (FinderClass &finder, const std::string &page)
+{
+	std::string stem = page.substr (0, page.find_last_of ('.'));
+	static const char *endings[] = { ".tga", ".dds" };
+	for (int index = 0; index < 2; index ++) {
+		std::string path = Lower (stem + endings[index]);
+		std::string archive;
+		std::string found_name;
+		if (FinderClass::In_Game (path, archive, found_name)) {
+			return true;
+		}
+		std::vector<std::string> places = finder.In_Mod (File_Part (path));
+		for (size_t place = 0; place < places.size (); place ++) {
+			std::string where = Lower (places[place]);
+			if (where.size () >= path.size () && where.compare (where.size () - path.size (), path.size (), path) == 0) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+
+void
+EditorPresetFiles_Of_Level (const std::vector<PresetClass *> &placed, const std::vector<LevelScriptStruct> &scripts, LevelFilesStruct &out)
+{
+	FinderClass finder;
+	std::map<std::string, size_t> known;
+	std::map<std::string, bool> pages;
+	std::set<std::string> textures;
+	NeedsClass all (finder, true);
+	size_t count = placed.size () + scripts.size ();
+	for (int pass = 0; pass < 2; pass ++) {
+		for (size_t index = 0; index < count; index ++) {
+			NeedsClass own (finder, false);
+			NeedsClass &needs = (pass == 0) ? own : all;
+			size_t first = needs.Files.size ();
+			if (index < placed.size ()) {
+				needs.Add_Preset (placed[index]);
+			} else {
+				const LevelScriptStruct &script = scripts[index - placed.size ()];
+				needs.Add_Node_Script (script.Owner, script.Name.c_str (), script.Params.c_str ());
+			}
+			for (size_t each = first; each < needs.Files.size (); each ++) {
+				const FileStruct &file = needs.Files[each];
+				if (file.Place.Status == PlaceStruct::MOD && Is_Texture_Name (file.Place.Path) && textures.insert (Lower (file.Place.Path)).second) {
+					std::string warning;
+					if (!EditorTextures_Check (file.Place.Path, warning)) {
+						out.BadTextures.push_back (warning);
+					}
+				}
+				if (file.Place.Status == PlaceStruct::MOD ||
+					 (file.Place.Status == PlaceStruct::MISPLACED && Lower (file.Place.Where) == Lower (file.Name)))
+				{
+					continue;
+				}
+				std::string name = File_Part (file.Name);
+				bool page = Is_Lightmap_Page (file);
+				if (page) {
+					name = file.NeededBy.substr (0, file.NeededBy.find_last_of ('.')) + "+\\" + name;
+				}
+				std::string key = Lower (name);
+				if (page && pages.count (key) == 0) {
+					pages[key] = Lightmap_Page_Exists (finder, name);
+				}
+				if (page && pages[key]) {
+					continue;
+				}
+				std::map<std::string, size_t>::iterator found = known.find (key);
+				if (found == known.end ()) {
+					NeededFileStruct entry;
+					entry.Name = name;
+					entry.Kind = file.Kind;
+					entry.NeededBy = file.NeededBy;
+					entry.Preset = file.Preset;
+					entry.Missing = page || (file.Place.Status == PlaceStruct::MISSING);
+					entry.Misplaced = (file.Place.Status == PlaceStruct::MISPLACED);
+					entry.Where = file.Place.Where;
+					entry.FoundAs = file.Place.Name;
+					entry.Direct = (pass == 0);
+					found = known.insert (std::make_pair (key, out.Files.size ())).first;
+					out.Files.push_back (entry);
+				}
+				NeededFileStruct &entry = out.Files[found->second];
+				if (entry.Direct == (pass == 0) && index < placed.size ()) {
+					entry.Users.push_back (placed[index]);
+				}
+			}
+		}
+	}
+	for (size_t index = 0; index < all.ScriptUses.size (); index ++) {
+		out.PresetScripts.push_back (all.ScriptUses[index]);
+	}
+	out.Broken = all.Broken;
+	return ;
+}
+
+
+bool
+EditorPresetFiles_Exists (const std::string &name)
+{
+	FinderClass finder;
+	return finder.Find (name, "").Status != PlaceStruct::MISSING;
 }
 
 
@@ -2810,6 +2979,37 @@ PackageFinderClass::In_Game (const std::string &name, const std::string &same_as
 	place.Status = PlaceStruct::GAME;
 	place.Name = game_name;
 	same = Data->Finder.Bytes_Of (place, stock) && Read_Disk (same_as, fresh) && stock == fresh;
+	return true;
+}
+
+
+bool
+PresetPackage_Read_Model (const std::vector<unsigned char> &data, ModelNeedsStruct &needs)
+{
+	W3dInfo info;
+	Read_W3d (data, info);
+	if (!info.Ok) {
+		return false;
+	}
+	needs.BumpTextures = info.BumpTextures;
+	needs.Files = info.TexturePaths;
+	std::set<std::string> with_folder;
+	std::set<std::string>::iterator name;
+	for (name = info.TexturePaths.begin (); name != info.TexturePaths.end (); ++ name) {
+		with_folder.insert (File_Part (*name));
+	}
+	for (name = info.Textures.begin (); name != info.Textures.end (); ++ name) {
+		if (with_folder.count (*name) == 0) {
+			needs.Files.insert (*name);
+		}
+	}
+	needs.Files.insert (info.Sounds.begin (), info.Sounds.end ());
+	for (name = info.Models.begin (); name != info.Models.end (); ++ name) {
+		needs.Files.insert (*name + ".w3d");
+	}
+	for (name = info.NeedSkeletons.begin (); name != info.NeedSkeletons.end (); ++ name) {
+		needs.Files.insert (*name + ".w3d");
+	}
 	return true;
 }
 

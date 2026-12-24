@@ -105,6 +105,7 @@ public:
 
 	int			Get_Sub_Node_Count (void) const		{ return m_ChildNodes.Count (); }
 	NodeClass *	Get_Sub_Node (int index);
+	void			Set_Sub_Nodes (const NODE_LIST &nodes);
 
 	//
 	//	Export methods

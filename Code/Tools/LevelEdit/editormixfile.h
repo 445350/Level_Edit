@@ -44,11 +44,16 @@
 #define __EDITOR_MIX_FILE__H
 
 #include "hashtemplate.h"
+#include "wwstring.h"
+#include <string>
+#include <vector>
 
 
 /////////////////////////////////////////////////////////////////////////
 //	Forward declarations
 /////////////////////////////////////////////////////////////////////////
+class ExportReportClass;
+class NewMixFileClass;
 
 
 /////////////////////////////////////////////////////////////////////////
@@ -104,7 +109,7 @@ public:
 	//	Public constructors/destructors
 	//////////////////////////////////////////////////////////
 	 EditorMixFileCreator (void);
-	~EditorMixFileCreator (void) { Flush (); }
+	~EditorMixFileCreator (void);
 
 	//////////////////////////////////////////////////////////
 	//	Public methods
@@ -118,26 +123,32 @@ public:
 	//
 	//	Mix file creation support
 	//
-	void			Generate_Mix_File (const char *full_path);
+	//
+	bool			Write_Mix_File (const char *full_path, ExportReportClass &report);
+	bool			Replace_Mix_File (ExportReportClass &report);
+	bool			Generate_Mix_File (const char *full_path, ExportReportClass &report);
+
+	void			Get_Entries (std::vector<EditorMixFileEntry *> &list);
 
 	// Texture compression.
 	static void Set_Texture_Compression (bool onoff);
 	static bool Are_Textures_Compressed();
+
+	static void Set_Pack_From_Maps (bool onoff);
+	static bool Is_Packing_From_Maps (void);
 
 private:
 	
 	//////////////////////////////////////////////////////////
 	//	Private methods
 	//////////////////////////////////////////////////////////
-	void			Substitute_File (const char *fullpath, const char *name, char *substitutefullpath, char *substitutename) ;
-	bool			Convert_File (const char *fullpath, const char *cachedfullpath, FILETIME *tgawritetimeptr);
 	void			Flush (void);
 
 	//////////////////////////////////////////////////////////
 	//	Private member data
 	//////////////////////////////////////////////////////////
 	HashTemplateClass<StringClass, EditorMixFileEntry *> FilenameHash;
-	bool																  TexturesCompressed;	
+	NewMixFileClass *											  NewFile;
 };
 
 #endif //__EDITOR_MIX_FILE__H

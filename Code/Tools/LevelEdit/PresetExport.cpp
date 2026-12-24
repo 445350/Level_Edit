@@ -44,6 +44,8 @@
 #include "parameter.h"
 #include "simpleparameter.h"
 #include "presetslibform.h"
+#include "editorpresetcommands.h"
+#include "editorsafety.h"
 
 
 ///////////////////////////////////////////////////////////////////////
@@ -79,6 +81,7 @@ PresetExportClass::Import (const char *filename)
 				//
 				bool should_undo_on_err = false;
 				if (PresetMgrClass::Check_Out_Database (class_id, &should_undo_on_err)) {
+					PresetSnapshotClass snapshot (NULL, "Import");
 
 					//
 					//	Turn off immediate check in mode so we can make bulk changes to the
@@ -92,6 +95,7 @@ PresetExportClass::Import (const char *filename)
 					//
 					if (Import_Presets (file, class_id, column_headers)) {
 						is_valid_file = true;
+						snapshot.Finish ();
 				
 						//
 						//	Save the preset changes to disk
@@ -116,7 +120,7 @@ PresetExportClass::Import (const char *filename)
 		if (is_valid_file == false) {			
 			CString message;
 			message.Format ("%s does not appear to be a valid preset export text file or there was an error parsing the data.\nDue to the severe side-effects of improperly importing preset settings, all changes were ignored.", filename);
-			::MessageBox (::AfxGetMainWnd ()->m_hWnd, message, "Invalid Data", MB_ICONERROR | MB_OK);
+			EditorSafetyClass::Report_Message (message, "Invalid Data", MB_ICONERROR | MB_OK);
 		}
 
 		//

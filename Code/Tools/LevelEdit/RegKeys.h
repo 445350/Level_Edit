@@ -60,6 +60,7 @@ const TCHAR * const	TEMP_ID_VALUE					= TEXT ("TempID");
 const TCHAR * const	NODE_ID_START_VALUE			= TEXT ("NodeIDStart");
 const TCHAR * const	IMMEDIATE_CHECKIN_VALUE		= TEXT ("Immed Preset Checkin");
 const TCHAR * const	TEXTURE_COMPRESSION_VALUE	= TEXT ("Texture Compression");
+const TCHAR * const	PACK_FROM_MAPS_VALUE			= TEXT ("Pack Files From Maps");
 const TCHAR * const	CURRENT_PACKAGE_NAME			= TEXT ("Asset Package");
 
 #endif //__REGKEYS_H

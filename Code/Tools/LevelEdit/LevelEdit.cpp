@@ -20,11 +20,13 @@
 //
 
 #include "stdafx.h"
+#include "EditorTextures.h"
 #include <shlwapi.h>
 #include "editorkeptsettings.h"
 #include "leveledit.h"
 
 #include "mainfrm.h"
+#include "EditorWindow.h"
 #include "leveleditdoc.h"
 #include "leveleditview.h"
 #include "assetmgr.h"
@@ -42,6 +44,7 @@
 #include "win.h"
 #include "sceneeditor.h"
 #include "editorsaveload.h"
+#include "editorlevelfile.h"
 #include "generatingvisdialog.h"
 #include "splash.h"
 #include "ffactory.h"
@@ -297,7 +300,7 @@ Background_Run_Hook (int code, WPARAM wparam, LPARAM lparam)
 void
 Keep_Background_Run_Quiet (void)
 {
-	if (Is_Background_Run ()) {
+	if (Is_Background_Run () || Is_Hidden_Run ()) {
 		::SetWindowsHookEx (WH_CBT, Background_Run_Hook, NULL, ::GetCurrentThreadId ());
 	}
 	return ;
@@ -474,27 +477,32 @@ public:
 	{
 		if (m_SkipNextParam && !is_flag) {
 			m_SkipNextParam = false;
+			ParseLast (is_last);
 			return ;
 		}
 
 		m_SkipNextParam = false;
-		static const char *VALUE_SWITCHES[] = { "data", "threads", "package", "bench", "bench-vis", "bench-out", "bench-merge-vis", "profile-load", "pathfind-threads", "bench-vis-check", "bench-vis-check-res", "bench-vis-check-verify" };
+		static const char *VALUE_SWITCHES[] = { "data", "threads", "package", "bench", "bench-vis", "bench-out", "bench-merge-vis", "profile-load", "pathfind-threads", "bench-vis-check", "bench-vis-check-res", "bench-vis-check-verify", "assistant-test" };
 		if (is_flag && Editor_Extensions_Is_Value_Switch (param)) {
 			m_SkipNextParam = true;
+			ParseLast (is_last);
 			return ;
 		}
 		if (is_flag && Editor_Extensions_Is_Flag_Switch (param)) {
+			ParseLast (is_last);
 			return ;
 		}
 		if (is_flag) {
 			for (int index = 0; index < sizeof (VALUE_SWITCHES) / sizeof (VALUE_SWITCHES[0]); index ++) {
 				if (::lstrcmpi (param, VALUE_SWITCHES[index]) == 0) {
 					m_SkipNextParam = true;
+					ParseLast (is_last);
 					return ;
 				}
 			}
 			if (	::lstrcmpi (param, "bench-pathfind") == 0 || ::lstrcmpi (param, "bench-seed-objects") == 0 ||
 					::lstrcmpi (param, "pathfind-legacy-queue") == 0 || ::lstrcmpi (param, "bench-vis-check-fix") == 0 || ::lstrcmpi (param, "bench-vis-check-ui") == 0) {
+				ParseLast (is_last);
 				return ;
 			}
 		}
@@ -961,6 +969,7 @@ CLevelEditApp::InitInstance (void)
 	::WWDebug_Install_Message_Handler (fnMessage_Print_Func);
 	::WWDebug_Install_Assert_Handler (fnAssert_Print_Func);
 	::WWDebug_Install_Trigger_Handler (fnTrigger_Func);
+	EditorTextures_Start ();
 
 	//
 	//	Disable the 3DFX logo
@@ -1011,6 +1020,17 @@ CLevelEditApp::InitInstance (void)
 		m_nCmdShow = SW_SHOWMINNOACTIVE;
 	}
 	Write_ProcMap_Batch_Trace ("creating editor document and frame");
+
+	//
+	//
+	if (cmdInfo.m_nShellCommand == CCommandLineInfo::FileOpen) {
+		char full_path[MAX_PATH] = { 0 };
+		if (::GetFullPathName (cmdInfo.m_strFileName, sizeof (full_path), full_path, NULL) == 0) {
+			::lstrcpyn (full_path, cmdInfo.m_strFileName, sizeof (full_path));
+		}
+		EditorLevelFileClass::Set_Start_Level (full_path);
+		cmdInfo.m_nShellCommand = CCommandLineInfo::FileNew;
+	}
 	if (!ProcessShellCommand(cmdInfo))
 		return FALSE;
 	Write_ProcMap_Batch_Trace ("editor document and frame created");
@@ -1146,19 +1166,20 @@ CLevelEditApp::InitInstance (void)
 		ChunkSaveClass::Reset_Deterministic_Pointer_IDs ();
 		ChunkSaveClass::Set_Deterministic_Pointer_IDs (true);
 		Write_ProcMap_Batch_Trace ("stock export started");
-		exporter.Export_Level (ProcMapBatchExportPath);
+		bool exported = exporter.Export_Level (ProcMapBatchExportPath);
 		ChunkSaveClass::Set_Deterministic_Pointer_IDs (false);
 		ChunkSaveClass::Reset_Deterministic_Pointer_IDs ();
 		Write_ProcMap_Batch_Trace ("stock export returned");
 
 		WIN32_FILE_ATTRIBUTE_DATA file_info = { 0 };
-		if (::GetFileAttributesEx (ProcMapBatchExportPath, GetFileExInfoStandard, &file_info) &&
+		if (exported && ::GetFileAttributesEx (ProcMapBatchExportPath, GetFileExInfoStandard, &file_info) &&
 			(file_info.nFileSizeHigh != 0 || file_info.nFileSizeLow != 0))
 		{
 			Write_ProcMap_Batch_Result ("ok", ProcMapGenerateScene ? ProcMapGenerationSummary : "stock LevelEdit exporter produced a non-empty MIX");
 			ProcMapBatchExitCode = 0;
 		} else {
-			Write_ProcMap_Batch_Result ("error", "stock LevelEdit exporter did not produce a non-empty MIX");
+			Write_ProcMap_Batch_Result ("error", exported ? "stock LevelEdit exporter did not produce a non-empty MIX" :
+				exporter.Get_Report ().Get_Error ().c_str ());
 			ProcMapBatchExitCode = 3;
 		}
 
@@ -1887,6 +1908,7 @@ public:
 	protected:
 	virtual void DoDataExchange(CDataExchange* pDX);    // DDX/DDV support
 	//}}AFX_VIRTUAL
+	virtual BOOL OnInitDialog()	{ CDialog::OnInitDialog(); SetDlgItemText(IDC_ABOUT_VERSION, EditorWindow_Version_Text ()); return TRUE; }
 
 // Implementation
 protected:
@@ -2002,6 +2024,7 @@ CLevelEditApp::ExitInstance (void)
 	::WWDebug_Install_Message_Handler (NULL);
 	::WWDebug_Install_Assert_Handler (NULL);
 	::WWDebug_Install_Trigger_Handler (NULL);
+	EditorTextures_Stop ();
 
 	//
 	// Free the audio manager
@@ -2153,6 +2176,15 @@ BOOL
 CLevelEditApp::PreTranslateMessage (MSG *pMsg) 
 {
 	BOOL retval = false;
+
+	//
+	//
+	if (pMsg->message == WM_KEYDOWN && pMsg->wParam == VK_ESCAPE) {
+		CMainFrame *frame = DYNAMIC_DOWNCAST (CMainFrame, ::AfxGetMainWnd ());
+		if (frame != NULL && frame->Get_Main_Dialog_Bar ().Cancel_Drag ()) {
+			return TRUE;
+		}
+	}
 
 	//
 	//	Is this window registered for global translation?

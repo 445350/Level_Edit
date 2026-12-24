@@ -5,7 +5,7 @@
 #ifndef __EDITOR_VERSION_H
 #define __EDITOR_VERSION_H
 
-#define EDITOR_VERSION_TEXT			"0.9.2"
+#define EDITOR_VERSION_TEXT			"0.9.3"
 
 #ifndef EDITOR_RELEASE_BUILD
 #define EDITOR_RELEASE_BUILD			0

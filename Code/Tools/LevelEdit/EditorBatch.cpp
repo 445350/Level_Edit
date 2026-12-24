@@ -3,15 +3,20 @@
 
 
 #include "stdafx.h"
+#include "editorundosteps.h"
 #include "editorbatch.h"
 #include "editormissioncommands.h"
+#include "assistantmoretools.h"
 #include "editorcommands.h"
 #include "editorfootprint.h"
 #include "editorextensions.h"
 #include "editorserve.h"
 #include "editorcollab.h"
 #include "editorfeatures.h"
+#include "EditorWindow.h"
 #include "editorsafety.h"
+#include "editorlevelfile.h"
+#include "editorrecovery.h"
 #include "editorsaveload.h"
 #include "leveledit.h"
 #include "leveleditdoc.h"
@@ -186,10 +191,11 @@ EditorJobsClass::Cancel_Requested (void)
 bool
 EditorJobsClass::Cancel_Signalled (void)
 {
-	if (CancelRequested) {
-		return true;
+	if (!CancelRequested && !CancelPath.empty () &&
+		 ::GetFileAttributes (CancelPath.c_str ()) != INVALID_FILE_ATTRIBUTES) {
+		CancelRequested = true;
 	}
-	return (!CancelPath.empty () && ::GetFileAttributes (CancelPath.c_str ()) != INVALID_FILE_ATTRIBUTES);
+	return CancelRequested;
 }
 
 
@@ -489,19 +495,19 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 	CLevelEditDoc *doc = ::Get_Current_Document ();
 
 	if (command == "help") {
-		result = "\"commands: open, new, save, save-copy, export-game, export-json, export-pathfind, export-vis, "
+		result = "\"commands: open, new, save, save-copy, export-game, export-options, export-json, export-pathfind, export-vis, "
 					"describe, footprint, list, place, waypath, move, set-position, rename, comment, delete, drop, select, undo, redo, "
-					"pathfind, vis, check, render, export-strings, import-strings, checkin, autosave, echo, "
-					"status, presets, preset, set-preset, preset-undo, preset-redo, save-presets, vis-check, bounds, missing-models, "
-					"group-create, group-select, group-delete, groups, raw-sectors, show-sectors, vis-camera, auto-view-distance, "
+					"pathfind, vis, check, render, export-strings, import-strings, checkin, autosave, recovery-list, recover, echo, "
+					"status, presets, preset, set-preset, preset-undo, preset-redo, preset-select, preset-move, edit-undo, edit-redo, edit-history, save-presets, vis-check, bounds, missing-models, "
+					"group-create, group-select, group-delete, groups, shortcuts, raw-sectors, show-sectors, vis-camera, auto-view-distance, "
 					"auto-level, camera-mode, git-test, git-pull, git-push, include, "
 					"add-script, set-script, remove-script, scripts, script-list, script-build, script-load, zone-size, path-test, level-settings, "
 					"spawn-points, spawn-point-add, spawn-point-move, spawn-point-remove, strings, string-add, string-set, string-delete, "
 					"string-category, string-voice, conversations, conversation, conversation-add, conversation-set, conversation-delete, "
-					"mission-files, mission-file-read, mission-file-search, mission-file-write, export-package, "
+					"mission-files, mission-file-read, mission-file-search, mission-file-write, mission-file-edit, export-package, "
 					"game-test-setup, game-test, game-test-report, game-test-stop, "
-					"library-status, library-find-presets, library-find-files, library-find-textures, library-check-files, library-resolve, "
-					"library-package, library-install, library-updates, library-update-plan, library-update-apply, library-update-undo, library-my-uploads, library-connect, library-disconnect, quit\"";
+					"library-status, library-find-packages, library-find-presets, library-find-files, library-find-textures, library-check-files, library-resolve, "
+					"library-package, library-install, library-updates, library-update-plan, library-update-apply, library-update-undo, library-my-uploads, library-connect, library-disconnect, mesh-batch, assistant-tools, quit\"";
 		return true;
 	}
 
@@ -523,10 +529,11 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 			return false;
 		}
 		if (!doc->OnOpenDocument (path.c_str ())) {
-			error = "the editor could not open " + path;
+			error = EditorLevelFileClass::Get_Last_Error ();
 			return false;
 		}
 		doc->SetPathName (path.c_str (), FALSE);
+		EditorLevelFileClass::Show_Title ();
 		result = EditorCommandsClass::Describe_Level (false);
 		return true;
 	}
@@ -575,13 +582,35 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 		ExporterClass exporter;
 		if (path.size () > 4 && ::_stricmp (path.c_str () + path.size () - 4, ".mix") == 0) {
 			exporter.Export_Level (path.c_str ());
-			if (::GetFileAttributes (path.c_str ()) == INVALID_FILE_ATTRIBUTES) {
-				error = "nothing was written to " + path;
-				return false;
-			}
 		} else {
 			exporter.Export_Level_Only (path.c_str ());
 		}
+		if (exporter.Get_Report ().Has_Failed ()) {
+			error = exporter.Get_Report ().Get_Error ();
+			return false;
+		}
+		result = exporter.Get_Report ().To_Json ();
+		return true;
+	}
+
+	if (command == "export-options") {
+
+		bool pack = EditorMixFileCreator::Is_Packing_From_Maps ();
+		bool compress = EditorMixFileCreator::Are_Textures_Compressed ();
+		for (size_t index = 1; index < tokens.size (); index += 2) {
+			std::string value = (index + 1 < tokens.size ()) ? tokens[index + 1] : std::string ();
+			bool yes = (value == "yes");
+			if ((!yes && value != "no") || (tokens[index] != "pack" && tokens[index] != "compress")) {
+				error = "usage: export-options [pack yes|no] [compress yes|no]";
+				return false;
+			}
+			((tokens[index] == "pack") ? pack : compress) = yes;
+		}
+		if (tokens.size () > 1) {
+			EditorMixFileCreator::Set_Pack_From_Maps (pack);
+			EditorMixFileCreator::Set_Texture_Compression (compress);
+		}
+		result = std::string ("{\"pack\":") + (pack ? "true" : "false") + ",\"compress\":" + (compress ? "true" : "false") + "}";
 		return true;
 	}
 
@@ -596,8 +625,8 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 				found = found || (list[index].CompareNoCase (tokens[1].c_str ()) == 0);
 			}
 			if (!found) {
+				EditorUndoScopeClass undo ("Include files", EditorUndoScopeClass::SETTINGS);
 				list.Add (tokens[1].c_str ());
-				::Set_Modified (true);
 			}
 		}
 		result = "[";
@@ -950,6 +979,7 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 			return false;
 		}
 		::Get_Scene_Editor ()->Generate_Pathfind_Portals ();
+		::Set_Modified (true);
 		if (EditorJobsClass::Cancel_Requested ()) {
 			error = "cancelled";
 			return false;
@@ -980,10 +1010,14 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 		finished = finished && !EditorJobsClass::Cancel_Requested () && scene_editor->Generate_Light_Vis ();
 		if (!finished || EditorJobsClass::Cancel_Requested ()) {
 			bool restored = kept && scene_editor->Restore_Kept_Vis ();
+			if (!restored) {
+				::Set_Modified (true);
+			}
 			error = EditorJobsClass::Cancel_Requested () ? "cancelled" : "VIS generation stopped before it finished";
 			error += restored ? "; the level's previous VIS was kept" : "; the previous VIS could not be put back, so the level has none";
 			return false;
 		}
+		::Set_Modified (true);
 		scene_editor->Forget_Kept_Vis ();
 		char text[64];
 		::sprintf (text, "{\"vis_points\":%d}", ::Get_Scene_Editor ()->Get_Total_Vis_Points ());
@@ -1103,17 +1137,31 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 	}
 
 	bool handled = false;
-	bool extra_ok = EditorServeClass::Run_Extra_Command (tokens, result, error, handled);
+	bool extra_ok = EditorAssistant_Run_Command (tokens, result, error, handled);
 	if (handled) {
 		return extra_ok;
 	}
 
+	extra_ok = EditorServeClass::Run_Extra_Command (tokens, result, error, handled);
+	if (handled) {
+		return extra_ok;
+	}
+
+	extra_ok = EditorRecoveryClass::Run_Command (tokens, result, error, handled);
+	if (handled) {
+		return extra_ok;
+	}
 	extra_ok = EditorCollabClass::Run_Command (tokens, result, error, handled);
 	if (handled) {
 		return extra_ok;
 	}
 
 	extra_ok = Editor_Features_Run_Command (tokens, result, error, handled);
+	if (handled) {
+		return extra_ok;
+	}
+
+	extra_ok = EditorWindow_Run_Command (tokens, result, error, handled);
 	if (handled) {
 		return extra_ok;
 	}

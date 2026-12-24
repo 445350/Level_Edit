@@ -1051,3 +1051,44 @@ WaypathNodeClass::On_Restore (void)
 	return ;
 }
 
+
+//////////////////////////////////////////////////////////////////////
+//
+//
+//////////////////////////////////////////////////////////////////////
+void
+WaypathNodeClass::Set_Sub_Nodes (const NODE_LIST &nodes)
+{
+	NODE_LIST list (nodes);
+	DynamicVectorClass<WaypointNodeClass *> points;
+	for (int index = 0; index < list.Count (); index ++) {
+		WaypointNodeClass *waypoint = list[index]->As_WaypointNodeClass ();
+		if (waypoint != NULL) {
+			SAFE_ADD_REF (waypoint);
+			points.Add (waypoint);
+		}
+	}
+
+	for (index = 0; index < m_PointList.Count (); index ++) {
+		WaypointNodeClass *waypoint = m_PointList[index];
+		if (points.ID (waypoint) == -1) {
+			waypoint->Set_Waypath (NULL);
+			waypoint->Remove_From_Scene ();
+		}
+		MEMBER_RELEASE (waypoint);
+	}
+	m_PointList = points;
+
+	for (index = 0; index < m_PointList.Count (); index ++) {
+		WaypointNodeClass *waypoint = m_PointList[index];
+		waypoint->Set_Waypath (this);
+		if (m_IsInScene && !waypoint->In_Scene ()) {
+			waypoint->Add_To_Scene ();
+		}
+	}
+
+	if (m_PointList.Count () > 0) {
+		Update_Line ();
+	}
+	return ;
+}

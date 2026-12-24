@@ -126,6 +126,19 @@ public:
 	//
 	bool				Find_In_Archives (LPCSTR filename, StringClass &archive, StringClass &found_name);
 	bool				Read_From_Archives (LPCSTR filename, std::vector<unsigned char> &data);
+	bool				Is_In_Archive (LPCSTR filename, LPCSTR archive);
+
+	//
+	//
+	int				Get_Archive_Count (void) const			{ return (int)Archives.size (); }
+	LPCSTR			Get_Archive_Name (int index) const		{ return ArchiveNames[index]; }
+	bool				Is_In_Archive (int index, LPCSTR filename);
+	bool				Read_From_Archive (int index, LPCSTR filename, std::vector<unsigned char> &data);
+
+	//
+	//
+	int				Hold_Archive (LPCTSTR path);
+	void				Reload_Archive (int index);
 
 	//
 	//	Static methods

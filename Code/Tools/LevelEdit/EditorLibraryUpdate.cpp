@@ -8,6 +8,7 @@
 #include "EditorLibrary.h"
 #include "AssistantNet.h"
 #include "editorcollab.h"
+#include "EditorLibraryShare.h"
 #include "editorcommands.h"
 #include "editorpresetcommands.h"
 #include "editorpresetpackage.h"
@@ -1070,7 +1071,7 @@ Class_Text (uint32 class_id)
 uint32
 Pick_Id (uint32 wanted, uint32 class_id, bool sure, std::set<uint32> &used)
 {
-	if (wanted >= class_id && used.count (wanted) == 0 && Preset_Id_Is_Free (wanted)) {
+	if (wanted >= class_id && used.count (wanted) == 0 && Preset_Id_Is_Free (wanted) && EditorCollabClass::May_Take_Preset_ID (wanted)) {
 		used.insert (wanted);
 		return wanted;
 	}
@@ -1164,7 +1165,7 @@ Match_Presets (PresetPackageClass &package, PackageStruct &record, bool sure, st
 	}
 
 	std::map<int, int> string_ids;
-	int next_text = 1000 + TranslateDBClass::Get_Object_Count ();
+	int next_text = 1000 + TranslateDBClass::Get_Object_Count () - 1;
 	const AJson *list = package.Manifest.Get ("strings");
 	for (size_t index = 0; list != NULL && list->Is_Array () && index < list->Items.size (); index ++) {
 		const AJson &entry = list->Items[index];
@@ -1183,7 +1184,12 @@ Match_Presets (PresetPackageClass &package, PackageStruct &record, bool sure, st
 		text.Text.SoundId = (sound != ids.end ()) ? sound->second : 0;
 		text.Text.Shown = Shown_Text (text.Text.English);
 		TDBObjClass *object = TranslateDBClass::Find_Object (text.Text.Name.c_str ());
-		text.Text.Id = (object != NULL) ? (int)object->Get_ID () : next_text ++;
+		if (object == NULL) {
+			do {
+				next_text ++;
+			} while (!TranslateDBClass::Is_New_ID_Allowed ((uint32)next_text));
+		}
+		text.Text.Id = (object != NULL) ? (int)object->Get_ID () : next_text;
 		if (sound == ids.end () && object != NULL && (int)object->Get_Sound_ID () == sound_id) {
 			text.Text.SoundId = sound_id;
 		}
@@ -1784,6 +1790,27 @@ Undo_Backup (const std::string &folder, bool only_when_unchanged, bool sure, std
 		return false;
 	}
 	std::string name = about.Get_String ("name");
+	LibraryShareClass share;
+	if (EditorCollabClass::Is_Joined ()) {
+		if (sure && !share.Begin (before.Library, before.PackageId, error)) {
+			error = Utf8_To_Ansi (error);
+			while (!error.empty () && error[error.size () - 1] == '.') {
+				error.erase (error.size () - 1);
+			}
+			return false;
+		}
+		std::vector<PackageStruct> packages;
+		if (!Load_Record (Mod_Path (""), packages, error)) {
+			return false;
+		}
+		PackageStruct *there = Find_Package (packages, before.Library, before.PackageId);
+		int version = (there != NULL) ? there->Version : 0;
+		if (about.Get_String ("stage") == "applied" && version != (int)about.Get_Number ("to")) {
+			error = "\"" + Utf8_To_Ansi (name) + "\" is not at version " + Number_Text ((int)about.Get_Number ("to")) + " any more: somebody else in the shared session updated it or put it back after you. "
+				"Only the last one who changed it can undo that. Nothing was changed";
+			return false;
+		}
+	}
 	std::string versions = "version " + Number_Text ((int)about.Get_Number ("to")) + " to version " + Number_Text ((int)about.Get_Number ("from"));
 
 	std::string lost;
@@ -1839,6 +1866,7 @@ Undo_Backup (const std::string &folder, bool only_when_unchanged, bool sure, std
 	if (count > 0) {
 		question += "\n\nChanged after the update, and put back too: " + lost + ". A copy is kept in the mod's .backups folder.";
 	}
+	question += EditorLibraryShare_Question ();
 	if (!sure) {
 		return true;
 	}
@@ -1869,6 +1897,7 @@ Undo_Backup (const std::string &folder, bool only_when_unchanged, bool sure, std
 	if (!noted) {
 		result.Set ("not_noted", AJson::Make_String ("This could not be noted in the backup folder, so the same update is offered for undoing again."));
 	}
+	share.Finish ("put back", done.Presets, done.Files, result);
 	return true;
 }
 
@@ -1943,12 +1972,7 @@ EditorLibraryUpdate_Fetch (const std::string &id, LibraryUpdateFetchStruct &fetc
 bool
 EditorLibraryUpdate_Is_Allowed (std::string &error)
 {
-	if (!EditorCollabClass::Is_Joined ()) {
-		return true;
-	}
-	error = "This editor is in a shared session. Library packages cannot be installed, updated or put back during one, because the others could end up with only a part of it. "
-		"Leave the session, do it, save the presets and the level, and then start a new session with that level. Nothing was changed.";
-	return false;
+	return EditorLibraryShare_Is_Allowed (error);
 }
 
 
@@ -1995,6 +2019,10 @@ EditorLibraryUpdate_Apply (const std::string &plan, const std::vector<std::strin
 		error = Ansi_To_Utf8 (why);
 		return false;
 	}
+	LibraryShareClass share;
+	if (sure && !share.Begin (PlanFetch.New.Address, PlanFetch.New.Id, error)) {
+		return false;
+	}
 
 	WorkClass work;
 	if (!Examine (PlanFetch, sure, work, why)) {
@@ -2030,7 +2058,7 @@ EditorLibraryUpdate_Apply (const std::string &plan, const std::vector<std::strin
 		error = Ansi_To_Utf8 (why) + ". Nothing was changed.";
 		return false;
 	}
-	question = work.Update.Question ();
+	question = work.Update.Question () + EditorLibraryShare_Question ();
 	if (!sure) {
 		return true;
 	}
@@ -2070,6 +2098,7 @@ EditorLibraryUpdate_Apply (const std::string &plan, const std::vector<std::strin
 	if (about.Has ("not_noted")) {
 		result.Set ("not_noted", AJson::Make_String ("The backup folder could not be completed; undoing works, but cannot tell what is changed after this."));
 	}
+	share.Finish ("updated", done.Presets, done.Files, result);
 	Forget_Plan ();
 	return true;
 }
@@ -2405,7 +2434,8 @@ protected:
 	{
 		Clear_Plan ();
 		Fill_Packages (NULL);
-		Say (ok ? text : std::string ());
+		const AJson *shared = ok ? result.Get ("shared_session") : NULL;
+		Say (ok ? text + ((shared != NULL) ? "\n" + shared->Get_String ("message") : std::string ()) : std::string ());
 		std::string restart = ok ? result.Get_String ("restart_needed") : std::string ();
 		if (!ok) {
 			Complain (error);

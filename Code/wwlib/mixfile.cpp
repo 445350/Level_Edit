@@ -256,6 +256,17 @@ FileClass * MixFileFactoryClass::Get_File( char const *filename )
 	return file;
 }
 
+void	MixFileFactoryClass::Reload( void )
+{
+	MixFileFactoryClass fresh( MixFilename, Factory );
+	FileInfo		= fresh.FileInfo;
+	FileCount	= fresh.FileCount;
+	NamesOffset	= fresh.NamesOffset;
+	BaseOffset	= fresh.BaseOffset;
+	IsValid		= fresh.IsValid;
+	FilenameList.Delete_All();
+}
+
 void	MixFileFactoryClass::Return_File( FileClass * file )
 {
 	if ( file != NULL ) {
@@ -410,20 +421,47 @@ MixFileFactoryClass::Get_Temp_Filename (const char *path, StringClass &full_path
 */
 SimpleFileFactoryClass _SimpleFileFactory;
 
-MixFileCreator::MixFileCreator( const char * filename )
+MixFileCreator::MixFileCreator( const char * filename ) :
+	OwnsFile (true),
+	WriteFailed (false)
 {
 	WWDEBUG_SAY(( "Creating Mix File %s\n", filename ));
 
 	MixFile = _SimpleFileFactory.Get_File(filename);
 	if ( MixFile != NULL ) {
-		MixFile->Open( FileClass::WRITE );
-		MixFile->Write( "MIX1", 4 );
-		long	header_offset = 0;
-		MixFile->Write( &header_offset, sizeof( header_offset ) );
-		long	names_offset = 0;
-		MixFile->Write( &names_offset, sizeof( names_offset ) );
-		long	unused = 0;
-		MixFile->Write( &unused, sizeof( unused ) );
+		if ( !MixFile->Open( FileClass::WRITE ) ) {
+			WriteFailed = true;
+		}
+		Write_Header();
+	}
+}
+
+MixFileCreator::MixFileCreator( FileClass * file ) :
+	MixFile (file),
+	OwnsFile (false),
+	WriteFailed (false)
+{
+	if ( MixFile != NULL ) {
+		Write_Header();
+	}
+}
+
+void MixFileCreator::Write_Header( void )
+{
+	Write_Data( "MIX1", 4 );
+	long	header_offset = 0;
+	Write_Data( &header_offset, sizeof( header_offset ) );
+	long	names_offset = 0;
+	Write_Data( &names_offset, sizeof( names_offset ) );
+	long	unused = 0;
+	Write_Data( &unused, sizeof( unused ) );
+}
+
+void MixFileCreator::Write_Data( const void * data, int size )
+{
+	if ( MixFile->Write( data, size ) != size ) {
+		WWDEBUG_SAY(( "Failed to write MixFile\n" ));
+		WriteFailed = true;
 	}
 }
 
@@ -439,6 +477,11 @@ int MixFileCreator::File_Info_Compare(const void * a, const void * b)
 
 MixFileCreator::~MixFileCreator( void )
 {
+	Finish();
+}
+
+bool MixFileCreator::Finish( void )
+{
 	if ( MixFile != NULL ) {
 
 		// Save Header Data
@@ -447,7 +490,7 @@ MixFileCreator::~MixFileCreator( void )
 		// Save file count
 		int i,num_files = FileInfo.Count();
 		WWDEBUG_SAY(( "Closing with %d files\n", num_files ));
-		MixFile->Write( &num_files, sizeof( num_files ) );
+		Write_Data( &num_files, sizeof( num_files ) );
 
 		if ( num_files > 1 ) {
 		   qsort( &FileInfo[0], num_files, sizeof(FileInfo[0]), &File_Info_Compare);
@@ -455,9 +498,9 @@ MixFileCreator::~MixFileCreator( void )
 
 		// Save file info (CRC, Offset, Size )
 		for ( i = 0; i < num_files; i++ ) {
-			MixFile->Write( &FileInfo[i].CRC, 4 );
-			MixFile->Write( &FileInfo[i].Offset, 4 );
-			MixFile->Write( &FileInfo[i].Size, 4 );
+			Write_Data( &FileInfo[i].CRC, 4 );
+			Write_Data( &FileInfo[i].Offset, 4 );
+			Write_Data( &FileInfo[i].Size, 4 );
 //			WWDEBUG_SAY(( "Write CRC %08X\n", FileInfo[i].CRC ));
 		}
 
@@ -467,7 +510,7 @@ MixFileCreator::~MixFileCreator( void )
 		int names_offset = MixFile->Tell();
 
 		// Save file count
-		MixFile->Write( &num_files, sizeof( num_files ) );
+		Write_Data( &num_files, sizeof( num_files ) );
 
 		// Save file info
 		for ( i = 0; i < num_files; i++ ) {
@@ -475,32 +518,41 @@ MixFileCreator::~MixFileCreator( void )
 			int size = FileInfo[i].Filename.Get_Length()+1;
 			WWASSERT( size < 255 );
 			unsigned char csize = size;
-			MixFile->Write( &csize, 1 );
-			MixFile->Write( filename, size );
+			Write_Data( &csize, 1 );
+			Write_Data( filename, size );
 		}
 
 		// ---------------------------------------
 
-		MixFile->Seek( 4, SEEK_SET );
+		if ( MixFile->Seek( 4, SEEK_SET ) != 4 ) {
+			WriteFailed = true;
+		}
 
 		// Save header offset
 		WWDEBUG_SAY(( "Writing header offset %d (%08X)\n", header_offset, header_offset ));
-		MixFile->Write( &header_offset, sizeof( header_offset ) );
+		Write_Data( &header_offset, sizeof( header_offset ) );
 
 		// Save names offset
 		WWDEBUG_SAY(( "Writing names offset %d (%08X)\n", names_offset, names_offset ));
-		MixFile->Write( &names_offset, sizeof( names_offset ) );
+		Write_Data( &names_offset, sizeof( names_offset ) );
 
 		// ---------------------------------------
 
-		MixFile->Close();
-
-		_SimpleFileFactory.Return_File(MixFile);
+		if ( OwnsFile ) {
+			MixFile->Close();
+			_SimpleFileFactory.Return_File(MixFile);
+		}
+		MixFile = NULL;
+		return !WriteFailed;
 	}
+
+	return false;
 }
 
-void	MixFileCreator::Add_File( const char * source_filename, const char * saved_filename )
+bool	MixFileCreator::Add_File( const char * source_filename, const char * saved_filename )
 {
+	bool ok = false;
+
 	if ( saved_filename == NULL ) {
 		saved_filename = source_filename;
 	}
@@ -512,85 +564,64 @@ void	MixFileCreator::Add_File( const char * source_filename, const char * saved_
 		if ( file && file->Is_Available() ) {
 
 			file->Open();
-
-			MixFileCreator::FileInfoStruct info;
-			info.CRC			= CRC_Stringi( saved_filename );
-			info.Offset		= MixFile->Tell();
-			info.Size		= file->Size();
-			FileInfo.Add( info );
-			FileInfo[ FileInfo.Count()-1 ].Filename = saved_filename;
-
-			WWDEBUG_SAY(( "Saving File %s CRC %08X Offset %d (0x%08X) Size %d (0x%08X)\n",
-					saved_filename, info.CRC, info.Offset, info.Offset, info.Size, info.Size ));
-
-			int size = file->Size();
-			while ( size ) {
-				char buffer[ 4096 ];
-				int amount = MIN( sizeof( buffer ), size );
-				size -= amount;
-				file->Read( buffer, amount );
-				if ( MixFile->Write( buffer, amount ) != amount ) {
-					WWDEBUG_SAY(( "Failed to write MixFile\n" ));
-				}
-			}
-
-			// Pad the MixFile to make DWord Aligned
-			int offset = MixFile->Tell();
-			offset = (8-(offset & 7)) & 7;
-			if ( offset != 0 ) {
-				char zeros[8] = {0,0,0,0,0,0,0,0};
-				if ( MixFile->Write( zeros, offset ) != offset ) {
-					WWDEBUG_SAY(( "Failed to write padding\n" ));
-				}
-			}
-
+			ok = Copy_Data( saved_filename, file );
 			file->Close();
-			_SimpleFileFactory.Return_File( file );
 
 		} else {
 			WWDEBUG_SAY(( "MixFileCreator::Failed to open \"%s\"\n", source_filename ));
 		}
+		if ( file ) {
+			_SimpleFileFactory.Return_File( file );
+		}
 	}
+
+	return ok;
 }
 
 
-void	MixFileCreator::Add_File( const char * filename, FileClass *file )
+bool	MixFileCreator::Add_File( const char * filename, FileClass *file )
 {
-	if ( MixFile != NULL ) {
+	return ( MixFile != NULL ) && Copy_Data( filename, file );
+}
 
-		MixFileCreator::FileInfoStruct info;
-		info.CRC			= CRC_Stringi( filename );
-		info.Offset		= MixFile->Tell();
-		info.Size		= file->Size();
-		FileInfo.Add( info );
-		FileInfo[ FileInfo.Count()-1 ].Filename = filename;
 
-		WWDEBUG_SAY(( "Saving File %s CRC %08X Offset %d (0x%08X) Size %d (0x%08X)\n",
-				filename, info.CRC, info.Offset, info.Offset, info.Size, info.Size ));
+bool	MixFileCreator::Copy_Data( const char * saved_filename, FileClass * file )
+{
+	bool read_ok = true;
 
-		int size = file->Size();
-		while ( size ) {
-			char buffer[ 4096 ];
-			int amount = MIN( sizeof( buffer ), size );
-			size -= amount;
-			file->Read( buffer, amount );
-			if ( MixFile->Write( buffer, amount ) != amount ) {
-				WWDEBUG_SAY(( "Failed to write MixFile\n" ));
-			}
+	MixFileCreator::FileInfoStruct info;
+	info.CRC			= CRC_Stringi( saved_filename );
+	info.Offset		= MixFile->Tell();
+	info.Size		= file->Size();
+	FileInfo.Add( info );
+	FileInfo[ FileInfo.Count()-1 ].Filename = saved_filename;
+
+	WWDEBUG_SAY(( "Saving File %s CRC %08X Offset %d (0x%08X) Size %d (0x%08X)\n",
+			saved_filename, info.CRC, info.Offset, info.Offset, info.Size, info.Size ));
+
+	int size = file->Size();
+	while ( size > 0 ) {
+		char buffer[ 4096 ];
+		int amount = MIN( sizeof( buffer ), size );
+		size -= amount;
+		int got = file->Read( buffer, amount );
+		if ( got != amount ) {
+			got = ( got > 0 ) ? got : 0;
+			memset( buffer + got, 0, amount - got );
+			read_ok = false;
 		}
-
-		// Pad the MixFile to make DWord Aligned
-		int offset = MixFile->Tell();
-		offset = (8-(offset & 7)) & 7;
-		if ( offset != 0 ) {
-			char zeros[8] = {0,0,0,0,0,0,0,0};
-			if ( MixFile->Write( zeros, offset ) != offset ) {
-				WWDEBUG_SAY(( "Failed to write padding\n" ));
-			}
-		}
+		Write_Data( buffer, amount );
 	}
 
-	return ;
+	// Pad the MixFile to make DWord Aligned
+	int offset = MixFile->Tell();
+	offset = (8-(offset & 7)) & 7;
+	if ( offset != 0 ) {
+		char zeros[8] = {0,0,0,0,0,0,0,0};
+		Write_Data( zeros, offset );
+	}
+
+	return read_ok && !WriteFailed;
 }
 
 

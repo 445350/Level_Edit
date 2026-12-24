@@ -39,6 +39,7 @@
 #include "utils.h"
 #include "camera.h"
 #include "cameramgr.h"
+#include "EditorWindow.h"
 #include "mousemgr.h"
 #include "leveleditdoc.h"
 #include "groupmgr.h"
@@ -169,7 +170,7 @@ fnCameraKeyboardHook
 	// Should we process this message?
 	if (code >= 0) {
 		if ((wParam >= 0) && (wParam <= 255)) {
-			CameraMgr::_pKeyboardState[wParam] = bool((lParam & 0x80000000) != 0x80000000);
+			CameraMgr::_pKeyboardState[wParam] = bool((lParam & 0x80000000) != 0x80000000) && !EditorWindow_Is_Text_Box (::GetFocus ());
 		}
 	}
 	
@@ -351,7 +352,7 @@ CameraMgr::Level_Camera (bool now)
 //
 ////////////////////////////////////////////////////////////////////////////
 void
-CameraMgr::Auto_Level (bool ignore_buttons)
+CameraMgr::Auto_Level (bool ignore_buttons, float steps)
 {
 	// Is there a mouse button down?
 	// We don't want to auto-level if the mouse button is down
@@ -395,7 +396,7 @@ CameraMgr::Auto_Level (bool ignore_buttons)
 		::Slerp (rotation_now, initial_quat, end_quat, m_AutoLevelPercent);
 
 		// Increment the current interpolation percent
-		m_AutoLevelPercent += 0.04F;
+		m_AutoLevelPercent += 0.04F * steps;
 
 		// Set the rotation for the camera's transormation matrix
 		matrix.Set_Rotation (rotation_now);
@@ -464,7 +465,7 @@ CameraMgr::Decrease_Speed (void)
 //
 ////////////////////////////////////////////////////////////////////////////
 void
-CameraMgr::On_Frame (void)
+CameraMgr::On_Frame (float steps)
 {
 	float speed_mod = CameraMgr::_pKeyboardState[VK_CONTROL] ? m_SpeedModifier : 1.0F;
 
@@ -479,7 +480,7 @@ CameraMgr::On_Frame (void)
 		Matrix3D matrix = m_pCamera->Get_Transform ();
 		
 		float delta = _pKeyboardState[VK_NUMPAD8] ? -0.35F : 0.35F;
-		delta *= speed_mod;
+		delta *= speed_mod * steps;
 
 		// Should we lock the z-position?
 		if (::GetKeyState (VK_CAPITAL) & 0x0001) {
@@ -517,6 +518,7 @@ CameraMgr::On_Frame (void)
 		} else if (rotation < -0.045F) {
 			rotation = -0.045F;
 		}
+		rotation *= steps;
 
 		transform.Rotate_X (rotation);
 		
@@ -533,7 +535,7 @@ CameraMgr::On_Frame (void)
 			Vector3 position = m_pCamera->Get_Position ();
 			
 			float delta = (_pKeyboardState[VK_NUMPAD4]) ? -0.25F : 0.25F;
-			delta *= speed_mod;			
+			delta *= speed_mod * steps;			
 			position += (delta * m_pCamera->Get_Transform ().Get_X_Vector ());
 
 			// Set the camera's new position
@@ -554,6 +556,7 @@ CameraMgr::On_Frame (void)
 			} else if (delta < -0.06F) {
 				delta = -0.06F;
 			}
+			delta *= steps;
 
 			Matrix3D world_rotation(1);
 			world_rotation.Rotate_Z (delta);
@@ -574,7 +577,7 @@ CameraMgr::On_Frame (void)
 		Vector3 position = m_pCamera->Get_Position ();
 		
 		float delta = (_pKeyboardState[VK_NUMPAD1]) ? -0.25F : 0.25F;
-		delta *= speed_mod;
+		delta *= speed_mod * steps;
 		position.Z += delta;
 
 		// Set the camera's new position
@@ -684,7 +687,7 @@ CameraMgr::On_Frame (void)
 	}
 
 	if (m_bAutoLevel) {
-		Auto_Level ();
+		Auto_Level (false, steps);
 	}
 
 	if (m_CameraMode == MODE_FLYTO) {
@@ -1254,7 +1257,6 @@ CameraMgr::Set_Transform (const Matrix3D &transform)
 
 		// Update the the UI to reflect this new position
 		((CMainFrame *)::AfxGetMainWnd ())->Update_Camera_Location (transform.Get_Translation ());		
-		Set_Modified (true);
 
 		// If the camera settings dialog is visible, update its contents
 		/*FormToolbarClass &toolbar = ((CMainFrame *)::AfxGetMainWnd ())->Get_Camera_Toolbar ();
@@ -1285,7 +1287,6 @@ CameraMgr::Set_Position (const Vector3 &position)
 
 		// Update the the UI to reflect this new position
 		((CMainFrame *)::AfxGetMainWnd ())->Update_Camera_Location (position);
-		Set_Modified (true);
 
 		// If the camera settings dialog is visible, update its contents
 		/*FormToolbarClass &toolbar = ((CMainFrame *)::AfxGetMainWnd ())->Get_Camera_Toolbar ();

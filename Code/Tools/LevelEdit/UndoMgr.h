@@ -47,6 +47,8 @@
 #include "vector.h"
 #include "listtypes.h"
 #include "wwstring.h"
+#include "bittype.h"
+#include <string>
 
 
 // Forward declarations
@@ -94,6 +96,8 @@ public:
 	//////////////////////////////////////////////////////////
 	UndoBufferClass (void)
 		: m_dwOperationID (0),
+		  m_UndoneAt (0),
+		  m_MergeTime (0),
 		  m_Type (OPERATION_MOVE) {}
 
 	virtual ~UndoBufferClass (void) {}
@@ -111,6 +115,21 @@ public:
 	void						Set_ID (DWORD id)									{ m_dwOperationID = id; }
 
 	//
+	//
+	DWORD						Get_Undone_At (void) const						{ return m_UndoneAt; }
+	void						Set_Undone_At (DWORD number)					{ m_UndoneAt = number; }
+
+	//
+	//
+	void						Set_Name (const char *name)					{ m_Name = name; }
+
+	//
+	//
+	void						Set_Merge_Key (const char *key)				{ m_MergeKey = key; m_MergeTime = ::GetTickCount (); }
+	const char *			Get_Merge_Key (void) const						{ return m_MergeKey; }
+	DWORD						Get_Merge_Time (void) const					{ return m_MergeTime; }
+
+	//
 	//	Operation methods
 	//
 	void						Capture (OPERATION_TYPE type, const NODE_LIST &node_list);
@@ -118,23 +137,34 @@ public:
 	void						Capture_Dimensions (const NODE_LIST &node_list);
 	void						Capture_Existence (const NODE_LIST &node_list);
 	void						Capture_Properties (const NODE_LIST &node_list);
-	void						Restore_State (void);
+	virtual void			Restore_State (void);
 
 	//
 	//
-	UndoBufferClass *		Create_Inverse (void) const;
+	virtual UndoBufferClass *	Create_Inverse (void) const;
 
 	//
 	//
-	bool						Is_No_Op (void) const;
-	int						Get_Node_Count (void) const	{ return m_StateList.Count (); }
+	virtual bool			Is_No_Op (void) const;
+	virtual int				Get_Node_Count (void) const	{ return m_StateList.Count (); }
 	NodeClass *				Peek_Node (int index) const	{ return m_StateList[index].node_ptr; }
-	void						Forget_Node (NodeClass *node);
+	virtual void			Forget_Node (NodeClass *node);
+
+	//
+	//
+	virtual void			Forget_Setting (int kind, unsigned int id)	{ }
 
 	//
 	//	Information methods
 	//
-	LPCTSTR					Get_Operation_Name (void);
+	LPCTSTR					Get_Operation_Name (void) const;
+	LPCTSTR					Get_Redo_Name (void) const;
+
+protected:
+
+	//
+	//
+	void						Copy_Identity (UndoBufferClass *inverse) const;
 
 private:
 
@@ -148,6 +178,16 @@ private:
 				: node_ptr (0),
 				  transform (1),
 				  dimensions (0, 0, 0),
+				  id (0),
+				  locked (false),
+				  restricted (false),
+				  flags (0),
+				  speed (0),
+				  group (0),
+				  proxied (false),
+				  needs_save (true),
+				  container (0),
+				  own_settings (false),
 				  has_scripts (false)	{}
 
 			NodeStateClass (const NodeStateClass &src)
@@ -172,6 +212,17 @@ private:
 			//
 			StringClass	name;
 			StringClass	comments;
+			uint32		id;
+			bool			locked;
+			bool			restricted;
+			int			flags;
+			float			speed;
+			int			group;
+			bool			proxied;
+			bool			needs_save;
+			int			container;
+			bool			own_settings;
+			std::string	settings;
 			bool			has_scripts;
 			DynamicVectorClass<EditScriptClass *>	scripts;
 	};
@@ -182,11 +233,18 @@ private:
 	static void				Capture_Node_Properties (NodeClass *node, NodeStateClass &state);
 	static bool				Same_Properties (NodeClass *node, const NodeStateClass &state);
 	static void				Restore_Node_Properties (NodeClass *node, const NodeStateClass &state);
+	static void				Capture_Node_Settings (NodeClass *node, NodeStateClass &state);
+	static void				Restore_Node_Settings (NodeClass *node, const NodeStateClass &state);
+	static void				Set_Box_Dimensions (NodeClass *node, const Vector3 &dimensions);
 
 	//////////////////////////////////////////////////////////
 	//	Private member data
 	//////////////////////////////////////////////////////////
 	DWORD											m_dwOperationID;
+	DWORD											m_UndoneAt;
+	DWORD											m_MergeTime;
+	StringClass									m_MergeKey;
+	StringClass									m_Name;
 	OPERATION_TYPE								m_Type;
 	DynamicVectorClass<NodeStateClass>	m_StateList;
 };
@@ -206,8 +264,7 @@ public:
 	//	Public constructors/destructors
 	//////////////////////////////////////////////////////////
 	UndoMgrClass (void)
-		: m_dwNextOperationID (0),
-		  m_Paused (0) {}
+		: m_Paused (0) {}
 
 	virtual ~UndoMgrClass (void) { Free_Buffer_List (); }
 
@@ -218,15 +275,29 @@ public:
 	//
 	//	Operation management
 	//
-	void					Begin_Operation (OPERATION_TYPE type, const NODE_LIST &nodes_affected);
+	void					Begin_Operation (OPERATION_TYPE type, const NODE_LIST &nodes_affected, const char *name = NULL);
+
+	//
+	//
+	bool					Push_Step (UndoBufferClass *step);
+
+	//
+	//
+	bool					Continue_Step (const char *key);
+	void					Set_Merge_Key (const char *key);
+
+	//
+	//
+	bool					Drop_Oldest_Step (void);
 	void					End_Operation (void) { }
 	void					Perform_Undo (int ilevels = 1);
 	void					Perform_Redo (int ilevels = 1);
-	void					Purge_Buffers (void) { Free_Buffer_List (); }
+	void					Purge_Buffers (void);
 
 	//
 	//
 	void					Forget_Node (NodeClass *node);
+	void					Forget_Setting (int kind, unsigned int id);
 
 	//
 	//
@@ -247,6 +318,13 @@ public:
 
 	//
 	//
+	static DWORD		Next_Change_Number (void);
+	DWORD					Get_Next_Undo_ID (void) const;
+	DWORD					Get_Next_Redo_ID (void) const;
+	DWORD					Get_Next_Redo_Time (void) const;
+
+	//
+	//
 	static int			Get_Max_Levels (void);
 	static void			Set_Max_Levels (int levels);
 
@@ -259,17 +337,20 @@ protected:
 	void					Free_Buffer_List (void);
 	static void			Free_List (DynamicVectorClass<UndoBufferClass *> &list);
 	void					Drop_No_Op_Buffers (void);
+	static UndoBufferClass *	Make_Buffer (OPERATION_TYPE type, const NODE_LIST &nodes);
+	int					Find_Next_Undo (void) const;
+	void					Remove_Empty_Steps (void);
 
 private:
 
 	//////////////////////////////////////////////////////////
 	//	Private member data
 	//////////////////////////////////////////////////////////
-	DWORD					m_dwNextOperationID;
 	int					m_Paused;
 	DynamicVectorClass<UndoBufferClass *>	m_UndoList;
 	DynamicVectorClass<UndoBufferClass *>	m_RedoList;
 	static int			MaxLevels;
+	static DWORD		LastChangeNumber;
 };
 
 
