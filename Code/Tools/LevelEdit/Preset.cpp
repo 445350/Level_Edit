@@ -71,6 +71,7 @@
 #include "definitionutils.h"
 #include "waypathnode.h"
 #include "utils.h"
+#include "editorsafety.h"
 #include "coverspotnode.h"
 #include "presetdependencytab.h"
 #include "presetzonetab.h"
@@ -555,7 +556,15 @@ PresetClass::Create (void)
 				} else if (class_id == CLASSID_COVERSPOT) {
 					node = new CoverSpotNodeClass (this);
 				} else if (class_id == CLASSID_EDITOR_ONLY_OBJECTS) {
-					node = new EditorOnlyObjectNodeClass (this);
+					CString missing_model;
+					if (::Find_Missing_Model (m_Definition, missing_model)) {
+						CString message;
+						message.Format ("Unable to create an instance of %s.\nIts model %s is missing from the game data (always.dat, always2.dat and the mix files).",
+							(LPCTSTR)Get_Name (), (LPCTSTR)missing_model);
+						EditorSafetyClass::Report_Message (message, "Preset Error", MB_ICONERROR | MB_OK);
+					} else {
+						node = new EditorOnlyObjectNodeClass (this);
+					}
 				}
 
 				break;

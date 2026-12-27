@@ -88,10 +88,51 @@ Full_Path (const std::string &path)
 	if (path.empty ()) {
 		return path;
 	}
-	if ((path.size () > 1 && path[1] == ':') || path[0] == '\\' || path[0] == '/' || ScriptFolder.empty ()) {
+	if ((path.size () > 1 && path[1] == ':') || path[0] == '\\' || path[0] == '/') {
 		return path;
 	}
-	return ScriptFolder + "\\" + path;
+	if (!ScriptFolder.empty ()) {
+		return ScriptFolder + "\\" + path;
+	}
+
+	char exe[MAX_PATH] = { 0 };
+	::GetModuleFileName (NULL, exe, MAX_PATH);
+	std::string in_editor = exe;
+	in_editor = in_editor.substr (0, in_editor.find_last_of ('\\') + 1) + path;
+
+	std::string in_mod = (::Get_File_Mgr () != NULL) ? (LPCTSTR)::Get_File_Mgr ()->Get_Base_Path () : "";
+	if (in_mod.empty ()) {
+		return in_editor;
+	}
+	if (in_mod[in_mod.size () - 1] != '\\') {
+		in_mod += '\\';
+	}
+	in_mod += path;
+
+	if (::GetFileAttributes (in_editor.c_str ()) != INVALID_FILE_ATTRIBUTES) {
+		return in_editor;
+	}
+	if (::GetFileAttributes (in_mod.c_str ()) != INVALID_FILE_ATTRIBUTES) {
+		return in_mod;
+	}
+
+	std::string::size_type slash = path.find_last_of ("\\/");
+	if (slash != std::string::npos) {
+		size_t name_length = path.size () - slash;
+		if (::GetFileAttributes (in_editor.substr (0, in_editor.size () - name_length).c_str ()) == INVALID_FILE_ATTRIBUTES &&
+			 ::GetFileAttributes (in_mod.substr (0, in_mod.size () - name_length).c_str ()) != INVALID_FILE_ATTRIBUTES)
+		{
+			return in_mod;
+		}
+	}
+	return in_editor;
+}
+
+
+std::string
+EditorBatchClass::Resolve_Path (const std::string &path)
+{
+	return Full_Path (path);
 }
 
 
@@ -497,6 +538,7 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 	if (command == "help") {
 		result = "\"commands: open, new, save, save-copy, export-game, export-options, export-json, export-pathfind, export-vis, "
 					"describe, footprint, list, place, waypath, move, set-position, rename, comment, delete, drop, select, undo, redo, "
+					"scatter, bulk-list, bulk-select, bulk-move, bulk-drop, bulk-turn, bulk-delete, bulk-check, "
 					"pathfind, vis, check, render, export-strings, import-strings, checkin, autosave, recovery-list, recover, echo, "
 					"status, presets, preset, set-preset, preset-undo, preset-redo, preset-select, preset-move, edit-undo, edit-redo, edit-history, save-presets, vis-check, bounds, missing-models, "
 					"group-create, group-select, group-delete, groups, shortcuts, raw-sectors, show-sectors, vis-camera, auto-view-distance, "
@@ -504,7 +546,7 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 					"add-script, set-script, remove-script, scripts, script-list, script-build, script-load, zone-size, path-test, level-settings, "
 					"spawn-points, spawn-point-add, spawn-point-move, spawn-point-remove, strings, string-add, string-set, string-delete, "
 					"string-category, string-voice, conversations, conversation, conversation-add, conversation-set, conversation-delete, "
-					"mission-files, mission-file-read, mission-file-search, mission-file-write, mission-file-edit, export-package, "
+					"mission-files, mission-file-read, mission-file-search, mission-file-write, mission-file-edit, export-package, fixed-camera, cinematic-music, "
 					"game-test-setup, game-test, game-test-report, game-test-stop, "
 					"library-status, library-find-packages, library-find-presets, library-find-files, library-find-textures, library-check-files, library-resolve, "
 					"library-package, library-install, library-updates, library-update-plan, library-update-apply, library-update-undo, library-my-uploads, library-connect, library-disconnect, mesh-batch, assistant-tools, quit\"";

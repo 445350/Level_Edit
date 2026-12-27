@@ -25,6 +25,14 @@ bool			EditorMesh_Can_Undo (void);
 bool			EditorMesh_Can_Redo (void);
 bool			EditorMesh_Is_Modified (void);
 
+bool			EditorMesh_Save_Replaces (const std::string &file, const std::string &rename);
+
+class NodeClass;
+namespace MeshEdit { class ModelClass; }
+std::string	EditorMesh_Terrain_File (NodeClass *terrain);
+bool			EditorMesh_Read_Terrain (NodeClass *terrain, MeshEdit::ModelClass &model, std::string &path, std::string &error);
+bool			EditorMesh_Texture_Exists (const std::string &name);
+
 #define EDITOR_MESH_FIRST_ID		34523
 class CCmdUI;
 void	EditorMesh_Ensure_Menu (void);

@@ -35,6 +35,7 @@
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include "characterclasssettings.h"
+#include "settingsinstances.h"
 #include "combatchunkid.h"
 #include "wwhack.h"
 #include "persistfactory.h"
@@ -243,7 +244,7 @@ CharacterClassSettingsDefClass::CharacterClassSettingsDefClass (void)
 		}
 	}
 
-	GlobalInstance = this;
+	GlobalInstance = SettingsInstancesClass<CharacterClassSettingsDefClass>::Add (this);
 	return ;
 }
 
@@ -255,7 +256,7 @@ CharacterClassSettingsDefClass::CharacterClassSettingsDefClass (void)
 ///////////////////////////////////////////////////////////////////////////////////////////
 CharacterClassSettingsDefClass::~CharacterClassSettingsDefClass (void)
 {
-	GlobalInstance = NULL;
+	GlobalInstance = SettingsInstancesClass<CharacterClassSettingsDefClass>::Remove (this);
 	return ;
 }
 

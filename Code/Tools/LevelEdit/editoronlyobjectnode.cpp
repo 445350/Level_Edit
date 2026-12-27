@@ -54,6 +54,7 @@
 #include "nodemgr.h"
 #include "part_emt.h"
 #include "modelutils.h"
+#include "nullrobj.h"
 
 
 //////////////////////////////////////////////////////////////////////////////
@@ -133,6 +134,16 @@ EditorOnlyObjectNodeClass::Initialize (void)
 		DisplayObj						= new DecorationPhysClass;
 		CString render_obj_name		= ::Asset_Name_From_Filename (definition->Get_Model_Name ());
 		RenderObjClass *render_obj	= ::Create_Render_Obj (render_obj_name);		
+		if (render_obj == NULL) {
+
+			//
+			//
+			CString message;
+			message.Format ("The model %s of %s is missing, so the object is not visible.\r\n", (LPCTSTR)render_obj_name, (LPCTSTR)m_Preset->Get_Name ());
+			::Output_Message (message);
+			render_obj = new Null3DObjClass;
+		}
+
 		if (render_obj != NULL) {
 			DisplayObj->Set_Model (render_obj);
 			MEMBER_RELEASE (render_obj);

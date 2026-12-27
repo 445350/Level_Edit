@@ -171,6 +171,77 @@ AssistantSettingsClass::Save (void) const
 }
 
 
+static const char *ALLOWED_SECTION = "always_allowed";
+
+bool
+AssistantSettingsClass::Is_Always_Allowed (const std::string &kind)
+{
+	return !kind.empty () && Read_Ini (File_Path (), ALLOWED_SECTION, kind.c_str (), "0") == "1";
+}
+
+
+void
+AssistantSettingsClass::Always_Allow (const std::string &kind)
+{
+	if (!kind.empty ()) {
+		Write_Ini (File_Path (), ALLOWED_SECTION, kind.c_str (), "1");
+	}
+	return ;
+}
+
+
+int
+AssistantSettingsClass::Count_Always_Allowed (void)
+{
+	std::vector<char> names (32768, '\0');
+	::GetPrivateProfileStringA (ALLOWED_SECTION, NULL, "", &names[0], (DWORD)names.size (), File_Path ().c_str ());
+	int count = 0;
+	for (const char *name = &names[0]; *name != 0; name += ::strlen (name) + 1) {
+		count ++;
+	}
+	return count;
+}
+
+
+void
+AssistantSettingsClass::Forget_Always_Allowed (void)
+{
+	::WritePrivateProfileStringA (ALLOWED_SECTION, NULL, NULL, File_Path ().c_str ());
+	return ;
+}
+
+
+void
+AssistantSettingsClass::Load_Open_Chats (std::vector<std::string> &ids, std::string &active)
+{
+	std::string text = Read_Ini (File_Path (), "assistant", "open_chats", "");
+	ids.clear ();
+	for (size_t start = 0; start < text.size (); ) {
+		size_t end = text.find ('|', start);
+		end = (end == std::string::npos) ? text.size () : end;
+		if (end > start) {
+			ids.push_back (text.substr (start, end - start));
+		}
+		start = end + 1;
+	}
+	active = Read_Ini (File_Path (), "assistant", "active_chat", "");
+	return ;
+}
+
+
+void
+AssistantSettingsClass::Save_Open_Chats (const std::vector<std::string> &ids, const std::string &active)
+{
+	std::string text;
+	for (size_t index = 0; index < ids.size (); index ++) {
+		text += ((index > 0) ? "|" : "") + ids[index];
+	}
+	Write_Ini (File_Path (), "assistant", "open_chats", text);
+	Write_Ini (File_Path (), "assistant", "active_chat", active);
+	return ;
+}
+
+
 static std::string
 Trim_Slash (const std::string &url)
 {
@@ -1953,7 +2024,9 @@ AssistantAgentClass::Run_Turn
 				host.Run_Tool (call, result);
 				std::string line = call.Name + " " + Short_Text (call.ArgumentsText, 160);
 				line += result.IsError ? "  ->  failed: " + Short_Text (result.Text, 300) : "  ->  ok";
-				host.Show ('t', line);
+				if (call.Name != "ask_user" || result.IsError) {
+					host.Show ('t', line);
+				}
 				host.Record_Result (result.Text);
 			}
 			results.push_back (result);

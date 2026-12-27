@@ -7,7 +7,9 @@
 #include "AssistantMeshTools.h"
 #include "AssistantMissionTools.h"
 #include "AssistantMoreTools.h"
+#include "EditorMeshCommands.h"
 #include "EditorLibrary.h"
+#include "EditorLibraryShare.h"
 #include "editorfootprint.h"
 #include "editorbatch.h"
 #include "editorcommands.h"
@@ -45,7 +47,7 @@ struct ToolInfoStruct
 
 #define ID_OR_NAME	"{\"type\":[\"integer\",\"string\"],\"description\":\"Object (node) ID, or the object name\"}"
 #define IDS			"{\"type\":\"array\",\"items\":{\"type\":[\"integer\",\"string\"]},\"minItems\":1,\"description\":\"Object (node) IDs, or object names\"}"
-#define PATH			"{\"type\":\"string\",\"description\":\"File path; relative paths are relative to the editor folder\"}"
+#define PATH			"{\"type\":\"string\",\"description\":\"File path; relative paths are relative to the editor folder, or to the mod folder when only that has the file or folder\"}"
 #define LOOK_IN		"\"look_in\":{\"type\":\"string\",\"enum\":[\"names\",\"scripts\",\"models\",\"comments\",\"all\"]}"
 #define NUM			"{\"type\":\"number\"}"
 #define VEC			"{\"type\":\"array\",\"items\":{\"type\":\"number\"},\"minItems\":3,\"maxItems\":3}"
@@ -59,6 +61,12 @@ static const ToolInfoStruct Tools[] =
 	{ "editor_command", "Run one raw editor command line (the -run script language; 'help' lists the commands). "
 		"Use the dedicated tools when one exists.",
 		OBJ ("\"line\":{\"type\":\"string\"}", "\"line\""), 0 },
+
+	{ "ask_user", "Ask the user a question. It shows in the chat with a button for each choice, and waits for the answer. The user "
+		"can also type another answer, so do not add a choice for that. Returns the answer.",
+		OBJ ("\"question\":{\"type\":\"string\"},\"choices\":{\"type\":\"array\",\"minItems\":2,\"maxItems\":6,\"items\":{\"type\":\"object\",\"properties\":{"
+			  "\"label\":{\"type\":\"string\",\"description\":\"The answer, a few words\"},\"description\":{\"type\":\"string\",\"description\":\"What it means, when "
+			  "the label does not say it\"}},\"required\":[\"label\"],\"additionalProperties\":false}}", "\"question\",\"choices\""), TOOL_READ_ONLY },
 
 	{ "level_open", "Open a level (.lvl) as File > Open does. Returns object counts and pathfind state.",
 		OBJ ("\"path\":" PATH, "\"path\""), TOOL_REPLACES },
@@ -484,18 +492,127 @@ extern bool Is_Hidden_Run (void);
 
 static std::string		LastQuestion;
 
-static bool
-Ask_User (const std::string &question_utf8)
+class WaitForAnswerClass
 {
+};
+
+static AssistantToolResult *	RunningResult = NULL;
+
+static AssistantAnswer
+Ask_Question (const AssistantQuestion &question)
+{
+	for (size_t index = 0; index < RunningResult->Answers.size (); index ++) {
+		if (RunningResult->Answers[index].Question == question.Text) {
+			return RunningResult->Answers[index];
+		}
+	}
+	RunningResult->Question = question;
+	throw WaitForAnswerClass ();
+}
+
+static bool
+Can_Ask (void)
+{
+	return RunningResult != NULL && RunningResult->CanAsk;
+}
+
+static void
+Add_Choice (AssistantQuestion &question, const std::string &label, const std::string &description = std::string ())
+{
+	AssistantChoice choice;
+	choice.Label = label;
+	choice.Description = description;
+	question.Choices.push_back (choice);
+	return ;
+}
+
+static bool
+Ask_User (const std::string &question_utf8, const std::string &kind, const std::string &covers)
+{
+	if (Can_Ask () && AssistantSettingsClass::Is_Always_Allowed (kind)) {
+		return true;
+	}
 	LastQuestion = question_utf8;
-	if (::Is_Hidden_Run () || ::Is_Unattended_Run ()) {
+	if (!Can_Ask ()) {
 		char answer[8] = { 0 };
 		::GetEnvironmentVariableA ("LEVELEDIT_TEST_ANSWER", answer, sizeof (answer));
 		return ::_stricmp (answer, "yes") == 0;
 	}
-	std::wstring text = Utf8_To_Wide (question_utf8);
-	HWND owner = (::AfxGetMainWnd () != NULL) ? ::AfxGetMainWnd ()->m_hWnd : NULL;
-	return ::MessageBoxW (owner, text.c_str (), L"Assistant", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+	AssistantQuestion question;
+	question.Text = question_utf8;
+	Add_Choice (question, "Yes");
+	if (!kind.empty ()) {
+		Add_Choice (question, "Yes, and don't ask again", "Always allows: " + covers + ". Settings can bring the question back.");
+	}
+	Add_Choice (question, "No");
+	int choice = Ask_Question (question).Choice;
+	if (!kind.empty () && choice == 1) {
+		AssistantSettingsClass::Always_Allow (kind);
+	}
+	return choice < (int)question.Choices.size () - 1;
+}
+
+
+static std::string		LibraryTool;
+
+static bool
+Ask_About_Library (const std::string &question)
+{
+	bool shared = !EditorLibraryShare_Question ().empty ();
+	std::string covers = (LibraryTool == "library_install") ? "install packages from the online library into the mod" :
+		((LibraryTool == "library_update_undo") ? "undo updates of library packages" : "update library packages in the mod");
+	return Ask_User (question, shared ? std::string () : LibraryTool, covers);
+}
+
+
+static bool
+Ask_Save_Changes (CLevelEditDoc *doc)
+{
+	if (doc == NULL || !doc->IsModified ()) {
+		return true;
+	}
+	if (!Can_Ask ()) {
+		return doc->SaveModified () != FALSE;
+	}
+	AssistantQuestion question;
+	question.Text = "The assistant wants to open another level. Save the changes to " + Ansi_To_Utf8 ((const char *)doc->GetTitle ()) + " first?";
+	Add_Choice (question, "Save");
+	Add_Choice (question, "Don't save", "The changes since the last save are lost.");
+	Add_Choice (question, "Cancel", "This level stays open.");
+	LastQuestion = question.Text;
+	int choice = Ask_Question (question).Choice;
+	return (choice == 0) ? doc->DoFileSave () != FALSE : choice == 1;
+}
+
+
+static std::string
+Ask_For_The_Ai (const AJson &args)
+{
+	AssistantQuestion question;
+	question.Text = args.Get_String ("question");
+	question.TakesText = true;
+	const AJson *choices = args.Get ("choices");
+	for (size_t index = 0; choices != NULL && choices->Is_Array () && index < choices->Items.size (); index ++) {
+		const AJson &item = choices->Items[index];
+		std::string label = item.Is_String () ? item.String : item.Get_String ("label");
+		if (!label.empty ()) {
+			Add_Choice (question, label, item.Is_String () ? std::string () : item.Get_String ("description"));
+		}
+	}
+	if (question.Text.empty () || question.Choices.size () < 2 || question.Choices.size () > ASSISTANT_MAX_CHOICES) {
+		throw ToolErrorClass ("give a question and 2 to 6 choices, each with a label");
+	}
+	LastQuestion = question.Text;
+	if (!Can_Ask ()) {
+		throw ToolErrorClass ("nobody is there to answer");
+	}
+	AssistantAnswer answer = Ask_Question (question);
+	AJson result = AJson::Make_Object ();
+	result.Set ("answer", AJson::Make_String ((answer.Choice < 0) ? answer.Text : question.Choices[answer.Choice].Label));
+	if (answer.Choice < 0) {
+		result.Set ("typed", AJson::Make_Bool (true));
+	}
+	return result.Dump ();
 }
 
 static std::string
@@ -514,7 +631,7 @@ Is_Plain_Save (const std::string &path_utf8)
 	if (path_utf8.empty ()) {
 		return true;
 	}
-	std::string path = Utf8_To_Ansi (path_utf8);
+	std::string path = EditorBatchClass::Resolve_Path (Utf8_To_Ansi (path_utf8));
 	if (::GetFileAttributes (path.c_str ()) == INVALID_FILE_ATTRIBUTES) {
 		return true;
 	}
@@ -523,6 +640,110 @@ Is_Plain_Save (const std::string &path_utf8)
 	CLevelEditDoc *doc = ::Get_Current_Document ();
 	return doc != NULL && !doc->GetPathName ().IsEmpty () && ::GetFullPathName (path.c_str (), MAX_PATH, full, NULL) != 0 &&
 		::GetFullPathName (doc->GetPathName (), MAX_PATH, open, NULL) != 0 && ::lstrcmpi (full, open) == 0;
+}
+
+
+static bool
+Is_Work_File (const std::string &path_utf8)
+{
+	if (path_utf8.empty ()) {
+		return false;
+	}
+	char full[MAX_PATH] = { 0 };
+	char *name = NULL;
+	std::string path = EditorBatchClass::Resolve_Path (Utf8_To_Ansi (path_utf8));
+	DWORD length = ::GetFullPathNameA (path.c_str (), MAX_PATH, full, &name);
+	if (length == 0 || length >= MAX_PATH || name == NULL) {
+		return false;
+	}
+	std::string folder = AssistantAgentClass::Claude_Work_Folder () + "\\";
+	return ::_strnicmp (full, folder.c_str (), folder.size ()) == 0;
+}
+
+
+static bool
+Is_Work_Export (const std::string &name, const AJson &args)
+{
+	static const char *exports[] = { "level_export", "strings_export", "presets_export", "preset_package_export", "objects_export", "tiles_export",
+		"lights_export", "vis_remap_export", "string_ids_export", "strings_missing_translations", "strings_export_language", "report_file_usage" };
+	for (int index = 0; index < (int)(sizeof (exports) / sizeof (exports[0])); index ++) {
+		if (name == exports[index]) {
+			return Is_Work_File (args.Get_String ("path"));
+		}
+	}
+	return false;
+}
+
+
+static bool
+Is_Work_Export_Line (const std::vector<std::string> &words)
+{
+	static const struct
+	{
+		const char *	Command;
+		size_t			Path;
+		size_t			Most;
+	}
+	exports[] =
+	{
+		{ "export-game", 1, 2 }, { "export-json", 1, 2 }, { "export-pathfind", 1, 2 }, { "export-vis", 1, 2 }, { "export-strings", 1, 3 },
+		{ "export-objects", 2, 3 }, { "export-tiles", 1, 2 }, { "export-lights", 1, 2 }, { "render", 1, 8 }
+	};
+	for (int index = 0; !words.empty () && index < (int)(sizeof (exports) / sizeof (exports[0])); index ++) {
+		if (::_stricmp (words[0].c_str (), exports[index].Command) == 0) {
+			return words.size () > exports[index].Path && words.size () <= exports[index].Most && Is_Work_File (Ansi_To_Utf8 (words[exports[index].Path]));
+		}
+	}
+	return false;
+}
+
+
+static void
+Check_Before_Asking (const AssistantToolCall &call, const ToolInfoStruct &tool)
+{
+	const AJson &args = call.Arguments;
+	const std::string &name = call.Name;
+	std::string problem;
+	if (!AssistantMore_Check_Arguments (Schema_Of (tool), args, problem)) {
+		throw ToolErrorClass (problem + ". " + name + " takes: " + tool.Schema);
+	}
+	if (name == "editor_command" && AssistantMore_Is_Incomplete (Utf8_To_Ansi (args.Get_String ("line")), problem)) {
+		throw ToolErrorClass ("usage: " + problem);
+	}
+
+	bool pathfind = (name == "vis_check");
+	bool level = pathfind || name == "level_export" || name == "level_save" || name == "level_save_copy" || name == "pathfind_generate" ||
+		name == "vis_generate" || name == "objects_export" || name == "tiles_export" || name == "lights_export" || name == "light_solve" || name == "lightmaps" ||
+		name == "culling_rebuild" || name == "vis_optimize" || name == "report_file_usage";
+	if (level) {
+		if (::Get_Current_Document () == NULL || ::Get_Scene_Editor () == NULL) {
+			throw ToolErrorClass ("no level is open");
+		}
+		std::string info;
+		if (pathfind && Run_Line ("describe", info, problem) && 
+			 (info.find ("\"pathfind_sectors\":0,") != std::string::npos || info.find ("\"pathfind_sectors\":0}") != std::string::npos)) {
+			throw ToolErrorClass ("the level has no pathfind data (run pathfind_generate first)");
+		}
+	}
+
+	std::vector<std::string> files;
+	if (name == "presets_import" || name == "strings_import" || name == "preset_package_import" || name == "level_import_mix" ||
+		 name == "objects_import" || name == "lights_import" || name == "vis_run_job" || name == "vis_remap_import" ||
+		 name == "string_ids_import" || name == "pathfind_import")
+	{
+		files.push_back (args.Get_String ("path"));
+	}
+	const AJson *paths = (name == "preset_file_import") ? args.Get ("paths") : NULL;
+	for (size_t index = 0; paths != NULL && index < paths->Items.size (); index ++) {
+		files.push_back (paths->Items[index].String);
+	}
+	for (size_t index = 0; index < files.size (); index ++) {
+		std::string path = EditorBatchClass::Resolve_Path (Utf8_To_Ansi (files[index]));
+		if (!files[index].empty () && path.find_first_of ("*?") == std::string::npos && ::GetFileAttributesA (path.c_str ()) == INVALID_FILE_ATTRIBUTES) {
+			throw ToolErrorClass ("there is no file " + files[index]);
+		}
+	}
+	return ;
 }
 
 
@@ -593,6 +814,86 @@ Describe_Request (const AssistantToolCall &call)
 
 
 static std::string
+Kind_Of_Request (const AssistantToolCall &call, bool runs_code, std::string &covers)
+{
+	const std::string &name = call.Name;
+	if (name == "level_save" || name == "level_save_copy" || name == "game_test_setup") {
+		return std::string ();
+	}
+	static const char *code = "compile the mission's scripts, load them into the editor and test levels in the game";
+	if (name == "editor_command") {
+		std::string line = call.Arguments.Get_String ("line");
+		size_t start = line.find_first_not_of (" \t");
+		size_t end = (start == std::string::npos) ? start : line.find_first_of (" \t", start);
+		std::string word = (start == std::string::npos) ? std::string () : line.substr (start, (end == std::string::npos) ? end : end - start);
+		std::transform (word.begin (), word.end (), word.begin (), ::tolower);
+		if (word.empty () || word.find_first_not_of ("abcdefghijklmnopqrstuvwxyz0123456789-") != std::string::npos) {
+			return std::string ();
+		}
+		static const char *each_time[] = { "save", "save-copy", "git-push", "script-load", "game-test-setup" };
+		for (int index = 0; index < (int)(sizeof (each_time) / sizeof (each_time[0])); index ++) {
+			if (word == each_time[index]) {
+				return std::string ();
+			}
+		}
+		if (runs_code) {
+			covers = code;
+			return "run_code";
+		}
+		covers = "run the editor command \"" + word + "\", whatever comes after it";
+		return "command-" + word;
+	}
+	if (runs_code) {
+		covers = code;
+		return "run_code";
+	}
+	if (name == "git_remote") {
+		std::string action = call.Arguments.Get_String ("action");
+		if (action == "push") {
+			return std::string ();
+		}
+		bool by_arguments = false;
+		covers = AssistantMore_Describe (name, call.Arguments, by_arguments);
+		return name + "-" + action;
+	}
+
+	static const char *words[][2] =
+	{
+		{ "level_export", "export game, JSON, pathfind or VIS data to any file, also over an older export" },
+		{ "preset_file_import", "copy files into the mod, also over files that are there (the old ones are kept)" },
+		{ "preset_package_import", "load preset packages into the mod, also over files that are there (the old ones are kept)" },
+		{ "ids_start", "change the first ID for new objects" },
+		{ "string_voice", "change the voice of a string" },
+		{ "harvester_setup", "set up harvesters and generate pathfind data (this can take minutes)" },
+		{ "level_check", "write the level check to any file" },
+		{ "ids_remap", "give new IDs to objects (scripts keep the old IDs; this cannot be undone)" },
+		{ "string_add", "add strings to the strings database" },
+		{ "string_category_add", "add string categories to the strings database" },
+		{ "always_export", "export the always files to any folder" },
+		{ "levels_batch_export", "open and export levels to any folder (this can take minutes)" },
+		{ "asset_checkin", "check files into the asset database" },
+		{ "vis_check", "run the VIS checker, also to add VIS samples (this can take minutes)" },
+	};
+	for (int index = 0; index < (int)(sizeof (words) / sizeof (words[0])); index ++) {
+		if (name == words[index][0]) {
+			covers = words[index][1];
+			return name;
+		}
+	}
+
+	AssistantToolCall any = call;
+	any.Arguments = AJson::Make_Object ();
+	any.Arguments.Set ("path", AJson::Make_String ("any file"));
+	any.ArgumentsText.erase ();
+	covers = Describe_Request (any);
+	while (!covers.empty () && covers[covers.size () - 1] == ' ') {
+		covers.resize (covers.size () - 1);
+	}
+	return name;
+}
+
+
+static std::string
 First_Waypath_Preset (void)
 {
 	AJson found;
@@ -652,12 +953,19 @@ Run_Tool_Body (const AssistantToolCall &call, const ToolInfoStruct &tool, bool c
 {
 	const AJson &args = call.Arguments;
 	const std::string &name = call.Name;
+	if (name == "ask_user") {
+		return Ask_For_The_Ai (args);
+	}
 
 	bool ask = confirm_writes && ((tool.Flags & (TOOL_WRITES_FILES | TOOL_LONG)) != 0);
 	if (name == "presets_save") {
 		ask = false;
 	} else if (name == "level_save" || name == "level_save_copy") {
 		ask = ask && !Is_Plain_Save (args.Get_String ("path"));
+	} else if (name == "mesh_save") {
+		ask = ask && EditorMesh_Save_Replaces (Utf8_To_Ansi (args.Get_String ("file")), Utf8_To_Ansi (args.Get_String ("rename")));
+	} else {
+		ask = ask && !Is_Work_Export (name, args) && !(name == "lightmaps" && args.Get_String ("action", "status") == "status");
 	}
 	if (name == "editor_command") {
 		std::string line = args.Get_String ("line");
@@ -675,7 +983,7 @@ Run_Tool_Body (const AssistantToolCall &call, const ToolInfoStruct &tool, bool c
 				throw ToolErrorClass ("that command is not available to the assistant");
 			}
 		}
-		ask = confirm_writes && !AssistantMore_Only_Reads (line);
+		ask = confirm_writes && !AssistantMore_Only_Reads (line) && !AssistantMore_Only_Undoable (line) && !Is_Work_Export_Line (words);
 		if (words.size () == 1 && ::_stricmp (words[0].c_str (), "save-presets") == 0) {
 			ask = false;
 		} else if (words.size () <= 2 && !words.empty () && (::_stricmp (words[0].c_str (), "save") == 0 || ::_stricmp (words[0].c_str (), "save-copy") == 0)) {
@@ -684,20 +992,28 @@ Run_Tool_Body (const AssistantToolCall &call, const ToolInfoStruct &tool, bool c
 	}
 	bool by_arguments = false;
 	AssistantMore_Describe (name, args, by_arguments);
+	if (by_arguments && (name == "render_view" || name == "level_check")) {
+		by_arguments = !Is_Work_File (args.Get_String ((name == "render_view") ? "path" : "report_path"));
+	}
 	ask = ask || (confirm_writes && by_arguments);
+	if (ask) {
+		Check_Before_Asking (call, tool);
+	}
 
 	std::string code = AssistantMission_Runs_Code (name, args);
 	ask = ask || (!code.empty () && !AssistantMission_Code_Allowed ());
-	if (ask && !Ask_User ("The assistant wants to " + (code.empty () ? Describe_Request (call) : code) + ".\n\nAllow it?")) {
+	std::string covers;
+	std::string kind = ask ? Kind_Of_Request (call, !code.empty (), covers) : std::string ();
+	bool allowed = ask && Can_Ask () && AssistantSettingsClass::Is_Always_Allowed (kind);
+	if (ask && !allowed && !Ask_User ("The assistant wants to " + (code.empty () ? Describe_Request (call) : code) + ".\n\nAllow it?", kind, covers)) {
 		throw ToolErrorClass ("the user said no to this; ask them what they want instead");
 	}
-	if (!code.empty ()) {
+	if (!code.empty () && !allowed) {
 		AssistantMission_Allow_Code ();
 	}
 
 	if ((tool.Flags & TOOL_REPLACES) != 0) {
-		CLevelEditDoc *doc = ::Get_Current_Document ();
-		if (doc != NULL && doc->IsModified () && !doc->SaveModified ()) {
+		if (!Ask_Save_Changes (::Get_Current_Document ())) {
 			throw ToolErrorClass ("the user cancelled (the open level has unsaved changes)");
 		}
 	}
@@ -1015,7 +1331,8 @@ Run_Tool_Body (const AssistantToolCall &call, const ToolInfoStruct &tool, bool c
 	if (EditorLibrary_Is_Tool (name)) {
 		std::string library_result;
 		std::string library_error;
-		if (!EditorLibrary_Editor_Step (Ask_User, library_result, library_error)) {
+		LibraryTool = name;
+		if (!EditorLibrary_Editor_Step (Ask_About_Library, library_result, library_error)) {
 			throw ToolErrorClass (library_error);
 		}
 		return library_result;
@@ -1108,7 +1425,7 @@ AssistantToolsClass::Describe_All (void)
 		entry.Set ("always_sent", AJson::Make_Bool (!Is_More (Tools[index])));
 		entry.Set ("read_only", AJson::Make_Bool ((Tools[index].Flags & TOOL_READ_ONLY) != 0));
 		std::string name = Tools[index].Name;
-		bool saves = (name == "presets_save" || name == "level_save" || name == "level_save_copy");
+		bool saves = (name == "presets_save" || name == "level_save" || name == "level_save_copy" || name == "mesh_save");
 		entry.Set ("asks_first", AJson::Make_Bool (!saves && (Tools[index].Flags & (TOOL_WRITES_FILES | TOOL_LONG)) != 0));
 		list.Add (entry);
 	}
@@ -1131,6 +1448,7 @@ AssistantToolsClass::Run (const AssistantToolCall &call, bool confirm_writes, As
 	result.CallId = call.Id;
 	result.IsError = false;
 	result.Undoable = false;
+	result.Question = AssistantQuestion ();
 
 	const ToolInfoStruct *tool = Find_Tool (call.Name);
 	if (tool == NULL) {
@@ -1154,13 +1472,23 @@ AssistantToolsClass::Run (const AssistantToolCall &call, bool confirm_writes, As
 	}
 
 	EditorToolRunClass::Clear_Notes ();
+	AssistantToolResult *outer = RunningResult;
+	RunningResult = &result;
 	try {
 		result.Text = (call.Name == "more_tools") ? Describe_More (call.Arguments) : Run_Tool_Body (call, *tool, confirm_writes, result);
 		result.Undoable = ((tool->Flags & TOOL_UNDOABLE) != 0);
+		std::string action = (call.Name == "objects_batch") ? call.Arguments.Get_String ("action") : std::string ();
+		if (action == "list" || action == "select" || (call.Name == "objects_check" && !call.Arguments.Get_Bool ("fix"))) {
+			result.Undoable = false;
+		}
 	} catch (const ToolErrorClass &error) {
 		result.IsError = true;
 		result.Text = error.Text;
+	} catch (const WaitForAnswerClass &) {
+		RunningResult = outer;
+		return ;
 	}
+	RunningResult = outer;
 	const std::vector<std::string> &notes = EditorToolRunClass::Get_Notes ();
 	for (size_t note = 0; note < notes.size (); note ++) {
 		std::string text = Ansi_To_Utf8 (notes[note]);
@@ -1194,8 +1522,9 @@ AssistantToolsClass::System_Prompt (void)
 		"- Objects are made from presets (templates such as buildings, vehicles, spawners, sounds, zones). Find a "
 		"preset with presets_list before placing it; never guess a preset name.\n"
 		"- Object edits (place, move, set position, rename, comment, delete, drop) can be undone with Ctrl+Z; preset "
-		"changes with preset_undo. Exporting and generating pathfind or VIS write files or take time, so only "
-		"do them when the user asks. Saving asks no question: save the presets (presets_save) when your changes to permanent "
+		"changes with preset_undo. None of these ask the user anything. Exporting and generating pathfind or VIS write files or take time, so only "
+		"do them when the user asks; exports into your own work folder ask nothing. Generate pathfind and run the VIS checker once, on the "
+		"finished map, not after each change. Saving asks no question: save the presets (presets_save) when your changes to permanent "
 		"presets are done, and the level (level_save) when the user asks for it.\n"
 		"- You can make presets (preset_create), rename and delete them, and change their settings. A preset's model is its "
 		"physics setting phys.ModelName, a path in the mod such as Imported\\\\tank.w3d, or just the name of a game model. "
@@ -1210,6 +1539,12 @@ AssistantToolsClass::System_Prompt (void)
 		"when you have the file but do not know what it is, use library_check_files. To update an installed package: library_updates, then "
 		"library_update_plan, tell the user what changes and ask about each item in needs_an_answer, then library_update_apply.\n"
 		"- To place things on the ground, place them a little above the surface and use objects_drop.\n"
+		"- For many objects, such as a forest, use one objects_scatter, objects_batch or objects_check call that says which objects by preset "
+		"or area. Do not write out lists of IDs, do not place or move them one by one, and do not write scripts that work out positions. "
+		"After a terrain edit, objects_check with fix=true puts what stands there back on the ground.\n"
+		"- When you cannot go on without a decision of the user, ask with ask_user: the user clicks one of your choices. Do not "
+		"write such a question in a reply. Ask only what you would have asked anyway, one question at a time, never whether you may "
+		"use a tool: the editor asks that itself where it is needed.\n"
 		"- more_tools names further tools, for example for the sky and light, buildings' points, harvesters, groups, IDs and VIS. Use them "
 		"rather than editor_command.\n"
 		"- object_footprint gives a building's or model's outline, corners, size, doors and front (entrance) direction "

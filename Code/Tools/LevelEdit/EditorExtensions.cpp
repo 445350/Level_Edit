@@ -8,6 +8,7 @@
 #include "editormeshcommands.h"
 #include "editorextensions.h"
 #include "editorlevelcheck.h"
+#include "editorlightmap.h"
 #include "editorfind.h"
 #include "editorsafety.h"
 #include "editorrecovery.h"
@@ -1320,6 +1321,10 @@ Editor_Extensions_On_Command (UINT id)
 			break;
 		}
 
+		case IDM_EX_BAKE_LIGHTMAPS:
+			EditorLightmap_Show_Window ();
+			break;
+
 		default:
 			if (!EditorCollabClass::On_Command (id) && !EditorMesh_On_Command (id)) {
 				Editor_Features_On_Command (id);
@@ -1358,6 +1363,10 @@ Editor_Extensions_On_Update_Command (CCmdUI *cmd_ui)
 
 		case IDM_EX_AUTOSAVE_NOW:
 			cmd_ui->Enable ((Has_Level () && ::Get_Current_Document ()->IsModified ()) || PresetMgrClass::Are_Presets_Dirty ());
+			break;
+
+		case IDM_EX_BAKE_LIGHTMAPS:
+			cmd_ui->Enable (NodeMgrClass::Get_First () != NULL);
 			break;
 
 		default:

@@ -449,6 +449,7 @@ BEGIN
         MENUITEM "E&xport...",                  IDM_EXPORT_LIGHTS
         MENUITEM SEPARATOR
         MENUITEM "Compute Vertex Solve",        IDM_COMPUTE_VERTEX_SOLVE
+        MENUITEM "Bake &Lightmaps...",          IDM_EX_BAKE_LIGHTMAPS
     END
     POPUP "&Sounds"
     BEGIN
@@ -728,6 +729,7 @@ BEGIN
         MENUITEM "E&xport...",                  IDM_EXPORT_LIGHTS
         MENUITEM SEPARATOR
         MENUITEM "Compute Vertex Solve",        IDM_COMPUTE_VERTEX_SOLVE
+        MENUITEM "Bake &Lightmaps...",          IDM_EX_BAKE_LIGHTMAPS
     END
     POPUP "&Sounds"
     BEGIN

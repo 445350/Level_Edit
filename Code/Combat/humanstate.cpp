@@ -560,6 +560,9 @@ void	HumanStateClass::Start_Scripted_Animation( const char * anim_name, bool ble
 		return;
 	}
 
+	if ( AnimControl == NULL ) {
+		return;
+	}
 
 	Set_State( ANIMATION );
 

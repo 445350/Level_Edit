@@ -30,7 +30,7 @@
 #include "conversationpage.h"
 #include "mainfrm.h"
 #include "heightfieldpage.h"
-#include "assistantpage.h"
+#include "AssistantTabs.h"
 #include "uiscale.h"
 #include "leveleditview.h"
 
@@ -476,7 +476,27 @@ MainDialogBarClass::Attach_To_Assistant (const std::vector<std::wstring> &paths)
 	LRESULT result = 0;
 	m_TabCtrl.SetCurSel (TAB_ASSISTANT);
 	OnSelchangeLibraryTab (NULL, &result);
-	((AssistantPageClass *)m_pTabs[TAB_ASSISTANT])->Add_Files (paths);
+	((AssistantTabsClass *)m_pTabs[TAB_ASSISTANT])->Add_Files (paths);
+	return ;
+}
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////////////////
+void
+MainDialogBarClass::Mark_Assistant (bool question)
+{
+	TC_ITEM tab_info = { 0 };
+	tab_info.mask		= TCIF_TEXT;
+	tab_info.pszText	= question ? "Assistant (?)" : "Assistant";
+	m_TabCtrl.SetItem (TAB_ASSISTANT, &tab_info);
+
+	m_TabCtrl.UpdateWindow ();
+	if (m_pTabs[m_iCurrentTab] != NULL) {
+		m_pTabs[m_iCurrentTab]->RedrawWindow (NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+	}
 	return ;
 }
 
@@ -541,7 +561,7 @@ MainDialogBarClass::Initialize (void)
 	tab_info.pszText	= "Assistant";
 	m_TabCtrl.InsertItem (TAB_ASSISTANT, &tab_info);
 
-	m_pTabs[TAB_ASSISTANT] = new AssistantPageClass (this);
+	m_pTabs[TAB_ASSISTANT] = new AssistantTabsClass (this);
 	Write_ProcMap_Batch_Trace ("assistant page");
 
 	//

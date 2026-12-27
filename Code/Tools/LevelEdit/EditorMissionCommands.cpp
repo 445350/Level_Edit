@@ -5,6 +5,7 @@
 #include "stdafx.h"
 #include "editorundosteps.h"
 #include "editormissioncommands.h"
+#include "EditorCinematics.h"
 #include "editorbatch.h"
 #include "editorcommands.h"
 #include "AssistantNet.h"
@@ -1319,5 +1320,9 @@ EditorMission_Run_Command (const std::vector<std::string> &tokens, std::string &
 		return EditorMission_Search_Files (Join (tokens, kit ? 2 : 1), kit, result, error);
 	}
 
+	bool ok = EditorCinematics_Run_Command (tokens, result, error, handled);
+	if (handled) {
+		return ok;
+	}
 	return EditorGameTest_Run_Command (tokens, result, error, handled);
 }

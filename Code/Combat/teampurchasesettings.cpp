@@ -174,9 +174,8 @@ TeamPurchaseSettingsDefClass::TeamPurchaseSettingsDefClass (void)	:
 TeamPurchaseSettingsDefClass::~TeamPurchaseSettingsDefClass (void)
 {
 	//
-	//	Remove this entry from the static array
 	//
-	if ((unsigned)Team < TEAM_COUNT) {
+	if ((unsigned)Team < TEAM_COUNT && DefinitionArray[Team] == this) {
 		DefinitionArray[Team] = NULL;
 	}
 

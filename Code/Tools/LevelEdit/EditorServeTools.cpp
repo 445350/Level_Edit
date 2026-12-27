@@ -9,11 +9,14 @@
 #include "editorterraincommands.h"
 #include "editormeshcommands.h"
 #include "editormiximport.h"
+#include "editorbulk.h"
 #include "EditorLibrary.h"
 #include "editormissioncommands.h"
 #include "editorbatch.h"
+#include "editorlightmap.h"
 #include "editorcommands.h"
 #include "editorsafety.h"
+#include "damagezonenode.h"
 #include "editorlevelfile.h"
 #include "editorsaveload.h"
 #include "leveledit.h"
@@ -2026,9 +2029,17 @@ Run_More_Commands (const std::vector<std::string> &tokens, std::string &result, 
 	if (handled) {
 		return import_ok;
 	}
+	bool bulk_ok = EditorBulk_Run_Command (tokens, result, error, handled);
+	if (handled) {
+		return bulk_ok;
+	}
 	bool terrain_ok = EditorTerrain_Run_Command (tokens, result, error, handled);
 	if (handled) {
 		return terrain_ok;
+	}
+	bool lightmap_ok = EditorLightmap_Run_Command (tokens, result, error, handled);
+	if (handled) {
+		return lightmap_ok;
 	}
 	return EditorMesh_Run_Command (tokens, result, error, handled);
 }
@@ -2188,8 +2199,9 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 			return false;
 		}
 		NodeClass *node = Find_Node (tokens[1]);
-		if (node == NULL || node->Get_Type () != NODE_TYPE_ZONE) {
-			error = "no zone with ID or name " + tokens[1];
+		bool damage_zone = (node != NULL && node->Get_Type () == NODE_TYPE_DAMAGE_ZONE);
+		if (node == NULL || (node->Get_Type () != NODE_TYPE_ZONE && !damage_zone)) {
+			error = "no script zone or damage zone with ID or name " + tokens[1];
 			return false;
 		}
 		if (size.X <= 0 || size.Y <= 0 || size.Z <= 0) {
@@ -2199,9 +2211,15 @@ EditorServeTools_Run_Command (const std::vector<std::string> &tokens, std::strin
 		NODE_LIST undo_nodes;
 		undo_nodes.Add (node);
 		scene->Get_Undo_Mgr ().Begin_Operation (OPERATION_RESIZE, undo_nodes);
-		((ZoneNodeClass *)node)->Set_Size (size);
+		Box3DClass *box = NULL;
+		if (damage_zone) {
+			((DamageZoneNodeClass *)node)->Set_Size (size);
+			box = ((DamageZoneNodeClass *)node)->Get_Box ();
+		} else {
+			((ZoneNodeClass *)node)->Set_Size (size);
+			box = ((ZoneNodeClass *)node)->Get_Box ();
+		}
 		::Set_Modified (true);
-		Box3DClass *box = ((ZoneNodeClass *)node)->Get_Box ();
 		JsonWriterClass json;
 		json.Begin_Object ();
 		json.Unsigned ("id", node->Get_ID ());

@@ -479,6 +479,12 @@ void	SoldierGameObj::Copy_Settings( const SoldierGameObjDef & definition )
 	Peek_Physical_Object ()->Set_Collision_Group( SOLDIER_COLLISION_GROUP );
 
 	Prepare_Speech_Framework ();
+
+	//
+	//
+	if ( !definition.Animation.Is_Empty() ) {
+		Set_Animation( definition.Animation );
+	}
 	return ;
 }
 

@@ -258,6 +258,7 @@ IDS = {"type": "array", "items": {"type": ["integer", "string"]}, "minItems": 1,
 NUM = {"type": "number"}
 ID = {"type": ["integer", "string"], "description": "Node ID or name"}
 LOOK_IN = {"type": "string", "enum": ["names", "scripts", "models", "comments", "all"]}
+TIME = {"type": ["number", "string"]}
 PAIR = {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}
 PATH = {"type": "string", "description": "File path. A relative path is relative to the open level's folder "
         "(or, with no level open, the server's work folder); level_open also looks in the mod package's "
@@ -714,6 +715,75 @@ class Tools:
           schema({"id": ID, "script": {"type": ["integer", "string"]}}, ["id", "script"]), destructive=True)
     def object_remove_script(self, args, ctx):
         return self.run("remove-script %s %s" % (quote_token(args["id"]), quote_token(args["script"])), ctx)
+
+    @staticmethod
+    def settings(args, leave_out=()):
+        """The arguments as name=value words, as the scatter and bulk- commands take them."""
+        def flat(value, name):
+            if isinstance(value, list):
+                return ",".join(flat(item, name) for item in value)
+            return number(value, name)
+
+        words = []
+        for name, value in args.items():
+            if name in leave_out:
+                continue
+            key = {"presets": "preset", "types": "type"}.get(name, name)
+            if name in ("presets", "types", "ids", "on", "avoid"):
+                words += [quote_token("%s=%s" % (key, item)) for item in (value if isinstance(value, list) else [value])]
+            elif isinstance(value, bool):
+                words.append("%s=%s" % (key, "true" if value else "false"))
+            elif isinstance(value, str):
+                words.append(quote_token("%s=%s" % (key, value)))
+            else:
+                words.append("%s=%s" % (key, flat(value, name)))
+        return "".join(" " + word for word in words)
+
+    BOOL = {"type": "boolean"}
+    COUNT = {"type": "integer", "minimum": 0}
+    NAMES = {"type": "array", "items": {"type": ["string", "integer"]}, "minItems": 1}
+    LIST = {"type": "array", "items": {"type": "string"}, "minItems": 1}
+    ONTO = {"type": "string", "enum": ["ground", "anything"]}
+    AREA = {"box": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x1,y1,x2,y2]"},
+            "circle": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x,y,radius]"},
+            "polygon": {"type": "array", "items": PAIR, "minItems": 3, "description": "[[x,y],...]"},
+            "z": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[lowest,highest]"}}
+    WHICH = dict(AREA, presets=NAMES, types=LIST, ids=NAMES, selected=BOOL, all=BOOL)
+
+    @tool("objects_scatter", "Place many objects on the ground at once: trees, rocks, props. presets are taken in turn at random "
+          "(weights: one number for each), count of them inside box, circle or polygon, at random headings (or heading), at least "
+          "spacing metres apart (default 2) and clear metres from the boxes of other objects (default 0.5). They go on the first "
+          "ground from above; what stands on it is not ground, but buildings that are part of the terrain model are: leave those out "
+          "with avoid, or name the ground with on. Both take names of terrain meshes, * for any text (on_parts in the answer shows "
+          "the names). z keeps them between two heights, for example above the water; max_slope in degrees (default 45); offset "
+          "lowers (below 0) or lifts them; align tilts them with the ground. The same seed gives the same places. One undo step for all.",
+          schema(dict(AREA, presets=NAMES, count={"type": "integer", "minimum": 1}, weights={"type": "array", "items": NUM},
+                      spacing=NUM, clear=NUM, max_slope=NUM, on=LIST, avoid=LIST, heading=NUM, offset=NUM, align=BOOL, seed=COUNT),
+                 ["presets", "count"]))
+    def objects_scatter(self, args, ctx):
+        return self.run("scatter" + self.settings(args), ctx)
+
+    @tool("objects_batch", "Do one thing to many objects without listing them. Which ones: presets (names, or masks such as palm*), "
+          "types (tile, object, spawner, ...), box, circle, polygon or z (where they stand), ids (also ranges such as \"1200-1450\"), "
+          "selected, or all=true; an object has to fit everything you give. action: list (how many, of which presets, IDs; limit adds "
+          "that many positions), select, delete, move (dx, dy, dz; drop=true puts them on the ground after it), drop (onto the ground, "
+          "up or down; other objects are not ground unless onto=anything), turn (heading, or a random one each). For drop: offset "
+          "lowers or lifts, align tilts with the ground, and the ground is looked for from up metres above each object (default 50; "
+          "use 1 under a roof or in a tunnel). One undo step for each call.",
+          schema(dict(WHICH, action={"type": "string", "enum": ["list", "select", "delete", "move", "drop", "turn"]}, dx=NUM, dy=NUM,
+                      dz=NUM, drop=BOOL, offset=NUM, align=BOOL, up=NUM, onto=ONTO, heading=NUM, seed=COUNT, limit=COUNT), ["action"]),
+          destructive=True)
+    def objects_batch(self, args, ctx):
+        if args["action"] not in ("list", "select", "delete", "move", "drop", "turn"):
+            raise ToolError("action must be list, select, delete, move, drop or turn")
+        return self.run("bulk-%s%s" % (args["action"], self.settings(args, ("action",))), ctx)
+
+    @tool("objects_check", "Check whether objects stand on the ground: how many float, are buried or have no ground below, and the "
+          "worst ones. Which objects: as in objects_batch. tolerance in metres (default 0.5); spacing also lists pairs closer than "
+          "that; fix=true puts the wrong ones on the ground (one undo step). Use it after terrain edits, instead of pictures.",
+          schema(dict(WHICH, tolerance=NUM, spacing=NUM, offset=NUM, up=NUM, onto=ONTO, fix=BOOL, limit=COUNT)))
+    def objects_check(self, args, ctx):
+        return self.run("bulk-check" + self.settings(args), ctx)
 
     @tool("objects_duplicate", "Copy objects (with their scripts and settings), offset by dx dy dz. "
           "Returns the new IDs. Undoable.",
@@ -1207,6 +1277,22 @@ class Tools:
             command += " filtering"
         self.run(command, ctx, timeout=24 * 3600)
         return {"solved": True}
+
+    @tool("lightmaps", "The terrain models' lightmaps (Lighting > Bake Lightmaps): soft shadows and light pools in textures, "
+          "better than light_solve. status lists every terrain model and whether its bake is out of date; bake makes them from "
+          "the level's lights, sun and ambient light and saves the models; remove takes them off again. replace: also those "
+          "that came with a terrain. Not for heightfields. Bake after the lights are final.",
+          schema({"action": {"type": "string", "enum": ["status", "bake", "remove"]},
+                  "quality": {"type": "string", "enum": ["draft", "normal", "high"]}, "replace": {"type": "boolean"}}),
+          destructive=True, long_running=True)
+    def lightmaps(self, args, ctx):
+        action = args.get("action", "status")
+        command = "lightmaps-" + action
+        if action == "bake":
+            command += " quality=" + args.get("quality", "normal")
+            if args.get("replace"):
+                command += " replace=true"
+        return self.run(command, ctx, timeout=24 * 3600)
 
     @tool("lights_export", "Export the level's lights to a .wlt file.", schema({"path": PATH}, ["path"]))
     def lights_export(self, args, ctx):
@@ -1760,6 +1846,40 @@ class Tools:
             except UnicodeEncodeError as error:
                 raise ToolError("the file can only hold Latin-1 text: %s" % error)
         return self.run_with_files("mission-file-%s %s" % (action, name), texts, ctx)
+
+    @tool("fixed_camera_create", "Make a cinematic with a camera that stands still, for every player who is in the "
+          "game: makes the camera, its cinematic <name>.txt and the object that starts it at the start of the map, and "
+          "puts the files on the include list. Without position, heading_deg or tilt_deg (down is positive) it takes "
+          "them from the editor's own view. start (default 5) and length (default 10): seconds after the start of the "
+          "map. The same name again changes the camera. Needs TT 4.x scripts in the game.",
+          schema({"name": {"type": "string", "description": "at most 11 letters, digits, _ and -"}, "position": VEC,
+                  "heading_deg": {"type": "number"}, "tilt_deg": {"type": "number", "minimum": -89, "maximum": 89},
+                  "start": {"type": "number", "minimum": 0}, "length": {"type": "number", "minimum": 0.5}}, ["name"]))
+    def fixed_camera_create(self, args, ctx):
+        position = args.get("position")
+        words = [number(value, "position") for value in position] if position else ["-"] * 3
+        words += [number(args[key], key) if key in args else "-" for key in ("heading_deg", "tilt_deg", "start", "length")]
+        return self.run("fixed-camera %s %s" % (quote_token(args["name"]), " ".join(words)), ctx)
+
+    @tool("cinematic_music", "Play chosen parts of music during a cinematic (a .txt, for example one from "
+          "fixed_camera_create), for every player. Each part plays from..to of file, starting at 'at'. 'at' counts "
+          "from the start of the cinematic (the start of the map for one from fixed_camera_create), NOT from when its "
+          "camera comes on: never add the camera's start to it. Times are seconds or \"m:ss\". The parts are cut out "
+          "of the .mp3 or .wav into the mod. file: a full path, a path in the mod, or the name of one of "
+          "the game's own tracks. parts replaces all of the cinematic's earlier parts; [] takes the music off; without "
+          "parts it shows them. The map's own music does not come back by itself.",
+          schema({"name": {"type": "string"}, "parts": {"type": "array", "maxItems": 20, "items": schema(
+              {"file": {"type": "string"}, "at": TIME, "from": TIME, "to": TIME, "fade_in": TIME},
+              ["file", "at", "from", "to"])}}, ["name"]))
+    def cinematic_music(self, args, ctx):
+        command = "cinematic-music " + quote_token(args["name"])
+        parts = args.get("parts")
+        if parts is not None and not parts:
+            command += " none"
+        for part in parts or []:
+            for key in ("at", "from", "to", "fade_in", "file"):
+                command += " " + quote_token(part.get(key, 0))
+        return self.run(command, ctx)
 
     def run_with_files(self, command, texts, ctx, timeout=None):
         """Runs a command whose last arguments are files that hold these texts."""

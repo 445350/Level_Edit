@@ -648,7 +648,9 @@ RaveshawBossGameObjClass::Init (const RaveshawBossGameObjDefClass &definition)
 	//
 	//	Determine which state to do...
 	//
+#ifndef PARAM_EDITING_ON
 	Determine_New_Overall_State ();
+#endif
 	Get_Human_State ()->Set_Human_Anim_Override ("Raveshaw Boss Override");
 	return ;
 }

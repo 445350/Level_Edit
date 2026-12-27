@@ -514,7 +514,15 @@ void StaticAABTreeCullClass::Collect_Non_Occluders
 }
 
 #if WWPARALLEL_EDITOR_THREADS
-static std::mutex _VisAnimRenderMutex;
+enum { VIS_RENDER_LOCKS = 1024 };
+static std::mutex _VisAnimRenderMutexes[VIS_RENDER_LOCKS];
+
+static std::mutex & Vis_Render_Lock(const StaticPhysClass * obj)
+{
+	size_t value = (size_t)obj;
+	return _VisAnimRenderMutexes[((value >> 4) ^ (value >> 14)) % VIS_RENDER_LOCKS];
+}
+
 static std::unordered_set<StaticPhysClass *> _VisRenderLocks;
 #endif
 
@@ -537,7 +545,7 @@ void StaticAABTreeCullClass::Vis_Render_Object(StaticPhysClass * obj,VisRenderCo
 #if WWPARALLEL_EDITOR_THREADS
 	if (	WWParallel::In_Parallel() &&
 			((obj->As_StaticAnimPhysClass() != NULL) || (_VisRenderLocks.count(obj) != 0))) {
-		std::lock_guard<std::mutex> lock(_VisAnimRenderMutex);
+		std::lock_guard<std::mutex> lock(Vis_Render_Lock(obj));
 		obj->Vis_Render(context);
 		return;
 	}

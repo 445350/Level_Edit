@@ -883,6 +883,12 @@ void
 TerrainNodeClass::Reload (void)
 {
 	NodeClass::Reload ();
+
+	//
+	//
+	if (In_Scene () && ::Get_Scene_Editor () != NULL) {
+		::Get_Scene_Editor ()->Update_Culling_System_Bounding_Boxes ();
+	}
 	return ;
 }
 

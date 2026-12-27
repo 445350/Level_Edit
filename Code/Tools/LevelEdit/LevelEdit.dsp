@@ -322,6 +322,14 @@ SOURCE=.\EditorMixImport.cpp
 # End Source File
 # Begin Source File
 
+SOURCE=.\EditorBulk.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorWork.cpp
+# End Source File
+# Begin Source File
+
 SOURCE=.\EditorUpdate.cpp
 # End Source File
 # Begin Source File
@@ -355,6 +363,14 @@ SOURCE=.\EditorTextures.cpp
 # Begin Source File
 
 SOURCE=.\AssistantChats.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\AssistantQuestion.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\AssistantTabs.cpp
 # End Source File
 # Begin Source File
 
@@ -415,6 +431,22 @@ SOURCE=.\ExportReport.cpp
 # Begin Source File
 
 SOURCE=.\HeightfieldUndo.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorLightmap.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\CinematicFiles.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorCinematics.cpp
+# End Source File
+# Begin Source File
+
+SOURCE=.\LightmapBake.cpp
 # End Source File
 # Begin Source File
 
@@ -1320,6 +1352,14 @@ SOURCE=.\AssistantChats.h
 # End Source File
 # Begin Source File
 
+SOURCE=.\AssistantQuestion.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\AssistantTabs.h
+# End Source File
+# Begin Source File
+
 SOURCE=.\AssistantMoreTools.h
 # End Source File
 # Begin Source File
@@ -1373,6 +1413,30 @@ SOURCE=.\ExportReport.h
 # Begin Source File
 
 SOURCE=.\HeightfieldUndo.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorLightmap.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\CinematicFiles.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorCinematics.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorBulk.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\EditorWork.h
+# End Source File
+# Begin Source File
+
+SOURCE=.\LightmapBake.h
 # End Source File
 # Begin Source File
 

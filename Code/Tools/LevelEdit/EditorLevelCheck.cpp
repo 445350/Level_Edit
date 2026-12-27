@@ -5,6 +5,7 @@
 #include "stdafx.h"
 #include "editorlevelcheck.h"
 #include "editorextensions.h"
+#include "editorlightmap.h"
 #include "editorpresetcommands.h"
 #include "leveledit.h"
 #include "leveleditdoc.h"
@@ -879,6 +880,10 @@ Editor_Level_Check_For_Game (std::vector<LevelProblemStruct> &problems)
 	LevelFilesStruct files;
 	Collect (level);
 	Check_Vis (problems);
+	std::string old_lightmaps = EditorLightmap_Out_Of_Date ();
+	if (!old_lightmaps.empty ()) {
+		Add (problems, LevelProblemStruct::WARNING_LEVEL, NULL, "old_lightmaps", old_lightmaps);
+	}
 	Check_Files (level, problems, files);
 	Check_Scripts (level, problems, files);
 	Check_Starts (level, problems);

@@ -19,7 +19,7 @@ class ExportReportClass;
 void	Export_Find_Files (EditorMixFileCreator &files, const std::vector<std::string> &also_needed,
 			LPCTSTR export_path, LPCTSTR temp_folder, ExportReportClass &report);
 
-void	Export_Compress_Textures (EditorMixFileCreator &files, LPCTSTR temp_folder, ExportReportClass &report);
+void	Export_Compress_Textures (EditorMixFileCreator &files, LPCTSTR temp_folder, ExportReportClass &report, bool lightmaps_only);
 
 bool	Export_Game_Has (const std::string &name);
 

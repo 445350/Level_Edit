@@ -31,6 +31,7 @@
 #include "phys.h"
 #include "rendobj.h"
 #include "editorsafety.h"
+#include "editorwork.h"
 #include <stdio.h>
 #include <math.h>
 #include <deque>
@@ -875,6 +876,35 @@ Preset_Class_Name (uint32 class_id)
 }
 
 
+static CString
+Time_Left (DWORD start, float fraction)
+{
+	CString text;
+	DWORD spent = ::GetTickCount () - start;
+	if (spent > 3000 && fraction > 0.01F) {
+		int seconds = (int)(spent * (1.0F - fraction) / fraction / 1000.0F);
+		if (seconds >= 90) {
+			text.Format (", about %d minutes left", (seconds + 30) / 60);
+		} else {
+			text.Format (", about %d seconds left", ((seconds + 9) / 10) * 10);
+		}
+	}
+	return text;
+}
+
+
+static int
+Next_Step_Size (int size, DWORD ms)
+{
+	if (ms < 125) {
+		size *= 2;
+	} else if (ms > 375) {
+		size /= 2;
+	}
+	return (size < 16) ? 16 : ((size > 1024) ? 1024 : size);
+}
+
+
 static bool
 Run_Vis_Check (float spacing, bool fix, int rows, std::string &result, std::string &error)
 {
@@ -891,9 +921,18 @@ Run_Vis_Check (float spacing, bool fix, int rows, std::string &result, std::stri
 	DWORD start = ::GetTickCount ();
 	VisCheckRunClass run;
 	run.Init (poses, 0);
-	while (!run.Is_Done () && !EditorJobsClass::Cancel_Requested ()) {
-		run.Step (256);
-		EditorJobsClass::Progress ("vis check", (float)run.Get_Done () / (float)run.Get_Total ());
+	EditorWorkClass work ("VIS check");
+	int step_size = 32;
+	bool wanted = true;
+	while (!run.Is_Done () && wanted && !EditorJobsClass::Cancel_Requested ()) {
+		DWORD step_start = ::GetTickCount ();
+		run.Step (step_size);
+		step_size = Next_Step_Size (step_size, ::GetTickCount () - step_start);
+		float fraction = (float)run.Get_Done () / (float)run.Get_Total ();
+		EditorJobsClass::Progress ("vis check", fraction);
+		CString text;
+		text.Format ("Checked %d of %d camera positions, %d of them miss something%s.", run.Get_Done (), run.Get_Total (), run.BadPoses, (LPCTSTR)Time_Left (start, fraction));
+		wanted = work.Step (text, fraction);
 	}
 	DWORD check_ms = ::GetTickCount () - start;
 	bool cancelled = !run.Is_Done ();
@@ -985,9 +1024,15 @@ Run_Vis_Check (float spacing, bool fix, int rows, std::string &result, std::stri
 		fixer.Init (run);
 		int total = fixer.Get_Remaining ();
 		bool done = false;
-		while (!done && !EditorJobsClass::Cancel_Requested ()) {
-			done = fixer.Step (256);
-			EditorJobsClass::Progress ("vis fix", (total > 0) ? (float)(total - fixer.Get_Remaining ()) / (float)total : 1.0F);
+		while (!done && wanted && !EditorJobsClass::Cancel_Requested ()) {
+			DWORD step_start = ::GetTickCount ();
+			done = fixer.Step (step_size);
+			step_size = Next_Step_Size (step_size, ::GetTickCount () - step_start);
+			float fraction = (total > 0) ? (float)(total - fixer.Get_Remaining ()) / (float)total : 1.0F;
+			EditorJobsClass::Progress ("vis fix", fraction);
+			CString text;
+			text.Format ("Adding VIS samples: %d of %d camera positions left%s.", fixer.Get_Remaining (), total, (LPCTSTR)Time_Left (fix_start, fraction));
+			wanted = work.Step (text, fraction);
 		}
 		if (!fixer.Added.empty ()) {
 			::Set_Modified (true);

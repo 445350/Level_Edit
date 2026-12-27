@@ -589,7 +589,21 @@ public:
 		d->CachedBoundingSphere = s->CachedBoundingSphere;
 		d->Validate_Cached_Bounding_Volumes();
 	}
+	static void Forget_Bounds(AABoxRenderObjClass * box)
+	{
+		static_cast<RenderBoxBoundsAccessClass *>(box)->Invalidate_Cached_Bounding_Volumes();
+	}
 };
+
+void DynamicAABTreeCullClass::Prepare_Trial_Render_Box(AABoxRenderObjClass * box)
+{
+	RenderBoxBoundsAccessClass::Forget_Bounds(box);
+}
+
+bool DynamicAABTreeCullClass::Was_Trial_Box_Rendered(const AABoxRenderObjClass * box)
+{
+	return RenderBoxBoundsAccessClass::Bounds_Valid(box);
+}
 
 bool DynamicAABTreeCullClass::Prepare_Thread_Render_Box(AABoxRenderObjClass * box)
 {

@@ -195,9 +195,10 @@ PurchaseSettingsDefClass::PurchaseSettingsDefClass (void)	:
 PurchaseSettingsDefClass::~PurchaseSettingsDefClass (void)
 {
 	//
-	//	Remove this entry from the static array
 	//
-	if (static_cast<unsigned>(Type) < TYPE_COUNT && static_cast<unsigned>(Team) < TEAM_COUNT) {
+	if (static_cast<unsigned>(Type) < TYPE_COUNT && static_cast<unsigned>(Team) < TEAM_COUNT &&
+		 DefinitionArray[Type][Team] == this)
+	{
 		DefinitionArray[Type][Team] = NULL;
 	}
 	return ;

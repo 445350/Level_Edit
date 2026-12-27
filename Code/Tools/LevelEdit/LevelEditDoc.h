@@ -215,7 +215,10 @@ protected:
 		//
 		bool								Save_Level_File (const char *full_path, bool for_game = true);
 		bool								Has_Level_File (void);
+	public:
 		virtual BOOL						DoFileSave (void);
+
+	protected:
 		bool								Pick_Save_Path (CString &save_path);
 
 	private:

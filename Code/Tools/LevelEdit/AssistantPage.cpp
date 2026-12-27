@@ -5,9 +5,13 @@
 #include "uiscale.h"
 #include "AssistantPage.h"
 #include "editorbatch.h"
+#include "editorsafety.h"
+#include "editorwork.h"
 #include "AssistantMissionTools.h"
 #include "EditorLibrary.h"
 #include "leveleditdoc.h"
+#include "AssistantTabs.h"
+#include <afxpriv.h>
 #include "editorpresetcommands.h"
 #include "presetmgr.h"
 #include "utils.h"
@@ -19,6 +23,8 @@
 #include "dialogtemplate.h"
 
 extern bool Is_Unattended_Run (void);
+
+static bool		Test_Has_Answers (const std::string &spec);
 
 using namespace AssistantNet;
 
@@ -58,7 +64,7 @@ enum
 {
 	IDC_S_CONN = 3101, IDC_S_MODEL, IDC_S_FETCH, IDC_S_URL, IDC_S_KEY, IDC_S_FORGET, IDC_S_KEYNOTE,
 	IDC_S_EFFORT, IDC_S_VISION, IDC_S_SSH, IDC_S_SSHLOGIN, IDC_S_SSHPORT, IDC_S_SSHKEY, IDC_S_BROWSE,
-	IDC_S_CONFIRM, IDC_S_STEPS, IDC_S_TEST, IDC_S_RESULT
+	IDC_S_CONFIRM, IDC_S_STEPS, IDC_S_TEST, IDC_S_RESULT, IDC_S_ASK_AGAIN
 };
 
 static const char *EffortChoices[] = { "", "low", "medium", "high", "xhigh", "max" };
@@ -70,7 +76,8 @@ public:
 		:	CDialog (),
 			Settings (settings),
 			Work (settings),
-			Shown (-1)
+			Shown (-1),
+			AskAgain (false)
 	{
 		DialogTemplateClass dlg (Template, DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU, 300, 270, L"Assistant settings");
 		typedef DialogTemplateClass T;
@@ -104,6 +111,7 @@ public:
 			L"Ask before exporting files and before long jobs (pathfind, VIS)");
 		dlg.Add (T::STATIC, SS_LEFT, 7, 213, 110, 8, -1, L"Tool rounds per message:");
 		dlg.Add (T::EDIT, ES_AUTOHSCROLL | ES_NUMBER | WS_BORDER | WS_TABSTOP, 115, 211, 30, 14, IDC_S_STEPS, L"");
+		dlg.Add (T::BUTTON, BS_PUSHBUTTON | WS_TABSTOP, 160, 211, 133, 14, IDC_S_ASK_AGAIN, L"");
 		dlg.Add (T::BUTTON, BS_PUSHBUTTON | WS_TABSTOP, 7, 230, 70, 14, IDC_S_TEST, L"Test connection");
 		dlg.Add (T::STATIC, SS_LEFT, 82, 230, 211, 20, IDC_S_RESULT, L"");
 		dlg.Add (T::BUTTON, BS_DEFPUSHBUTTON | WS_TABSTOP, 189, 250, 50, 14, IDOK, L"OK");
@@ -130,6 +138,7 @@ protected:
 		::CheckDlgButton (m_hWnd, IDC_S_CONFIRM, Work.ConfirmWrites ? BST_CHECKED : BST_UNCHECKED);
 		::SetDlgItemInt (m_hWnd, IDC_S_STEPS, Work.MaxSteps, FALSE);
 		Show_Connection (Work.CurrentIndex);
+		Show_Ask_Again ();
 		return TRUE;
 	}
 
@@ -143,6 +152,10 @@ protected:
 			return TRUE;
 		} else if (id == IDC_S_SSH && code == BN_CLICKED) {
 			Enable_Ssh ();
+			return TRUE;
+		} else if (id == IDC_S_ASK_AGAIN && code == BN_CLICKED) {
+			AskAgain = true;
+			Show_Ask_Again ();
 			return TRUE;
 		} else if (id == IDC_S_FORGET && code == BN_CLICKED) {
 			const std::string &name = Work.Connections[Shown].Id;
@@ -186,6 +199,9 @@ protected:
 			}
 		}
 
+		if (AskAgain) {
+			AssistantSettingsClass::Forget_Always_Allowed ();
+		}
 		Settings = Work;
 		Settings.Save ();
 		CDialog::OnOK ();
@@ -225,6 +241,19 @@ private:
 		::SetWindowTextW (Item (IDC_S_RESULT), L"");
 		Show_Key_Note ();
 		Enable_Ssh ();
+	}
+
+	void Show_Ask_Again (void)
+	{
+		int count = AskAgain ? 0 : AssistantSettingsClass::Count_Always_Allowed ();
+		char text[64] = "Nothing is always allowed";
+		if (AskAgain) {
+			::strcpy (text, "OK makes it ask again");
+		} else if (count > 0) {
+			::sprintf (text, "Forget \"don't ask again\" (%d)", count);
+		}
+		Set_Text_Utf8 (Item (IDC_S_ASK_AGAIN), text);
+		::EnableWindow (Item (IDC_S_ASK_AGAIN), count > 0);
 	}
 
 	void Show_Key_Note (void)
@@ -319,6 +348,7 @@ private:
 	AssistantSettingsClass &				Settings;
 	AssistantSettingsClass					Work;
 	int											Shown;
+	bool											AskAgain;
 	std::map<std::string, std::string>	PendingKeys;
 	std::map<std::string, bool>			ForgetKeys;
 	std::vector<BYTE>							Template;
@@ -341,7 +371,8 @@ enum
 	WM_ASSIST_RUN_TOOL,
 	WM_ASSIST_DONE,
 	WM_ASSIST_PARTIAL,
-	WM_ASSIST_SAVE_FAILED
+	WM_ASSIST_SAVE_FAILED,
+	WM_ASSIST_DROP_QUESTION
 };
 
 struct ToolJobStruct
@@ -358,14 +389,23 @@ BEGIN_MESSAGE_MAP (AssistantPageClass, CDialog)
 END_MESSAGE_MAP ()
 
 
-AssistantPageClass::AssistantPageClass (CWnd *parent_wnd)
+static bool		ToolRuns = false;
+static HANDLE	LibraryTurn = ::CreateMutex (NULL, FALSE, NULL);
+
+
+AssistantPageClass::AssistantPageClass (AssistantTabsClass *tabs, bool first)
 	:	CDialog (),
+		Tabs (tabs),
+		OneOfSeveral (false),
+		Mixed (false),
 		KeepChats (false),
 		SaveFailed (false),
 		Worker (NULL),
 		Busy (0),
 		Closing (0),
 		TurnSteps (25),
+		Answered (::CreateEvent (NULL, FALSE, FALSE, NULL)),
+		QuestionsOff (0),
 		UndoBefore (0),
 		PresetUndoBefore (0),
 		UndoAfter (0),
@@ -374,10 +414,11 @@ AssistantPageClass::AssistantPageClass (CWnd *parent_wnd)
 		TestStarted (0),
 		TestUndoBeforeKeys (0),
 		TestMessage (1),
+		TestQuestions (0),
 		LastKind (0),
 		PartialStart (-1)
 {
-	for (int index = 1; index < __argc - 1; index ++) {
+	for (int index = 1; first && index < __argc - 1; index ++) {
 		if (::lstrcmpiA (__argv[index], "-assistant-test") == 0) {
 			char full[MAX_PATH] = { 0 };
 			::GetFullPathNameA (__argv[index + 1], MAX_PATH, full, NULL);
@@ -386,13 +427,14 @@ AssistantPageClass::AssistantPageClass (CWnd *parent_wnd)
 	}
 	Settings.Load ();
 	DialogTemplateClass dlg (Template, WS_CHILD | DS_CONTROL, 200, 300, L"");
-	CreateIndirect ((LPCDLGTEMPLATE)&Template[0], parent_wnd);
+	CreateIndirect ((LPCDLGTEMPLATE)&Template[0], tabs);
 	return ;
 }
 
 
 AssistantPageClass::~AssistantPageClass (void)
 {
+	::CloseHandle (Answered);
 	return ;
 }
 
@@ -429,6 +471,7 @@ AssistantPageClass::OnInitDialog (void)
 			(HMENU)(INT_PTR)(IDC_A_CHIP + index), instance, NULL);
 		::SendMessage (wnd, WM_SETFONT, (WPARAM)font, FALSE);
 	}
+	Card.Create (this, font);
 	DragAcceptFiles (TRUE);
 	::SendMessage (Control (IDC_A_TRANSCRIPT), EM_SETLIMITTEXT, 0, 0);
 	::SendMessage (Control (IDC_A_INPUT), EM_SETLIMITTEXT, 0, 0);
@@ -440,17 +483,8 @@ AssistantPageClass::OnInitDialog (void)
 		L"editor's own commands; Ctrl+Z or Undo reply takes its changes back.\r\n\r\n"
 		L"To add pictures, Word, PDF or text files, models (.w3d) or sounds, use Attach, drop them here, or paste a screenshot into the message.\r\n\r\n");
 
-	char chats[8] = { 0 };
-	::GetEnvironmentVariableA ("LEVELEDIT_TEST_CHATS", chats, sizeof (chats));
-	KeepChats = ::Is_Hidden_Run () ? (chats[0] == '1') : (TestSpec.empty () && !::Is_Unattended_Run ());
+	KeepChats = Chats_Are_Kept ();
 	Chat.Start_New (Settings.Current ());
-	if (KeepChats) {
-		std::vector<AssistantChatInfo> saved;
-		AssistantChatClass::List_Saved (saved);
-		if (!saved.empty ()) {
-			Open_Chat (saved[0].Id, true);
-		}
-	}
 	Update_Buttons ();
 	Update_Idle_Status ();
 	Layout ();
@@ -459,6 +493,124 @@ AssistantPageClass::OnInitDialog (void)
 		SetTimer (1, 500, NULL);
 	}
 	return TRUE;
+}
+
+
+
+bool
+AssistantPageClass::Chats_Are_Kept (void)
+{
+	if (::Is_Hidden_Run ()) {
+		char chats[8] = { 0 };
+		::GetEnvironmentVariableA ("LEVELEDIT_TEST_CHATS", chats, sizeof (chats));
+		return chats[0] == '1';
+	}
+	for (int index = 1; index < __argc - 1; index ++) {
+		if (::lstrcmpiA (__argv[index], "-assistant-test") == 0) {
+			return false;
+		}
+	}
+	return !::Is_Unattended_Run ();
+}
+
+
+std::string
+AssistantPageClass::Title (void) const
+{
+	const std::string &title = Waiting.Id.empty () ? Chat.Info ().Title : Waiting.Title;
+	return title.empty () ? std::string ("New chat") : title;
+}
+
+
+std::string
+AssistantPageClass::Saved_Chat_Id (void)
+{
+	if (!Waiting.Id.empty ()) {
+		return Waiting.Id;
+	}
+	return Chat.Has_Messages () ? Chat.Info ().Id : std::string ();
+}
+
+
+bool
+AssistantPageClass::Has_Unsent (void)
+{
+	return !Attachments.empty () || !Trim (Get_Text_Utf8 (Control (IDC_A_INPUT))).empty ();
+}
+
+
+void
+AssistantPageClass::Open_Later (const AssistantChatInfo &chat, bool one_of_several)
+{
+	Waiting = chat;
+	OneOfSeveral = one_of_several;
+	return ;
+}
+
+
+void
+AssistantPageClass::Load_Waiting_Chat (void)
+{
+	if (!Waiting.Id.empty ()) {
+		std::string id = Waiting.Id;
+		Waiting.Id.erase ();
+		Open_Chat (id, true);
+	}
+	return ;
+}
+
+
+void
+AssistantPageClass::Reload_Settings (void)
+{
+	std::string id = Settings.Current ().Id;
+	Settings.Load ();
+	for (size_t index = 0; index < Settings.Connections.size (); index ++) {
+		if (Settings.Connections[index].Id == id) {
+			Settings.CurrentIndex = (int)index;
+		}
+	}
+	Fill_Connections ();
+	::CheckDlgButton (m_hWnd, IDC_A_CONTEXT, Settings.ShareContext ? BST_CHECKED : BST_UNCHECKED);
+	if (Busy == 0) {
+		Update_Idle_Status ();
+	}
+	return ;
+}
+
+
+void
+AssistantPageClass::Focus_Message (void)
+{
+	::SetFocus (Control (IDC_A_INPUT));
+	return ;
+}
+
+
+void
+AssistantPageClass::Say_Status (const std::string &utf8)
+{
+	Set_Text_Utf8 (Control (IDC_A_STATUS), utf8);
+	return ;
+}
+
+
+bool
+AssistantPageClass::Needs_Other_Tunnel (const AssistantPageClass &busy)
+{
+	const AssistantConnection &mine = Settings.Current ();
+	const AssistantConnection &other = busy.TurnConnection;
+	return mine.UseSsh && other.UseSsh && (mine.SshLogin != other.SshLogin || mine.SshPort != other.SshPort ||
+		mine.SshKey != other.SshKey || mine.BaseUrl != other.BaseUrl);
+}
+
+
+void
+AssistantPageClass::Begin_Closing (void)
+{
+	::InterlockedExchange (&Closing, 1);
+	Agent.Cancel ();
+	return ;
 }
 
 
@@ -537,6 +689,12 @@ AssistantPageClass::Layout (void)
 	bottom -= row + margin;
 
 	int top = margin + row + margin;
+
+	if (Card.Is_Open ()) {
+		int card = Card.Height_For (inner, bottom - top - Ui_Scale (60) - margin);
+		Card.Place (margin, bottom - card, inner, card);
+		bottom -= card + margin;
+	}
 	::MoveWindow (Control (IDC_A_TRANSCRIPT), margin, top, inner, (bottom > top + 20) ? bottom - top : 20, TRUE);
 	return ;
 }
@@ -758,9 +916,11 @@ AssistantPageClass::Open_Chat (const std::string &id, bool at_start)
 		if (Settings.CurrentIndex != match) {
 			Settings.CurrentIndex = match;
 			Settings.Save ();
+			Tabs->Settings_Saved (this);
 			::SendMessage (Control (IDC_A_CONNECTION), CB_SETCURSEL, match, 0);
 		}
-		Append_Utf8 ('n', at_start ? "This is your last chat. You can go on with it, or press New chat. The AI does not know what changed in the level since." :
+		Append_Utf8 ('n', (at_start && OneOfSeveral) ? "This chat was open last time. You can go on with it. The AI does not know what changed in the level since." :
+			at_start ? "This is your last chat. You can go on with it, or press New chat. The AI does not know what changed in the level since." :
 			"You can go on with this chat. The AI does not know what changed in the level since.");
 	} else {
 		Agent.Reset ();
@@ -768,6 +928,7 @@ AssistantPageClass::Open_Chat (const std::string &id, bool at_start)
 	}
 	Update_Buttons ();
 	Update_Idle_Status ();
+	Tabs->Page_Changed (this);
 	return ;
 }
 
@@ -778,18 +939,7 @@ AssistantPageClass::On_History (void)
 	if (Busy != 0) {
 		return ;
 	}
-	std::string open_id;
-	std::vector<std::string> deleted;
-	bool open = Assistant_Show_History (this, Chat.Info ().Id, open_id, deleted);
-	for (size_t index = 0; index < deleted.size (); index ++) {
-		if (deleted[index] == Chat.Info ().Id) {
-			On_New_Chat ();
-			break;
-		}
-	}
-	if (open && open_id != Chat.Info ().Id) {
-		Open_Chat (open_id, false);
-	}
+	Tabs->Show_History (this);
 	return ;
 }
 
@@ -864,9 +1014,19 @@ void
 AssistantPageClass::Run_Tool (const AssistantToolCall &call, AssistantToolResult &result)
 {
 	if (EditorLibrary_Is_Tool (call.Name)) {
+		DWORD wait = WAIT_TIMEOUT;
+		while (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
+			if (Closing != 0 || Agent.Cancel_Flag () != 0) {
+				result.IsError = true;
+				result.Text = "stopped";
+				return ;
+			}
+			wait = ::WaitForSingleObject (LibraryTurn, 100);
+		}
 		for (bool first = true; EditorLibrary_Worker_Step (call, Agent.Cancel_Flag (), first, result); first = false) {
 			Run_On_Editor (call, result);
 		}
+		::ReleaseMutex (LibraryTurn);
 		return ;
 	}
 	AssistantMission_Wait (call.Name, call.Arguments, Agent.Cancel_Flag ());
@@ -879,6 +1039,7 @@ void
 AssistantPageClass::Run_On_Editor (const AssistantToolCall &call, AssistantToolResult &result)
 {
 	ToolJobStruct job = { &call, &result, false };
+	result.Answers.clear ();
 	for (;;) {
 		if (Closing != 0) {
 			result.IsError = true;
@@ -887,11 +1048,137 @@ AssistantPageClass::Run_On_Editor (const AssistantToolCall &call, AssistantToolR
 		}
 		job.Busy = false;
 		::SendMessage (m_hWnd, WM_ASSIST_RUN_TOOL, 0, (LPARAM)&job);
-		if (!job.Busy) {
+		if (!job.Busy && result.Question.Choices.empty ()) {
 			return ;
+		}
+		if (!job.Busy) {
+			if (!Wait_For_Answer ()) {
+				result.Question = AssistantQuestion ();
+				result.IsError = true;
+				result.Text = (Closing != 0) ? "the editor is closing" : "the user stopped the assistant instead of answering";
+				return ;
+			}
+			result.Answers.push_back (LastAnswer);
+			continue;
 		}
 		::Sleep (300);
 	}
+}
+
+
+bool
+AssistantPageClass::Wait_For_Answer (void)
+{
+	while (::WaitForSingleObject (Answered, 100) != WAIT_OBJECT_0) {
+		if (Closing != 0) {
+			return false;
+		}
+		if (Agent.Cancel_Flag () != 0 || QuestionsOff != 0) {
+			::SendMessage (m_hWnd, WM_ASSIST_DROP_QUESTION, 0, 0);
+			return false;
+		}
+	}
+	return true;
+}
+
+
+void
+AssistantPageClass::Allow_Questions (bool allow)
+{
+	::InterlockedExchange (&QuestionsOff, allow ? 0 : 1);
+	return ;
+}
+
+
+void
+AssistantPageClass::Show_Question (const AssistantQuestion &question)
+{
+	::ResetEvent (Answered);
+	Card.Open (question);
+	Card.Set_Typed (::GetWindowTextLengthW (Control (IDC_A_INPUT)) > 0);
+
+	PlaceStruct place;
+	Remember_Place (place);
+	Layout ();
+	Return_To_Place (place);
+	Set_Text_Utf8 (Control (IDC_A_STATUS), "The assistant waits for your answer.");
+	Mark_Question (true);
+	if (!TestSpec.empty ()) {
+		SetTimer (2, 1000, NULL);
+	}
+	return ;
+}
+
+
+void
+AssistantPageClass::Take_Answer (void)
+{
+	if (!Card.Is_Open ()) {
+		return ;
+	}
+	const AssistantQuestion question = Card.Question ();
+	AssistantAnswer answer;
+	answer.Question = question.Text;
+	answer.Choice = Card.Answer ();
+	if (answer.Choice < 0) {
+		HWND input = Control (IDC_A_INPUT);
+		answer.Text = Trim (Get_Text_Utf8 (input));
+		if (answer.Text.empty ()) {
+			return ;
+		}
+		::SetWindowTextW (input, L"");
+	}
+	Close_Question ();
+	Say ('n', question.Text + "\nYour answer: " + ((answer.Choice < 0) ? answer.Text : question.Choices[answer.Choice].Label));
+	Set_Text_Utf8 (Control (IDC_A_STATUS), "Working...");
+	LastAnswer = answer;
+	::SetEvent (Answered);
+	return ;
+}
+
+
+void
+AssistantPageClass::Close_Question (void)
+{
+	if (!Card.Is_Open ()) {
+		return ;
+	}
+	HWND focus = ::GetFocus ();
+	bool inside = focus != NULL && ::IsChild (Card.m_hWnd, focus);
+	Card.Close ();
+	if (inside) {
+		::SetFocus (Control (IDC_A_INPUT));
+	}
+	PlaceStruct place;
+	Remember_Place (place);
+	Layout ();
+	Return_To_Place (place);
+	Mark_Question (false);
+	return ;
+}
+
+
+void
+AssistantPageClass::Mark_Question (bool open)
+{
+	Tabs->Page_Changed (this);
+	if (!open && Tabs->Any_Question ()) {
+		return ;
+	}
+	CWnd *main = ::AfxGetMainWnd ();
+	if (main == NULL || ::Is_Hidden_Run ()) {
+		return ;
+	}
+	if (open) {
+		main->SendMessage (WM_SETMESSAGESTRING, 0, (LPARAM)"The assistant has a question for you: see the Assistant tab.");
+	} else {
+		main->SendMessage (WM_SETMESSAGESTRING, AFX_IDS_IDLEMESSAGE, 0);
+	}
+	if (!open || ::GetForegroundWindow () != main->m_hWnd) {
+		FLASHWINFO flash = { sizeof (flash), main->m_hWnd, (DWORD)(open ? (FLASHW_TRAY | FLASHW_TIMERNOFG) : FLASHW_STOP), 0, 0 };
+		::FlashWindowEx (&flash);
+	}
+	return ;
 }
 
 
@@ -961,13 +1248,44 @@ AssistantPageClass::WindowProc (UINT message, WPARAM wParam, LPARAM lParam)
 				return 0;
 			}
 			CWnd *main = ::AfxGetMainWnd ();
-			if (main != NULL && !main->IsWindowEnabled ()) {
+			if ((main != NULL && !main->IsWindowEnabled ()) || ToolRuns || EditorWorkClass::Is_Active ()) {
 				job->Busy = true;
 				return 0;
 			}
+			job->Result->CanAsk = TestSpec.empty () ? (::Is_Hidden_Run () ?
+				(::GetEnvironmentVariableA ("LEVELEDIT_TEST_CARDS", NULL, 0) != 0) : !::Is_Unattended_Run ()) : Test_Has_Answers (TestSpec);
+			int undo[2] = { 0, 0 };
+			int preset_undo[2] = { 0, 0 };
+			AssistantToolsClass::Undo_Counts (undo[0], preset_undo[0]);
+			ToolRuns = true;
+			if (!EditorToolRunClass::Is_Running ()) {
+				EditorJobsClass::Clear_Cancel ();
+			}
+			EditorWorkClass::Set_Stop_Button (Control (IDC_A_STOP));
 			AssistantToolsClass::Run (*job->Call, Settings.ConfirmWrites, *job->Result);
+			EditorWorkClass::Set_Stop_Button (NULL);
+			ToolRuns = false;
+			AssistantToolsClass::Undo_Counts (undo[1], preset_undo[1]);
+			if (undo[0] != undo[1] || preset_undo[0] != preset_undo[1]) {
+				Tabs->Level_Changed_By (this);
+			}
+			if (!job->Result->Question.Choices.empty ()) {
+				Show_Question (job->Result->Question);
+			}
 			return 0;
 		}
+
+		case WM_ASSISTANT_ANSWERED:
+			Take_Answer ();
+			return 0;
+
+		case WM_ASSIST_DROP_QUESTION:
+			if (Card.Is_Open ()) {
+				std::string text = Card.Question ().Text;
+				Close_Question ();
+				Say ('n', text + "\nNot answered.");
+			}
+			return 0;
 
 		case WM_DROPFILES:
 			Add_Drop ((HDROP)wParam);
@@ -990,6 +1308,11 @@ AssistantPageClass::WindowProc (UINT message, WPARAM wParam, LPARAM lParam)
 				}
 				return 0;
 			}
+			if (wParam == 2) {
+				KillTimer (2);
+				Test_Question ();
+				return 0;
+			}
 			break;
 
 		case WM_ASSIST_DONE:
@@ -1004,6 +1327,7 @@ AssistantPageClass::WindowProc (UINT message, WPARAM wParam, LPARAM lParam)
 			AssistantToolsClass::Undo_Counts (UndoAfter, PresetUndoAfter);
 			Update_Buttons ();
 			Update_Idle_Status ();
+			Tabs->Page_Finished (this);
 			if (!TestSpec.empty () && !Test_Next_Message ()) {
 				Test_Finish ();
 			}
@@ -1026,6 +1350,12 @@ AssistantPageClass::OnCommand (WPARAM wParam, LPARAM lParam)
 		return TRUE;
 	}
 	switch (id) {
+		case IDC_A_INPUT:
+			if (code == EN_CHANGE && Card.Is_Open ()) {
+				Card.Set_Typed (::GetWindowTextLengthW (Control (IDC_A_INPUT)) > 0);
+			}
+			return TRUE;
+
 		case IDC_A_ATTACH:	if (code == BN_CLICKED) { On_Attach (); }	return TRUE;
 		case IDC_A_SEND:		if (code == BN_CLICKED) { On_Send (); }		return TRUE;
 		case IDC_A_STOP:		if (code == BN_CLICKED) { On_Stop (); }		return TRUE;
@@ -1038,6 +1368,7 @@ AssistantPageClass::OnCommand (WPARAM wParam, LPARAM lParam)
 			if (code == BN_CLICKED) {
 				Settings.ShareContext = (::IsDlgButtonChecked (m_hWnd, IDC_A_CONTEXT) == BST_CHECKED);
 				Settings.Save ();
+				Tabs->Settings_Saved (this);
 			}
 			return TRUE;
 
@@ -1047,6 +1378,7 @@ AssistantPageClass::OnCommand (WPARAM wParam, LPARAM lParam)
 				if (index >= 0 && index < (int)Settings.Connections.size ()) {
 					Settings.CurrentIndex = index;
 					Settings.Save ();
+					Tabs->Settings_Saved (this);
 					Update_Idle_Status ();
 				}
 			}
@@ -1062,12 +1394,14 @@ AssistantPageClass::PreTranslateMessage (MSG *msg)
 	if (msg->message >= WM_KEYFIRST && msg->message <= WM_KEYLAST) {
 		HWND input = Control (IDC_A_INPUT);
 		HWND transcript = Control (IDC_A_TRANSCRIPT);
-		if (msg->hwnd == input || msg->hwnd == transcript) {
+		if (msg->hwnd == input || msg->hwnd == transcript || (Card.Is_Open () && msg->hwnd == Card.Text_Window ())) {
 			bool control = (::GetKeyState (VK_CONTROL) & 0x8000) != 0;
 			bool shift = (::GetKeyState (VK_SHIFT) & 0x8000) != 0;
 			if (msg->message == WM_KEYDOWN && msg->hwnd == input && msg->wParam == VK_RETURN && !shift) {
 				if (Busy == 0) {
 					On_Send ();
+				} else if (Card.Is_Open ()) {
+					Set_Text_Utf8 (Control (IDC_A_STATUS), "Click an answer to the question first.");
 				}
 				return TRUE;
 			}
@@ -1077,6 +1411,10 @@ AssistantPageClass::PreTranslateMessage (MSG *msg)
 			}
 			if (msg->message == WM_KEYDOWN && msg->hwnd == input &&
 				 ((control && msg->wParam == 'V') || (shift && msg->wParam == VK_INSERT)) && Paste_Attachments ()) {
+				return TRUE;
+			}
+			if (msg->message == WM_KEYDOWN && msg->wParam == VK_TAB && control) {
+				Tabs->Step (shift ? -1 : 1);
 				return TRUE;
 			}
 			if (msg->message == WM_KEYDOWN && msg->wParam == VK_TAB) {
@@ -1176,6 +1514,10 @@ AssistantPageClass::On_Send (void)
 	if (text.empty ()) {
 		text = "(No message, only the attachments.)";
 	}
+	if (Tabs->Other_Ssh_Busy (this)) {
+		Not_Sent ("Not sent: a chat in another tab is using another SSH tunnel. Wait until its reply is complete.");
+		return ;
+	}
 
 	TurnConnection = Settings.Current ();
 
@@ -1196,6 +1538,9 @@ AssistantPageClass::On_Send (void)
 	}
 	TurnSteps = Settings.MaxSteps;
 	TurnText = Settings.ShareContext ? AssistantToolsClass::Editor_Context () + text : text;
+	if (Tabs->Others_Busy (this)) {
+		TurnText = "[Another chat in this editor is changing the same level at this moment. Look objects up again before you change them.]\n" + TurnText;
+	}
 
 	Take_Attachments (TurnAttachments);
 
@@ -1208,14 +1553,19 @@ AssistantPageClass::On_Send (void)
 	AssistantToolsClass::Undo_Counts (UndoBefore, PresetUndoBefore);
 	UndoAfter = UndoBefore;
 	PresetUndoAfter = PresetUndoBefore;
+	Mixed = false;
+
+	Save_Chat ();
 
 	::InterlockedExchange (&Busy, 1);
 	Update_Buttons ();
+	Tabs->Page_Changed (this);
 	CWinThread *thread = ::AfxBeginThread (Worker_Proc, this, THREAD_PRIORITY_NORMAL, 0, CREATE_SUSPENDED);
 	if (thread == NULL) {
 		::InterlockedExchange (&Busy, 0);
 		Append_Utf8 ('e', "could not start the assistant's thread");
 		Update_Buttons ();
+		Tabs->Page_Changed (this);
 		return ;
 	}
 	thread->m_bAutoDelete = TRUE;
@@ -1231,6 +1581,9 @@ AssistantPageClass::On_Stop (void)
 	if (Busy != 0) {
 		Set_Text_Utf8 (Control (IDC_A_STATUS), "Stopping...");
 		Agent.Cancel ();
+		if (EditorWorkClass::Get_Stop_Button () == Control (IDC_A_STOP)) {
+			EditorWorkClass::Stop ();
+		}
 	}
 	return ;
 }
@@ -1239,6 +1592,10 @@ AssistantPageClass::On_Stop (void)
 void
 AssistantPageClass::On_Undo_Reply (void)
 {
+	if (Mixed) {
+		Append_Utf8 ('n', "Nothing was undone: a chat in another tab changed the level during this reply, so the changes are mixed. Use Edit > Undo instead.");
+		return ;
+	}
 	int undo = 0;
 	int preset_undo = 0;
 	AssistantToolsClass::Undo_Counts (undo, preset_undo);
@@ -1269,6 +1626,7 @@ AssistantPageClass::On_Undo_Reply (void)
 	}
 	UndoAfter = UndoBefore;
 	PresetUndoAfter = PresetUndoBefore;
+	Tabs->Level_Changed_By (this);
 	Say ('n', text);
 	Save_Chat ();
 	Update_Buttons ();
@@ -1290,7 +1648,9 @@ AssistantPageClass::On_New_Chat (void)
 	UndoBefore = UndoAfter = 0;
 	PresetUndoBefore = PresetUndoAfter = 0;
 	Append (L"New conversation.\r\n\r\n");
+	Waiting.Id.erase ();
 	Update_Buttons ();
+	Tabs->Page_Changed (this);
 	return ;
 }
 
@@ -1305,6 +1665,7 @@ AssistantPageClass::On_Settings (void)
 	if (dialog.DoModal () == IDOK) {
 		Fill_Connections ();
 		Update_Idle_Status ();
+		Tabs->Settings_Saved (this);
 	}
 	return ;
 }
@@ -1565,7 +1926,6 @@ AssistantPageClass::OnDestroy (void)
 	::InterlockedExchange (&Closing, 1);
 	Agent.Cancel ();
 	Wait_For_Worker (10000);
-	Ssh_Close ();
 	for (size_t index = 0; index < Thumbnails.size (); index ++) {
 		if (Thumbnails[index] != NULL) {
 			::DeleteObject (Thumbnails[index]);
@@ -1584,6 +1944,98 @@ Spec (const std::string &file, const char *key, const char *def = "")
 	char buffer[4096] = { 0 };
 	::GetPrivateProfileStringA ("test", key, def, buffer, sizeof (buffer), file.c_str ());
 	return buffer;
+}
+
+
+static bool
+Test_Has_Answers (const std::string &spec)
+{
+	return !Spec (spec, "answers", "").empty ();
+}
+
+
+void
+AssistantPageClass::Test_Question (void)
+{
+	if (!Card.Is_Open ()) {
+		return ;
+	}
+	std::string answers = Spec (TestSpec, "answers", "") + "|";
+	for (int skip = 0; skip < TestQuestions && answers.find ('|') != std::string::npos; skip ++) {
+		answers.erase (0, answers.find ('|') + 1);
+	}
+	std::string answer = answers.substr (0, answers.find ('|'));
+	TestQuestions ++;
+	const AssistantQuestion question = Card.Question ();
+	Test_Log ("question: " + question.Text);
+
+	HWND input = Control (IDC_A_INPUT);
+	::SetWindowTextW (input, L"");
+	static const WPARAM keys[] = { 'Y', VK_SPACE, 'N', VK_RETURN, VK_ESCAPE, VK_RETURN, VK_SPACE };
+	for (int index = 0; index < (int)(sizeof (keys) / sizeof (keys[0])); index ++) {
+		MSG msg = { 0 };
+		msg.hwnd = input;
+		msg.message = WM_KEYDOWN;
+		msg.wParam = keys[index];
+		msg.lParam = 1 | (::MapVirtualKey ((UINT)keys[index], 0) << 16);
+		if (!::AfxGetThread ()->PreTranslateMessage (&msg)) {
+			::TranslateMessage (&msg);
+			::DispatchMessage (&msg);
+		}
+	}
+	MSG typed;
+	while (::PeekMessage (&typed, input, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE)) {
+		if (!::AfxGetThread ()->PreTranslateMessage (&typed)) {
+			::DispatchMessage (&typed);
+		}
+	}
+	std::string text = Get_Text_Utf8 (input);
+	Test_Log (std::string ((Card.Is_Open () && Trim (text).size () == 3) ? "PASS" : "FAIL") + " typing left the question open, the message box has \"" + text + "\"");
+	Test_Log (std::string ((::GetFocus () == NULL || !::IsChild (Card.m_hWnd, ::GetFocus ())) ? "PASS" : "FAIL") + " the question did not take the keyboard");
+
+	if (TestQuestions == 2 && !Spec (TestSpec, "second_screenshot", "").empty ()) {
+		Test_Screenshot (Spec (TestSpec, "second_screenshot", ""), false);
+	}
+	if (TestQuestions == 1 && !Spec (TestSpec, "question_screenshot", "").empty ()) {
+		Test_Show_Page ();
+		Test_Screenshot (Spec (TestSpec, "question_screenshot", ""));
+	}
+
+	if (answer == "stop") {
+		On_Stop ();
+		return ;
+	}
+
+	HWND button = NULL;
+	if (answer.compare (0, 6, "typed:") == 0) {
+		Set_Text_Utf8 (input, answer.substr (6));
+		button = question.TakesText ? Card.Typed_Button () : NULL;
+	} else {
+		for (size_t index = 0; index < question.Choices.size (); index ++) {
+			if (question.Choices[index].Label == answer) {
+				button = Card.Button ((int)index);
+			}
+		}
+	}
+	if (button == NULL) {
+		Test_Log ("FAIL the question has no answer \"" + answer + "\"");
+		On_Stop ();
+		return ;
+	}
+
+	Card.Open (question);
+	::SendMessage (button, BM_CLICK, 0, 0);
+	Test_Log (std::string (Card.Is_Open () ? "PASS" : "FAIL") + " a click as the question comes up does not answer it");
+	::Sleep (800);
+	::SendMessage (button, BM_CLICK, 0, 0);
+	Test_Log (std::string (!Card.Is_Open () ? "PASS" : "FAIL") + " answered " + answer);
+	if (!Spec (TestSpec, "answer_screenshot", "").empty ()) {
+		Test_Screenshot (Spec (TestSpec, "answer_screenshot", ""), false);
+	}
+	std::string left = Get_Text_Utf8 (input);
+	bool kept = (answer.compare (0, 6, "typed:") == 0) ? left.empty () : left == text;
+	Test_Log (std::string (kept ? "PASS" : "FAIL") + " the message box after the answer: \"" + left + "\"");
+	return ;
 }
 
 
@@ -1617,7 +2069,28 @@ AssistantPageClass::Test_Start (void)
 			probe.DestroyWindow ();
 		}
 		char text[96];
-		::sprintf (text, "%s settings dialog: %d controls", (created && children == 31) ? "PASS" : "FAIL", children);
+		::sprintf (text, "%s settings dialog: %d controls", (created && children == 32) ? "PASS" : "FAIL", children);
+		Test_Log (text);
+	}
+
+	if (!Spec (TestSpec, "forget_allowed", "").empty ()) {
+		AssistantSettingsClass::Always_Allow ("selftest");
+		int counts[3] = { AssistantSettingsClass::Count_Always_Allowed (), 0, 0 };
+		for (int pass = 0; pass < 2; pass ++) {
+			AssistantSettingsClass copy = Settings;
+			AssistantSettingsDialogClass dialog (this, copy);
+			if (dialog.CreateIndirect (dialog.Template_Data (), this)) {
+				HWND button = ::GetDlgItem (dialog.m_hWnd, IDC_S_ASK_AGAIN);
+				Test_Log ("button: " + Get_Text_Utf8 (button));
+				::SendMessage (button, BM_CLICK, 0, 0);
+				Test_Log ("button after the click: " + Get_Text_Utf8 (button));
+				::SendMessage (dialog.m_hWnd, WM_COMMAND, (pass == 0) ? IDCANCEL : IDOK, 0);
+				dialog.DestroyWindow ();
+			}
+			counts[pass + 1] = AssistantSettingsClass::Count_Always_Allowed ();
+		}
+		char text[96];
+		::sprintf (text, "%s always allowed: %d, after Cancel %d, after OK %d", (counts[0] > 0 && counts[1] == counts[0] && counts[2] == 0) ? "PASS" : "FAIL", counts[0], counts[1], counts[2]);
 		Test_Log (text);
 	}
 
@@ -1819,7 +2292,7 @@ AssistantPageClass::Test_Attach (void)
 void
 AssistantPageClass::Test_Show_Page (void)
 {
-	HWND bar = ::GetParent (m_hWnd);
+	HWND bar = ::GetParent (::GetParent (m_hWnd));
 	HWND tab = (bar != NULL) ? ::FindWindowEx (bar, NULL, WC_TABCONTROL, NULL) : NULL;
 	if (tab != NULL) {
 		int count = TabCtrl_GetItemCount (tab);
@@ -1830,7 +2303,7 @@ AssistantPageClass::Test_Show_Page (void)
 			item.pszText = name;
 			item.cchTextMax = sizeof (name);
 			TabCtrl_GetItem (tab, index, &item);
-			if (::lstrcmpi (name, "Assistant") == 0) {
+			if (::_strnicmp (name, "Assistant", 9) == 0) {
 				TabCtrl_SetCurSel (tab, index);
 				NMHDR header = { 0 };
 				header.hwndFrom = tab;
@@ -1854,7 +2327,7 @@ AssistantPageClass::Test_Show_Page (void)
 }
 
 void
-AssistantPageClass::Test_Screenshot (const std::string &path)
+AssistantPageClass::Test_Screenshot (const std::string &path, bool redraw)
 {
 	CWnd *main = ::AfxGetMainWnd ();
 	if (main == NULL) {
@@ -1862,7 +2335,18 @@ AssistantPageClass::Test_Screenshot (const std::string &path)
 		return ;
 	}
 	HWND frame = main->m_hWnd;
-	main->RedrawWindow (NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+	if (redraw) {
+		main->RedrawWindow (NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+	} else {
+		MSG msg;
+		DWORD start = ::GetTickCount ();
+		while (::GetTickCount () - start < 1000) {
+			while (::PeekMessage (&msg, NULL, WM_PAINT, WM_PAINT, PM_REMOVE)) {
+				::DispatchMessage (&msg);
+			}
+			::Sleep (20);
+		}
+	}
 	::GdiFlush ();
 	::Sleep (250);
 	RECT rect;

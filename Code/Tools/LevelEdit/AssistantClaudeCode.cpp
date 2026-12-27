@@ -205,7 +205,9 @@ Mcp_Answer (McpServerStruct *server, const AJson &request)
 		server->Host->Run_Tool (call, tool_result);
 		std::string line = call.Name + " " + Short_Line (call.ArgumentsText, 160);
 		line += tool_result.IsError ? "  ->  failed: " + Short_Line (tool_result.Text, 300) : "  ->  ok";
-		server->Host->Show ('t', line);
+		if (call.Name != "ask_user" || tool_result.IsError) {
+			server->Host->Show ('t', line);
+		}
 		server->Host->Record_Result (tool_result.Text);
 		server->Host->Status (Progress_Text (*server, "Claude is thinking..."));
 
@@ -365,7 +367,9 @@ Child_Environment (void)
 		}
 	}
 	::FreeEnvironmentStringsW (strings);
-	block += L"MCP_TOOL_TIMEOUT=3600000";
+	block += L"MCP_TOOL_TIMEOUT=86400000";
+	block += L'\0';
+	block += L"CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0";
 	block += L'\0';
 	block += L"MCP_TIMEOUT=60000";
 	block += L'\0';
@@ -407,6 +411,22 @@ Stream_Json_Message (const std::string &user_text, const std::vector<AssistantPa
 	line += "{\"type\":\"text\",\"text\":" + AJson::Quote (user_text) + "}]}}\n";
 	return line;
 }
+
+class RunFilesClass
+{
+public:
+	RunFilesClass (const std::string &first, const std::string &second) : First (first), Second (second) {}
+	~RunFilesClass (void)
+	{
+		::DeleteFileA (First.c_str ());
+		::DeleteFileA (Second.c_str ());
+	}
+
+private:
+	std::string		First;
+	std::string		Second;
+};
+
 
 std::string
 AssistantAgentClass::Claude_Work_Folder (void)
@@ -479,7 +499,9 @@ AssistantAgentClass::Run_Claude_Once
 	std::string folder = Settings_Folder () + "\\claude-code";
 	std::string work = Claude_Work_Folder ();
 	char pipe_name[96];
-	::sprintf (pipe_name, "\\\\.\\pipe\\renegade-assistant-%lu-%lu", ::GetCurrentProcessId (), ::GetTickCount ());
+	static volatile long run_count = 0;
+	long run_number = ::InterlockedIncrement (&run_count);
+	::sprintf (pipe_name, "\\\\.\\pipe\\renegade-assistant-%lu-%lu-%ld", ::GetCurrentProcessId (), ::GetTickCount (), run_number);
 	char exe[MAX_PATH] = { 0 };
 	::GetModuleFileNameA (NULL, exe, MAX_PATH);
 
@@ -487,8 +509,11 @@ AssistantAgentClass::Run_Claude_Once
 		"\n\nYou run as Claude Code inside the editor's Assistant tab. The editor tools are the mcp__leveledit__* "
 		"tools. Besides them you can only read and write files in your work folder (" + Ansi_To_Utf8 (work) +
 		"); you have no shell.";
-	std::string prompt_file = folder + "\\system-prompt.txt";
-	std::string mcp_file = folder + "\\mcp.json";
+	char own[48];
+	::sprintf (own, "-%lu-%ld", ::GetCurrentProcessId (), run_number);
+	std::string prompt_file = folder + "\\system-prompt" + own + ".txt";
+	std::string mcp_file = folder + "\\mcp" + own + ".json";
+	RunFilesClass run_files (prompt_file, mcp_file);
 
 	AJson args = AJson::Make_Array ();
 	args.Add (AJson::Make_String ("-assistant-bridge"));
@@ -519,6 +544,7 @@ AssistantAgentClass::Run_Claude_Once
 		host.Show ('e', "Could not create the pipe for Claude Code.");
 		return false;
 	}
+	host.Allow_Questions (true);
 	HANDLE server_thread = ::CreateThread (NULL, 0, Mcp_Server_Proc, &mcp, 0, NULL);
 
 	std::wstring command = Quote_Argument (claude);
@@ -679,6 +705,7 @@ AssistantAgentClass::Run_Claude_Once
 							host.Show ('a', block.Get_String ("text"));
 							partial.clear ();
 							shown = 0;
+							host.Save_Point ();
 						} else if (kind == "tool_use") {
 							std::string name = block.Get_String ("name");
 							if (name.compare (0, 15, "mcp__leveledit_") != 0) {
@@ -686,6 +713,7 @@ AssistantAgentClass::Run_Claude_Once
 								std::string path = (input != NULL) ? input->Get_String ("file_path") : std::string ();
 								host.Show ('t', name + (path.empty () ? std::string () : " " + path));
 							}
+							host.Save_Point ();
 							std::string id = message->Get_String ("id");
 							bool known = false;
 							for (size_t seen = 0; seen < tool_messages.size (); seen ++) {
@@ -739,6 +767,7 @@ AssistantAgentClass::Run_Claude_Once
 		::CloseHandle (process.hProcess);
 	}
 
+	host.Allow_Questions (false);
 	::InterlockedExchangePointer ((PVOID *)&ClaudeJob, NULL);
 	::TerminateJobObject (job, 0);
 	::CloseHandle (job);
@@ -757,6 +786,7 @@ AssistantAgentClass::Run_Claude_Once
 	}
 	::CloseHandle (server_thread);
 	::CloseHandle (mcp.Pipe);
+	host.Allow_Questions (true);
 	return ok;
 }
 

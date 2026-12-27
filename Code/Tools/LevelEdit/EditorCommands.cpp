@@ -487,6 +487,55 @@ EditorCommandsClass::Set_Node_Comments (NodeClass *node, const char *comments, C
 }
 
 
+class IgnoreListClass
+{
+public:
+	~IgnoreListClass (void)
+	{
+		for (size_t index = 0; index < List.size (); index ++) {
+			List[index]->Dec_Ignore_Counter ();
+		}
+	}
+
+	void Add (PhysClass *object)
+	{
+		object->Inc_Ignore_Counter ();
+		List.push_back (object);
+	}
+
+private:
+	std::vector<PhysClass *>	List;
+};
+
+
+float
+EditorCommandsClass::Get_Origin_Height (NodeClass *node)
+{
+	PhysClass *phys_obj = (node != NULL) ? node->Peek_Physics_Obj () : NULL;
+	RenderObjClass *model = (phys_obj != NULL) ? phys_obj->Peek_Model () : NULL;
+	if (model == NULL || phys_obj->As_MoveablePhysClass () == NULL) {
+		return 0;
+	}
+
+	float origin = node->Get_Position ().Z;
+	float bottom = origin;
+	for (int index = 0; index < model->Get_Num_Sub_Objects (); index ++) {
+		RenderObjClass *sub_obj = model->Get_Sub_Object (index);
+		if (sub_obj != NULL) {
+			CString name = sub_obj->Get_Name ();
+			name.MakeUpper ();
+			if (sub_obj->Is_Not_Hidden_At_All () && name.Find ("BOX") < 0 && name.Find ("SHAD") < 0) {
+				const AABoxClass &sub_box = sub_obj->Get_Bounding_Box ();
+				bottom = min (bottom, sub_box.Center.Z - sub_box.Extent.Z);
+			}
+			sub_obj->Release_Ref ();
+		}
+	}
+	float height = origin - bottom;
+	return (height > 0.0F && height < 10.0F) ? height : 0;
+}
+
+
 bool
 EditorCommandsClass::Drop_To_Surface (const NODE_LIST &nodes, bool align, CString &error)
 {
@@ -509,12 +558,38 @@ EditorCommandsClass::Drop_To_Surface (const NODE_LIST &nodes, bool align, CStrin
 
 	::Get_Scene_Editor ()->Begin_Operation (OPERATION_MOVE, &list);
 
+	std::vector<AABoxClass> boxes (list.Count ());
+	std::vector<float> heights (list.Count (), 0.0F);
+	for (int index = 0; index < list.Count (); index ++) {
+		boxes[index].Init (Vector3 (0, 0, 0), Vector3 (0, 0, 0));
+		if (list[index]->Peek_Physics_Obj () != NULL) {
+			boxes[index] = list[index]->Peek_Physics_Obj ()->Get_Cull_Box ();
+			heights[index] = list[index]->Get_Position ().Z;
+		}
+	}
+
 	int dropped = 0;
 	for (int index = 0; index < list.Count (); index ++) {
 		NodeClass *node = list[index];
 		PhysClass *phys_obj = node->Peek_Physics_Obj ();
 		if (phys_obj == NULL) {
 			continue;
+		}
+
+		IgnoreListClass neighbours;
+		float area = boxes[index].Extent.X * boxes[index].Extent.Y;
+		for (int other = 0; other < list.Count (); other ++) {
+			PhysClass *other_obj = list[other]->Peek_Physics_Obj ();
+			if (other == index || other_obj == NULL || ::fabs (heights[other] - heights[index]) > 0.5F) {
+				continue;
+			}
+			Vector3 apart = boxes[other].Center - boxes[index].Center;
+			Vector3 reach = boxes[other].Extent + boxes[index].Extent;
+			if (::fabs (apart.X) < reach.X && ::fabs (apart.Y) < reach.Y && ::fabs (apart.Z) < reach.Z &&
+				 boxes[other].Extent.X * boxes[other].Extent.Y <= area * 4.0F)
+			{
+				neighbours.Add (other_obj);
+			}
 		}
 
 		Vector3 position = node->Get_Position ();
@@ -546,27 +621,9 @@ EditorCommandsClass::Drop_To_Surface (const NODE_LIST &nodes, bool align, CStrin
 
 		MoverClass::Position_Node_Along_Ray (node, start, end);
 
-		RenderObjClass *model = phys_obj->Peek_Model ();
-		if (phys_obj->As_MoveablePhysClass () != NULL && model != NULL) {
-			float surface = node->Get_Position ().Z;
-			float bottom = surface;
-			for (int sub_index = 0; sub_index < model->Get_Num_Sub_Objects (); sub_index ++) {
-				RenderObjClass *sub_obj = model->Get_Sub_Object (sub_index);
-				if (sub_obj != NULL) {
-					CString name = sub_obj->Get_Name ();
-					name.MakeUpper ();
-					if (sub_obj->Is_Not_Hidden_At_All () && name.Find ("BOX") < 0 && name.Find ("SHAD") < 0) {
-						const AABoxClass &sub_box = sub_obj->Get_Bounding_Box ();
-						bottom = min (bottom, sub_box.Center.Z - sub_box.Extent.Z);
-					}
-					sub_obj->Release_Ref ();
-				}
-			}
-
-			float lift = surface - bottom;
-			if (lift > 0.0F && lift < 10.0F) {
-				node->Translate (Vector3 (0, 0, lift));
-			}
+		float lift = Get_Origin_Height (node);
+		if (lift > 0.0F) {
+			node->Translate (Vector3 (0, 0, lift));
 		}
 
 		dropped ++;

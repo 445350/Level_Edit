@@ -472,8 +472,16 @@ Export_Find_Files
 }
 
 
+static bool
+Is_Lightmap_Page (const std::string &file)
+{
+	size_t plus = file.find_last_of ('+');
+	return plus != std::string::npos && file.size () > plus + 5 && file.find_first_not_of ("0123456789", plus + 1) == file.size () - 4;
+}
+
+
 void
-Export_Compress_Textures (EditorMixFileCreator &files, LPCTSTR temp_folder, ExportReportClass &report)
+Export_Compress_Textures (EditorMixFileCreator &files, LPCTSTR temp_folder, ExportReportClass &report, bool lightmaps_only)
 {
 	std::vector<EditorMixFileEntry *> entries;
 	files.Get_Entries (entries);
@@ -500,7 +508,7 @@ Export_Compress_Textures (EditorMixFileCreator &files, LPCTSTR temp_folder, Expo
 	for (index = 0; index < entries.size (); index ++) {
 		std::string name = Lower (entries[index]->Get_Name ());
 		std::string file = File_Part (name);
-		if (present.count (name) == 0 || Extension (name) != ".tga") {
+		if (present.count (name) == 0 || Extension (name) != ".tga" || (lightmaps_only && !Is_Lightmap_Page (file))) {
 			continue;
 		}
 

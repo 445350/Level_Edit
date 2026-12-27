@@ -1366,16 +1366,6 @@ void PhysicsSceneClass::Check_Vis_Batch(VisCheckJobStruct * jobs,int count,int r
 		_CheckBoxes.push_back(NEW_REF(AABoxRenderObjClass,()));
 	}
 	int first = 0;
-	while ((first < count) && !DynamicObjVisSystem->Prepare_Thread_Render_Box(_CheckBoxes[0])) {
-		CameraClass * camera = Get_Vis_Camera();
-		Check_Vis_Point(this,StaticCullingSystem,VisTableManager,*camera,_CheckRasterizers[0],resolution,quick_and_dirty,jobs[first]);
-		REF_PTR_RELEASE(camera);
-		first++;
-	}
-	if (first >= count) {
-		return;
-	}
-
 	Prepare_Vis_Render_Threads();
 	int threads = WWParallel::Get_Thread_Count();
 	CameraClass * shared_camera = Get_Vis_Camera();
@@ -1388,9 +1378,31 @@ void PhysicsSceneClass::Check_Vis_Batch(VisCheckJobStruct * jobs,int count,int r
 		if ((int)_CheckBoxes.size() <= t) {
 			_CheckBoxes.push_back(NEW_REF(AABoxRenderObjClass,()));
 		}
-		DynamicObjVisSystem->Prepare_Thread_Render_Box(_CheckBoxes[t]);
 	}
 	REF_PTR_RELEASE(shared_camera);
+
+	while ((first < count) && !DynamicObjVisSystem->Prepare_Thread_Render_Box(_CheckBoxes[0])) {
+		std::vector<char> used_box(count,(char)0);
+		WWParallel::For(first,count,[&](int index,int thread_index) {
+			DynamicAABTreeCullClass::Prepare_Trial_Render_Box(_CheckBoxes[thread_index]);
+			DynamicAABTreeCullClass::Set_Thread_Render_Box(_CheckBoxes[thread_index]);
+			Check_Vis_Point(this,StaticCullingSystem,VisTableManager,*cameras[thread_index],_CheckRasterizers[thread_index],resolution,quick_and_dirty,jobs[index]);
+			DynamicAABTreeCullClass::Set_Thread_Render_Box(NULL);
+			used_box[index] = DynamicAABTreeCullClass::Was_Trial_Box_Rendered(_CheckBoxes[thread_index]) ? 1 : 0;
+		});
+		while ((first < count) && (used_box[first] == 0)) {
+			first++;
+		}
+		if (first < count) {
+			CameraClass * camera = Get_Vis_Camera();
+			Check_Vis_Point(this,StaticCullingSystem,VisTableManager,*camera,_CheckRasterizers[0],resolution,quick_and_dirty,jobs[first]);
+			REF_PTR_RELEASE(camera);
+			first++;
+		}
+	}
+	for (int t=0; t<threads; t++) {
+		DynamicObjVisSystem->Prepare_Thread_Render_Box(_CheckBoxes[t]);
+	}
 
 	WWParallel::For(first,count,[&](int index,int thread_index) {
 		DynamicAABTreeCullClass::Set_Thread_Render_Box(_CheckBoxes[thread_index]);

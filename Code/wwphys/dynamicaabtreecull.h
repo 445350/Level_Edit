@@ -196,6 +196,9 @@ public:
 	static bool					Has_Thread_Render_Box(void);
 
 	bool							Prepare_Thread_Render_Box(AABoxRenderObjClass * box);
+
+	static void					Prepare_Trial_Render_Box(AABoxRenderObjClass * box);
+	static bool					Was_Trial_Box_Rendered(const AABoxRenderObjClass * box);
 protected:
 
 	/*

@@ -35,6 +35,7 @@
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include "evasettings.h"
+#include "settingsinstances.h"
 #include "combatchunkid.h"
 #include "wwhack.h"
 #include "persistfactory.h"
@@ -143,7 +144,7 @@ EvaSettingsDefClass::EvaSettingsDefClass (void)	:
 	NAMED_EDITABLE_PARAM (EvaSettingsDefClass, ParameterClass::TYPE_RECT, MessagesFadeoutUVRect, "Fadeout UV Rect (pixels)");
 	NAMED_EDITABLE_PARAM (EvaSettingsDefClass, ParameterClass::TYPE_RECT, MessagesBackgroundUVRect, "Background UV Rect (pixels)");	
 	
-	EvaSettings = this;
+	EvaSettings = SettingsInstancesClass<EvaSettingsDefClass>::Add (this);
 	return ;
 }
 
@@ -155,7 +156,10 @@ EvaSettingsDefClass::EvaSettingsDefClass (void)	:
 ///////////////////////////////////////////////////////////////////////////////////////////
 EvaSettingsDefClass::~EvaSettingsDefClass (void)
 {
-	EvaSettings = &_DefaultSettings;
+	EvaSettings = SettingsInstancesClass<EvaSettingsDefClass>::Remove (this);
+	if (EvaSettings == NULL) {
+		EvaSettings = &_DefaultSettings;
+	}
 	return ;
 }
 

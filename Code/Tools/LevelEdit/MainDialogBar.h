@@ -116,6 +116,8 @@ public:
 
 	void						Attach_To_Assistant (const std::vector<std::wstring> &paths);
 
+	void						Mark_Assistant (bool question);
+
 	int						Get_Panel_Width (void) const;
 	int						Get_Default_Panel_Width (void) const	{ return m_sizeDefault.cx; }
 	void						Set_Panel_Width (int width);

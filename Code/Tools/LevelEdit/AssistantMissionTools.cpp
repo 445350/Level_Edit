@@ -240,6 +240,35 @@ Mission_File (const AJson &args)
 
 
 std::string
+Fixed_Camera (const AJson &args)
+{
+	std::string line = "fixed-camera " + Token (args, "name") + (args.Has ("position") ? Numbers (args, "position", 3) : std::string (" - - -"));
+	static const char *keys[] = { "heading_deg", "tilt_deg", "start", "length" };
+	for (int index = 0; index < 4; index ++) {
+		line += args.Has (keys[index]) ? " " + Token (args, keys[index]) : std::string (" -");
+	}
+	return Run_Line (line);
+}
+
+
+std::string
+Cinematic_Music (const AJson &args)
+{
+	std::string line = "cinematic-music " + Token (args, "name");
+	const AJson *parts = args.Get ("parts");
+	if (parts != NULL && parts->Items.empty ()) {
+		line += " none";
+	}
+	for (size_t index = 0; parts != NULL && index < parts->Items.size (); index ++) {
+		const AJson &part = parts->Items[index];
+		line += " " + Token (part, "at") + " " + Token (part, "from") + " " + Token (part, "to") + " " +
+			(part.Has ("fade_in") ? Token (part, "fade_in") : std::string ("0")) + " " + Token (part, "file");
+	}
+	return Run_Line (line);
+}
+
+
+std::string
 Game_Test (const AJson &args)
 {
 	std::string plan = args.Get_Bool ("immortal") ? "immortal\r\n" : "";
@@ -349,6 +378,12 @@ Run_Tool (const std::string &name, const AJson &args)
 	if (name == "mission_file") {
 		return Mission_File (args);
 	}
+	if (name == "fixed_camera_create") {
+		return Fixed_Camera (args);
+	}
+	if (name == "cinematic_music") {
+		return Cinematic_Music (args);
+	}
 	if (name == "scripts_build") {
 		return Run_Line (args.Get_Bool ("check_only") ? "script-build check" : "script-build");
 	}
@@ -383,6 +418,7 @@ AssistantMission_Is_Tool (const std::string &name)
 	static const char *names[] = { "object_scripts", "object_set_script", "object_remove_script", "scripts_list", "zone_set_size", "path_test",
 		"level_settings", "spawn_points", "strings_list", "strings_add", "string_set", "string_get", "string_delete", "conversations_list",
 		"conversation_get", "conversation_create", "conversation_update", "conversation_delete", "mission_file", "scripts_build",
+		"fixed_camera_create", "cinematic_music",
 		"package_export", "game_test", "game_test_report", "game_test_stop", "game_test_setup" };
 	for (int index = 0; index < (int)(sizeof (names) / sizeof (names[0])); index ++) {
 		if (name == names[index]) {
@@ -491,7 +527,8 @@ AssistantMission_Prompt (void)
 		"- Make a mission from a campaign level or a new one; a renamed multiplayer map is not known to work.\n"
 		"- The map's models and textures have to be files in the mod. Ones that are only in another map's .mix are not exported, so the game "
 		"has no ground there and the player falls through. Tell the user when that is the case.\n"
-		"- Cinematics are .txt files (mission_file), started with the script Test_Cinematic.\n"
+		"- Cinematics are .txt files (mission_file), started with the script Test_Cinematic. fixed_camera_create makes one with a camera that stands "
+		"still, and cinematic_music puts parts of a piece of music in one. Leave the blocks that they mark in the file alone.\n"
 		"- To test, and only when the user asks for it: game_test, then game_test_report with wait. Give steps that play the mission from start to "
 		"end. Fix each fault and test again. Say plainly what the test did not cover: it does not judge looks, balance or fun.\n\n";
 }

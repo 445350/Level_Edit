@@ -67,7 +67,7 @@ private:
 };
 
 
-bool		Assistant_Show_History (CWnd *parent, const std::string &current_id, std::string &open_id, std::vector<std::string> &deleted);
+bool		Assistant_Show_History (CWnd *parent, const std::vector<std::string> &open_now, std::string &open_id, std::vector<std::string> &deleted);
 
 
 #endif

@@ -5,6 +5,7 @@
 #include "stdafx.h"
 #include "editormeshcommands.h"
 #include "meshedit.h"
+#include "lightmapbake.h"
 #include "editorbatch.h"
 #include <shlobj.h>
 #include <algorithm>
@@ -387,6 +388,9 @@ Apply_Live (bool from_disk, std::string &error, int &nodes_reloaded)
 			node->Reload ();
 			nodes_reloaded ++;
 		}
+	}
+	if (nodes_reloaded > 0 && ::Get_Scene_Editor () != NULL) {
+		::Get_Scene_Editor ()->Update_Culling_System_Bounding_Boxes ();
 	}
 	::Refresh_Main_View ();
 	Session.LiveDiffers = from_disk && Session.Modified;
@@ -829,7 +833,12 @@ EditorMesh_Run_Command (const std::vector<std::string> &tokens, std::string &res
 		if (!query) {
 			std::vector<Chunk> before = Session.Model.Top;
 			bool edited = false;
-			ok = Run_Edit (command, Session.Model, params, Host, result, error, edited);
+			if (command == "lightmap") {
+				edited = true;
+				ok = Lightmap_Bake (Session.Model, params, Folder_Part (Session.Path), Lower_Text (EditorMesh_Model_Name ()), result, error);
+			} else {
+				ok = Run_Edit (command, Session.Model, params, Host, result, error, edited);
+			}
 			if (!edited) {
 				error = "unknown mesh command 'mesh-" + command + "' (mesh-help lists them)";
 				return false;
@@ -983,4 +992,48 @@ EditorMesh_Help_Text (void)
 			"      show=true also puts it in the level when nothing there shows it yet.  mesh-show does only that.\n";
 	}
 	return text.c_str ();
+}
+
+
+bool
+EditorMesh_Save_Replaces (const std::string &file, const std::string &rename)
+{
+	if (!Session.IsOpen) {
+		return false;
+	}
+	std::string target = file;
+	if (target.empty () && !rename.empty ()) {
+		target = Folder_Part (Session.Path) + "\\" + Lower_Text (rename) + ".w3d";
+	}
+	if (target.empty ()) {
+		return false;
+	}
+	target = Full_Path (target);
+	return Lower_Text (target) != Lower_Text (Session.Path) && File_Exists (target);
+}
+
+std::string
+EditorMesh_Terrain_File (NodeClass *terrain)
+{
+	return (terrain != NULL && terrain->Get_Type () == NODE_TYPE_TERRAIN) ? Terrain_Model_File ((TerrainNodeClass *)terrain) : std::string ();
+}
+
+
+bool
+EditorMesh_Read_Terrain (NodeClass *terrain, ModelClass &model, std::string &path, std::string &error)
+{
+	std::vector<u8> data;
+	std::string file = EditorMesh_Terrain_File (terrain);
+	if (file.empty () || !Read_Any_File (file, data, path)) {
+		error = "cannot read " + file;
+		return false;
+	}
+	return model.Load (data, error);
+}
+
+
+bool
+EditorMesh_Texture_Exists (const std::string &name)
+{
+	return Texture_Exists (name);
 }

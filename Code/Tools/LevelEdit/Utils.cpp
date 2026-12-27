@@ -50,6 +50,8 @@
 #include "boxrobj.h"
 #include "definitionfactory.h"
 #include "definitionfactorymgr.h"
+#include "editoronlydefinition.h"
+#include "editorchunkids.h"
 #include "nodecategories.h"
 #include "conversationpage.h"
 #include "LoadTimer.h"
@@ -2219,6 +2221,19 @@ Find_Missing_Model (DefinitionClass *definition, CString &model_name)
 {
 	model_name.Empty ();
 	if (definition == NULL) {
+		return false;
+	}
+
+	//
+	//
+	if (definition->Get_Class_ID () == CLASSID_EDITOR_ONLY_OBJECTS) {
+		const char *name = ((EditorOnlyDefinitionClass *)definition)->Get_Model_Name ();
+		RenderObjClass *model = (name != NULL && name[0] != 0) ? ::Create_Render_Obj (::Asset_Name_From_Filename (name)) : NULL;
+		if (model == NULL) {
+			model_name = (name != NULL && name[0] != 0) ? name : "(no model set)";
+			return true;
+		}
+		model->Release_Ref ();
 		return false;
 	}
 

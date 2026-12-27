@@ -1003,7 +1003,8 @@
 #define IDM_EX_SESSION_REVISIONS        34540
 #define IDM_EX_SESSION_BLAME            34541
 #define IDM_EX_SESSION_COLORS           34542
-#define IDM_EX_LAST                     34542
+#define IDM_EX_BAKE_LIGHTMAPS           34543
+#define IDM_EX_LAST                     34543
 #define IDD_EX_GROUPS                   383
 #define IDD_EDITOR_UPDATE               391
 #define IDC_UPD_TEXT                    1960

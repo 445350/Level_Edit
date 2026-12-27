@@ -65,6 +65,7 @@
 #include "staticphys.h"
 #include "savegame.h"
 #include "editorsafety.h"
+#include "editorlightmap.h"
 #include "regkeys.h"
 #include "combat.h"
 #include "assetdep.h"
@@ -151,11 +152,15 @@ ExporterClass::Export_Level (LPCTSTR filename)
 		if (!Export_Level_File ()) {
 			Report.Fail ("the level data could not be written to " + std::string ((LPCTSTR)TempDirectory) + ". The disk may be full");
 		} else if (Check_Level_Files (started)) {
+			std::string old_lightmaps = EditorLightmap_Out_Of_Date ();
+			if (!old_lightmaps.empty ()) {
+				Report.Add_Note (old_lightmaps);
+			}
 			Export_Level_Data ();
 			Export_Dependency_File ();
 			::Export_Find_Files (MixFileCreator, NeededFiles, filename, TempDirectory, Report);
-			if (!Report.Has_Failed () && EditorMixFileCreator::Are_Textures_Compressed ()) {
-				::Export_Compress_Textures (MixFileCreator, TempDirectory, Report);
+			if (!Report.Has_Failed ()) {
+				::Export_Compress_Textures (MixFileCreator, TempDirectory, Report, !EditorMixFileCreator::Are_Textures_Compressed ());
 			}
 
 			//
@@ -493,8 +498,8 @@ ExporterClass::Export_Always_Files (LPCTSTR path)
 		for (size_t name = 0; name < NeededFiles.size (); name ++) {
 			Report.Add_Missing (NeededFiles[name], "in the include list");
 		}
-		if (!Report.Has_Failed () && EditorMixFileCreator::Are_Textures_Compressed ()) {
-			::Export_Compress_Textures (MixFileCreator, TempDirectory, Report);
+		if (!Report.Has_Failed ()) {
+			::Export_Compress_Textures (MixFileCreator, TempDirectory, Report, !EditorMixFileCreator::Are_Textures_Compressed ());
 		}
 
 		//
@@ -1135,8 +1140,8 @@ ExporterClass::Export_Package (LPCTSTR full_path)
 	//
 	if (Make_Temp_Directory ()) {
 		::Export_Find_Files (MixFileCreator, NeededFiles, full_path, TempDirectory, Report);
-		if (!Report.Has_Failed () && EditorMixFileCreator::Are_Textures_Compressed ()) {
-			::Export_Compress_Textures (MixFileCreator, TempDirectory, Report);
+		if (!Report.Has_Failed ()) {
+			::Export_Compress_Textures (MixFileCreator, TempDirectory, Report, !EditorMixFileCreator::Are_Textures_Compressed ());
 		}
 		if (!Report.Has_Failed ()) {
 			MixFileCreator.Generate_Mix_File (full_path, Report);

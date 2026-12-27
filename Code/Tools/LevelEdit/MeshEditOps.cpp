@@ -2736,6 +2736,11 @@ Edit_Deform (ModelClass &model, const MeshParams &params, HostClass &host, std::
 			}
 			region.Pieces[piece].swap (keep);
 		}
+		if (::fabs (region.OutlineDir.Z) > 0.99) {
+			region.OutlineLength = 0;
+		} else {
+			region.Outline.clear ();
+		}
 		region.Min.Z = -1e30;
 		region.Max.Z = 1e30;
 	}
@@ -3327,7 +3332,7 @@ Edit_Add (ModelClass &model, const MeshParams &params, HostClass &host, std::str
 		Vec3 bc[4], tc[4];
 		if (type == "wall") {
 			double height = params.Number ("height", 3.0);
-			double half = params.Number ("thickness", 0.5) * 0.5;
+			double half = params.Number ("thickness", params.Number ("width", 0.5)) * 0.5;
 			bc[0] = from - right * half; bc[1] = from + right * half; bc[2] = to + right * half; bc[3] = to - right * half;
 			for (int k = 0; k < 4; k ++) {
 				tc[k] = bc[k] + Vec3 (0, 0, height);
@@ -3758,6 +3763,10 @@ Edit_Mesh (const std::string &command, ModelClass &model, const MeshParams &para
 			if (!Edit_Mesh ("transform", model, p, host, ignore, error)) {
 				return false;
 			}
+			if (ignore.find ("\"skipped\":") != std::string::npos) {
+				error = "some of these meshes cannot be moved (skinned and camera-aligned ones), so no copies were made: duplicate them one at a time to see which";
+				return false;
+			}
 			params.Read.insert (p.Read.begin (), p.Read.end ());
 		}
 		w.Raw ("created", Json_String_List (made));
@@ -3786,14 +3795,20 @@ Edit_Mesh (const std::string &command, ModelClass &model, const MeshParams &para
 		}
 		std::vector<MeshView> views;
 		std::vector<std::string> skipped;
+		std::vector<std::string> moved;
 		for (size_t index = 0; index < meshes.size (); index ++) {
 			MeshView view;
 			std::string why;
 			if (view.Open (model, meshes[index], why)) {
 				views.push_back (view);
+				moved.push_back (model.Mesh_Name (meshes[index]));
 			} else {
 				skipped.push_back (why);
 			}
+		}
+		if (views.empty ()) {
+			error = skipped.empty () ? std::string ("no meshes to move") : "nothing was changed: " + skipped[0];
+			return false;
 		}
 		Vec3 center;
 		if (!params.Vector ("center", center, error)) {
@@ -3825,7 +3840,7 @@ Edit_Mesh (const std::string &command, ModelClass &model, const MeshParams &para
 			}
 			view.Commit ();
 		}
-		w.Raw ("meshes", Json_String_List (names));
+		w.Raw ("meshes", Json_String_List (moved));
 		w.Raw ("center", Json_Vec (center));
 		if (!skipped.empty ()) {
 			w.Raw ("skipped", Skipped_Json (skipped));

@@ -114,7 +114,7 @@ update can undo it. Each person saves their own presets.
 | Batch and language export | `levels_batch_export`, `strings_export_language` |
 | Conversations | `conversations_list`, `conversation_get`, `conversation_create`, `conversation_update`, `conversation_delete` |
 | Terrain and models | `mesh_open`, `mesh_edit`, `mesh_batch`, `mesh_query`, `mesh_history`, `mesh_save` |
-| Missions | `scripts_list`, `mission_file`, `scripts_build`, `spawn_points`, `string_voice` |
+| Missions | `scripts_list`, `mission_file`, `fixed_camera_create`, `cinematic_music`, `scripts_build`, `spawn_points`, `string_voice` |
 | Test runs in the game | `game_test`, `game_test_report`, `game_test_stop`, `game_test_setup` |
 
 ### Presets and their files

@@ -1348,6 +1348,7 @@ struct CopyStruct
 	Bytes			Data;
 	bool			Replaces;
 	bool			Same;
+	std::string	InGame;
 	std::string	Backup;
 
 	CopyStruct (void) : Replaces (false), Same (false) {}
@@ -1408,6 +1409,7 @@ Check_Copy (CopyStruct &copy, FinderClass &finder, bool overwrite, std::string &
 		place.Name = game_name;
 		if (finder.Bytes_Of (place, stock) && stock == copy.Data) {
 			copy.Same = true;
+			copy.InGame = archive;
 			return true;
 		}
 		if (!overwrite) {
@@ -1643,7 +1645,7 @@ Copies_Json (JsonWriterClass &json, const std::vector<CopyStruct> &copies)
 		json.String ("path", copy.Target.c_str ());
 		json.String ("kind", Kind_Of (copy.Target));
 		json.Integer ("bytes", (int)copy.Data.size ());
-		json.String ("result", copy.Same ? "already there, unchanged" : (copy.Replaces ? "replaced" : "added"));
+		json.String ("result", !copy.InGame.empty () ? ("not copied: the game has the same file in " + copy.InGame).c_str () : copy.Same ? "already there, unchanged" : (copy.Replaces ? "replaced" : "added"));
 		if (!copy.Backup.empty ()) {
 			json.String ("backup", copy.Backup.c_str ());
 		}

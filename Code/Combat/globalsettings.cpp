@@ -42,6 +42,7 @@
 #include "debug.h"
 #include "definitionmgr.h"
 #include "crandom.h"
+#include "settingsinstances.h"
 #include "damage.h"
 
 DECLARE_FORCE_LINK( GlobalSettings )
@@ -125,7 +126,7 @@ GlobalSettingsDef::GlobalSettingsDef( void ) :
 	EDITABLE_PARAM(GlobalSettingsDef, ParameterClass::TYPE_FLOAT, MPStealthDistanceHuman );
 	EDITABLE_PARAM(GlobalSettingsDef, ParameterClass::TYPE_FLOAT, MPStealthDistanceVehicle );
 
-	GlobalSettings = this;
+	GlobalSettings = SettingsInstancesClass<GlobalSettingsDef>::Add( this );
 }
 
 
@@ -145,7 +146,7 @@ const char* GlobalSettingsDef::Get_Default_Soldier_Preset(int player_type) const
 
 GlobalSettingsDef::~GlobalSettingsDef( void )
 {
-	GlobalSettings = NULL;
+	GlobalSettings = SettingsInstancesClass<GlobalSettingsDef>::Remove( this );
 	return ;
 }
 
@@ -674,8 +675,7 @@ HUDGlobalSettingsDef::HUDGlobalSettingsDef( void ) :
 	DamageIndicatorUV(DAMAGE_INDICATOR_UV),
 	DamageDiagIndicatorUV(DAMAGE_DIAG_INDICATOR_UV)
 {
-	WWASSERT( Instance == NULL );	 // Pat, you can remove this if needed 
-	Instance = this;
+	Instance = SettingsInstancesClass<HUDGlobalSettingsDef>::Add( this );
 
 	PARAM_SEPARATOR( HUDGlobalSettingsDef, "Colors" );
 	EDITABLE_PARAM( HUDGlobalSettingsDef, ParameterClass::TYPE_COLOR, NodColor );
@@ -787,8 +787,7 @@ HUDGlobalSettingsDef::HUDGlobalSettingsDef( void ) :
 
 HUDGlobalSettingsDef::~HUDGlobalSettingsDef( void )
 {
-	WWASSERT( Instance == this );
-	Instance = NULL;
+	Instance = SettingsInstancesClass<HUDGlobalSettingsDef>::Remove( this );
 }
 
 uint32	HUDGlobalSettingsDef::Get_Class_ID (void) const	

@@ -631,6 +631,43 @@ MeshParams::Unused (void) const
 	return out;
 }
 
+static double
+Outline_Distance (const std::vector<Vec3> &poly, double x, double y)
+{
+	double best = 1e30;
+	bool inside = false;
+	for (size_t index = 0; index < poly.size (); index ++) {
+		const Vec3 &a = poly[index];
+		const Vec3 &b = poly[(index + 1) % poly.size ()];
+		double dx = b.X - a.X;
+		double dy = b.Y - a.Y;
+		double len2 = dx * dx + dy * dy;
+		double t = (len2 > 0) ? ((x - a.X) * dx + (y - a.Y) * dy) / len2 : 0;
+		t = std::max (0.0, std::min (1.0, t));
+		double ex = a.X + dx * t - x;
+		double ey = a.Y + dy * t - y;
+		best = std::min (best, ex * ex + ey * ey);
+		if ((a.Y > y) != (b.Y > y) && x < a.X + dx * (y - a.Y) / dy) {
+			inside = !inside;
+		}
+	}
+	best = ::sqrt (best);
+	return inside ? -best : best;
+}
+
+static void
+Set_Outline (Region &region, const std::vector<Vec3> &poly, const Vec3 &origin, const Vec3 &dir, double length, const Vec3 &right, const Vec3 &up)
+{
+	if (region.Pieces.size () > 1) {
+		region.Outline = poly;
+		region.OutlineOrigin = origin;
+		region.OutlineDir = dir;
+		region.OutlineRight = right;
+		region.OutlineUp = up;
+		region.OutlineLength = length;
+	}
+}
+
 double
 Region::Distance (const Vec3 &p) const
 {
@@ -652,6 +689,15 @@ Region::Distance (const Vec3 &p) const
 			}
 		}
 		return Solid->Contains (p) ? -1.0 : 1e6;
+	}
+	if (!Outline.empty ()) {
+		Vec3 q = p - OutlineOrigin;
+		double d = Outline_Distance (Outline, Dot (q, OutlineRight), Dot (q, OutlineUp));
+		if (OutlineLength > 0) {
+			double along = Dot (q, OutlineDir);
+			d = std::max (d, std::max (-along, along - OutlineLength));
+		}
+		return d;
 	}
 	double best = 1e30;
 	for (size_t piece = 0; piece < Pieces.size (); piece ++) {
@@ -1015,6 +1061,7 @@ Build_Region (const MeshParams &params, HostClass &host, Region &region, std::st
 		}
 		double grow = params.Number ("grow", 0);
 		Extrusion_Pieces (poly, from - dir * grow, dir, length + grow * 2, right, up, region.Pieces);
+		Set_Outline (region, poly, from - dir * grow, dir, length + grow * 2, right, up);
 		double r = 0;
 		for (size_t index = 0; index < poly.size (); index ++) {
 			r = std::max (r, poly[index].Length ());
@@ -1063,6 +1110,7 @@ Build_Region (const MeshParams &params, HostClass &host, Region &region, std::st
 		double zmin = params.Number ("zmin", -100000);
 		double zmax = params.Number ("zmax", 100000);
 		Extrusion_Pieces (poly, Vec3 (0, 0, zmin), Vec3 (0, 0, 1), zmax - zmin, Vec3 (1, 0, 0), Vec3 (0, 1, 0), region.Pieces);
+		Set_Outline (region, poly, Vec3 (0, 0, zmin), Vec3 (0, 0, 1), zmax - zmin, Vec3 (1, 0, 0), Vec3 (0, 1, 0));
 		region.Min = Vec3 (1e30, 1e30, zmin);
 		region.Max = Vec3 (-1e30, -1e30, zmax);
 		for (size_t index = 0; index < poly.size (); index ++) {

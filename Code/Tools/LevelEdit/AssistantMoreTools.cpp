@@ -107,14 +107,7 @@ Full_Path (const std::string &utf8)
 	if (path.empty ()) {
 		throw MoreErrorClass ("the path is empty");
 	}
-	bool full = (path.size () > 1 && path[1] == ':') || path[0] == '\\' || path[0] == '/';
-	if (!full) {
-		char exe[MAX_PATH] = { 0 };
-		::GetModuleFileNameA (NULL, exe, MAX_PATH);
-		std::string folder = exe;
-		path = folder.substr (0, folder.find_last_of ('\\') + 1) + path;
-	}
-	return path;
+	return EditorBatchClass::Resolve_Path (path);
 }
 
 
@@ -312,9 +305,65 @@ Harvester_Setup (const AJson &args)
 }
 
 
+void
+Add_Numbers (const AJson &value, const char *name, std::string &text)
+{
+	if (value.Is_Array ()) {
+		for (size_t index = 0; index < value.Items.size (); index ++) {
+			Add_Numbers (value.Items[index], name, text);
+		}
+	} else if (value.Is_Number ()) {
+		text += (text.empty () ? "" : ",") + Number (value.Number).substr (1);
+	} else {
+		throw MoreErrorClass (std::string (name) + " must hold numbers");
+	}
+	return ;
+}
+
+
+std::string
+Settings (const AJson &args, const char *leave_out)
+{
+	std::string text;
+	for (size_t index = 0; index < args.Members.size (); index ++) {
+		std::string name = args.Members[index].first;
+		const AJson &value = args.Members[index].second;
+		if (leave_out != NULL && name == leave_out) {
+			continue;
+		}
+		bool names = (name == "presets" || name == "types" || name == "ids" || name == "on" || name == "avoid");
+		if (name == "presets" || name == "types") {
+			name.erase (name.size () - 1);
+		}
+		if (value.Is_Array () && names) {
+			for (size_t item = 0; item < value.Items.size (); item ++) {
+				const AJson &word = value.Items[item];
+				text += " " + Quote (name + "=" + (word.Is_String () ? Utf8_To_Ansi (word.String) : word.Dump ()));
+			}
+		} else if (value.Is_Array ()) {
+			std::string numbers;
+			Add_Numbers (value, name.c_str (), numbers);
+			text += " " + name + "=" + numbers;
+		} else {
+			text += " " + Quote (name + "=" + (value.Is_String () ? Utf8_To_Ansi (value.String) : value.Dump ()));
+		}
+	}
+	return text;
+}
+
+
 std::string
 Run_Tool (const std::string &name, const AJson &args)
 {
+	if (name == "objects_scatter") {
+		return Run ("scatter" + Settings (args, NULL));
+	}
+	if (name == "objects_check") {
+		return Run ("bulk-check" + Settings (args, NULL));
+	}
+	if (name == "objects_batch") {
+		return Run ("bulk-" + args.Get_String ("action") + Settings (args, "action"));
+	}
 	if (name == "objects_duplicate") {
 		return Run ("duplicate" + Word (args, "dx") + Word (args, "dy") + Word (args, "dz") + Words (args, "ids"));
 	}
@@ -392,6 +441,11 @@ Run_Tool (const std::string &name, const AJson &args)
 	if (name == "light_solve") {
 		Run (std::string ("light-solve") + (args.Get_Bool ("occlusion") ? " occlusion" : "") + (args.Get_Bool ("filtering") ? " filtering" : ""));
 		return "{\"solved\":true}";
+	}
+	if (name == "lightmaps") {
+		std::string action = args.Get_String ("action", "status");
+		return Run ("lightmaps-" + action + ((action != "bake") ? std::string () :
+			" quality=" + args.Get_String ("quality", "normal") + (args.Get_Bool ("replace") ? " replace=true" : "")));
 	}
 	if (name == "lights_export") {
 		return Run_File ("export-lights", args);
@@ -542,10 +596,11 @@ Run_Tool (const std::string &name, const AJson &args)
 
 const char *	MoreNames[] =
 {
+	"objects_scatter", "objects_batch", "objects_check",
 	"objects_duplicate", "objects_replace", "objects_lock", "objects_select_same", "objects_export", "objects_import",
 	"tiles_export", "object_sphere", "object_settings", "groups_list", "group_create", "group_select", "group_delete",
 	"building_points", "building_add_point", "building_move_point", "building_remove_point", "harvester_check", "harvester_setup",
-	"level_background", "level_lighting", "light_solve", "lights_export", "lights_import",
+	"level_background", "level_lighting", "light_solve", "lightmaps", "lights_export", "lights_import",
 	"vis_discard", "vis_optimize", "vis_stats", "vis_report", "vis_point", "vis_import", "vis_run_job", "vis_remap_export", "vis_remap_import",
 	"culling_rebuild", "pathfind_raw_sectors", "pathfind_discard", "pathfind_import", "pathfind_show_sectors", "path_test_objects",
 	"flight_data_generate", "ids_check", "ids_fix", "ids_remap", "ids_start", "camera_goto", "camera_settings",
@@ -643,6 +698,7 @@ const char *	Questions[][2] =
 	{ "tiles_export", "write a list of the tiles to %p" },
 	{ "ids_fix", "give new IDs to objects whose IDs collide (this cannot be undone)" },
 	{ "light_solve", "compute the static lighting (this can take minutes)" },
+	{ "lightmaps", "bake or remove the terrain's lightmaps (baking can take minutes)" },
 	{ "lights_export", "export the lights to %p" },
 	{ "lights_import", "import lights from %p (this cannot be undone)" },
 	{ "vis_discard", "throw away the level's VIS data (this cannot be undone)" },
@@ -790,6 +846,67 @@ AssistantMore_Words (const std::string &line, std::vector<std::string> &words)
 
 
 bool
+AssistantMore_Only_Undoable (const std::string &line)
+{
+	std::vector<std::string> words;
+	AssistantMore_Words (line, words);
+	if (words.empty ()) {
+		return false;
+	}
+
+	static const char *undoable[] = { "place", "waypath", "move", "set-position", "rename", "comment", "delete", "drop", "duplicate", "replace",
+		"lock", "unlock", "undo", "redo", "scatter", "bulk-move", "bulk-drop", "bulk-turn", "bulk-delete", "bulk-check",
+		"group-create", "group-delete", "set-preset", "preset-undo", "preset-redo", "preset-add", "preset-add-class", "preset-rename",
+		"mesh-open", "mesh-show", "mesh-apply", "mesh-undo", "mesh-redo", "mesh-close",
+		"mesh-add", "mesh-crop", "mesh-cut", "mesh-deform", "mesh-delete", "mesh-delete-faces", "mesh-delete-proxies", "mesh-duplicate",
+		"mesh-flags", "mesh-import", "mesh-merge", "mesh-model-rename", "mesh-normals", "mesh-paint", "mesh-rename", "mesh-split",
+		"mesh-subdivide", "mesh-texture", "mesh-transform", "mesh-uv" };
+	for (int index = 0; index < (int)(sizeof (undoable) / sizeof (undoable[0])); index ++) {
+		if (::_stricmp (words[0].c_str (), undoable[index]) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+
+bool
+AssistantMore_Is_Incomplete (const std::string &line, std::string &usage)
+{
+	static const struct
+	{
+		const char *	Command;
+		size_t			Least;
+		const char *	Usage;
+	}
+	commands[] =
+	{
+		{ "open", 1, "open <level file>" }, { "save-copy", 1, "save-copy <file>" }, { "include", 0, "" },
+		{ "export-game", 1, "export-game <file.mix>" }, { "export-json", 1, "export-json <file>" },
+		{ "export-pathfind", 1, "export-pathfind <file>" }, { "export-vis", 1, "export-vis <file>" },
+		{ "export-strings", 1, "export-strings <file>" }, { "import-strings", 1, "import-strings <file>" },
+		{ "export-objects", 2, "export-objects <dynamic or static> <file>" }, { "import-objects", 2, "import-objects <dynamic or static> <file>" },
+		{ "export-tiles", 1, "export-tiles <file>" }, { "export-lights", 1, "export-lights <file>" }, { "import-lights", 1, "import-lights <file>" },
+		{ "import-vis", 1, "import-vis <file>..." }, { "import-pathfind", 1, "import-pathfind <file>" }, { "run-vis-job", 1, "run-vis-job <file.job>" },
+		{ "presets-export", 2, "presets-export <preset or class> <file>" }, { "presets-import", 1, "presets-import <file>" },
+		{ "render", 1, "render <picture file> [x y z tx ty tz]" }, { "preset-delete", 1, "preset-delete <preset>" },
+		{ "remap-ids", 1, "remap-ids <id>..." }, { "add-script", 2, "add-script <id> <script> [parameters]" },
+		{ "remove-script", 2, "remove-script <id> <script>" }, { "zone-size", 4, "zone-size <id> <size x> <size y> <size z>" },
+		{ "import-mix", 1, "import-mix <file.mix>" }, { "file-usage", 1, "file-usage <file>" }
+	};
+	std::vector<std::string> words;
+	AssistantMore_Words (line, words);
+	for (int index = 0; !words.empty () && index < (int)(sizeof (commands) / sizeof (commands[0])); index ++) {
+		if (::_stricmp (words[0].c_str (), commands[index].Command) == 0) {
+			usage = commands[index].Usage;
+			return words.size () - 1 < commands[index].Least;
+		}
+	}
+	return false;
+}
+
+
+bool
 AssistantMore_Only_Reads (const std::string &line)
 {
 	std::vector<std::string> words;
@@ -798,7 +915,7 @@ AssistantMore_Only_Reads (const std::string &line)
 		return true;
 	}
 
-	static const char *read_only[] = { "help", "describe", "footprint", "list", "status", "presets", "preset", "groups", "echo",
+	static const char *read_only[] = { "help", "describe", "footprint", "list", "bulk-list", "bulk-select", "status", "presets", "preset", "groups", "echo",
 		"preset-classes", "preset-uses", "preset-files", "preset-files-check", "missing-models",
 		"scripts", "script-list", "spawn-points", "strings", "conversations", "conversation", "path-test", "mission-files",
 		"mission-file-read", "mission-file-search", "game-test-report",

@@ -643,7 +643,10 @@ EditorLibrary_Editor_Step (bool (*ask) (const std::string &question), std::strin
 	INSTALL_STAGE stage = InstallStage;
 	InstallStage = INSTALL_NONE;
 	if (stage == INSTALL_ASK) {
-		if (!ask ("The assistant wants to install this package from the online library into the mod:\n\n" + InstallPlan.Question () + EditorLibraryShare_Question () + "\n\nAllow it?")) {
+		InstallStage = stage;
+		bool yes = ask ("The assistant wants to install this package from the online library into the mod:\n\n" + InstallPlan.Question () + EditorLibraryShare_Question () + "\n\nAllow it?");
+		InstallStage = INSTALL_NONE;
+		if (!yes) {
 			error = "the user said no to this; ask them what they want instead";
 			return false;
 		}
@@ -678,7 +681,10 @@ EditorLibrary_Editor_Step (bool (*ask) (const std::string &question), std::strin
 			if (sure != 0 || question.empty ()) {
 				break;
 			}
-			if (!ask (((stage == UPDATE_UNDO) ? "" : "The assistant wants to update this package in the mod:\n\n") + question + "\n\nAllow it?")) {
+			InstallStage = stage;
+			bool yes = ask (((stage == UPDATE_UNDO) ? "" : "The assistant wants to update this package in the mod:\n\n") + question + "\n\nAllow it?");
+			InstallStage = INSTALL_NONE;
+			if (!yes) {
 				error = "the user said no to this; ask them what they want instead";
 				return false;
 			}

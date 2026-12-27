@@ -38,6 +38,9 @@
 
 #include "visrasterizer.h"
 #include "wwparallel.h"
+#if WWPARALLEL_EDITOR_THREADS
+#include <vector>
+#endif
 #include "camera.h"
 #include "plane.h"
 #include "vp.h"
@@ -301,10 +304,46 @@ bool VisRasterizerClass::Render_Triangles_Clip
 	*/
 	const PlaneClass *planes = Camera->Get_View_Space_Frustum_Planes();
 
+#if WWPARALLEL_EDITOR_THREADS
+	static thread_local std::vector<unsigned char> _outside;
+	if ((int)_outside.size() < vcount) {
+		_outside.resize(vcount);
+	}
+	for (int vert_index=0; vert_index<vcount; vert_index++) {
+		unsigned char bits = 0;
+		for (int plane_index=0; plane_index<6; plane_index++) {
+			if (planes[plane_index].In_Front(tverts[vert_index])) {
+				bits |= (unsigned char)(1 << plane_index);
+			}
+		}
+		_outside[vert_index] = bits;
+	}
+#endif
+
 	/*
 	** 3. Clip triangles to the view volume and pass on to the ID buffer for scan conversion
 	*/
 	for (int tri_index=0; tri_index<tcount; tri_index++) {
+#if WWPARALLEL_EDITOR_THREADS
+		unsigned char outside0 = _outside[tris[tri_index].I];
+		unsigned char outside1 = _outside[tris[tri_index].J];
+		unsigned char outside2 = _outside[tris[tri_index].K];
+		if ((outside0 & outside1 & outside2) != 0) {
+			continue;
+		}
+		if ((outside0 | outside1 | outside2) == 0) {
+			Vector3 inside_verts[3];
+			Camera->Project_Camera_Space_Point(inside_verts[0],tverts[tris[tri_index].I]);
+			Camera->Project_Camera_Space_Point(inside_verts[1],tverts[tris[tri_index].J]);
+			Camera->Project_Camera_Space_Point(inside_verts[2],tverts[tris[tri_index].K]);
+			pixel_passed |= IDBuffer.Render_Triangle(inside_verts[0],inside_verts[1],inside_verts[2]);
+			if (pixel_passed && (IDBuffer.Get_Render_Mode() == IDBufferClass::NON_OCCLUDER_MODE)) {
+				return true;
+			}
+			continue;
+		}
+#endif
+
 		
 		/*
 		** Copy triangle data into the vis clipping structure
@@ -583,6 +622,12 @@ bool IDBufferClass::Render_Triangle(const Vector3 & p0,const Vector3 & p1,const 
 			}
 		}
 	}
+
+#if WWPARALLEL_EDITOR_THREADS
+	if (WWMath::Ceil(points[top].Y) == WWMath::Ceil(points[bottom].Y)) {
+		return false;
+	}
+#endif
 
 	/*
 	** Compute the gradients and set up the edge structures

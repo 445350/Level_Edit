@@ -1,6 +1,6 @@
 # Renegade Level Editor (rebuilt)
 
-[![Download v0.9.3](https://img.shields.io/badge/Download-v0.9.3-blue?logo=windows)](https://renegadeneverdies.com/downloads-library/level-editor/)
+[![Download v0.9.4](https://img.shields.io/badge/Download-v0.9.4-blue?logo=windows)](https://renegadeneverdies.com/downloads-library/level-editor/)
 
 A modernised build of Westwood's Level Editor (LevelEdit) for Command & Conquer
 Renegade.

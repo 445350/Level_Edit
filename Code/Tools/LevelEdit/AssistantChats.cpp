@@ -165,8 +165,9 @@ New_Id (void)
 	SYSTEMTIME now;
 	::GetLocalTime (&now);
 	char id[96];
-	::sprintf (id, "%04d%02d%02d-%02d%02d%02d-%lu-%lu", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond,
-		::GetCurrentProcessId (), ::GetTickCount ());
+	static volatile long number = 0;
+	::sprintf (id, "%04d%02d%02d-%02d%02d%02d-%lu-%lu-%ld", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond,
+		::GetCurrentProcessId (), ::GetTickCount (), ::InterlockedIncrement (&number));
 	return id;
 }
 
@@ -478,9 +479,9 @@ enum { IDC_H_LIST = 5851, IDC_H_DELETE, IDC_H_DELETE_ALL };
 class AssistantHistoryDialogClass : public CDialog
 {
 public:
-	AssistantHistoryDialogClass (CWnd *parent, const std::string &current_id)
+	AssistantHistoryDialogClass (CWnd *parent, const std::vector<std::string> &open_now)
 		:	CDialog (),
-			Current (current_id)
+			OpenNow (open_now)
 	{
 		DialogTemplateClass dlg (Template, DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU, 330, 200, L"Assistant history");
 		typedef DialogTemplateClass T;
@@ -575,7 +576,7 @@ private:
 			wchar_t clock[64] = { 0 };
 			::GetDateFormatW (LOCALE_USER_DEFAULT, DATE_SHORTDATE, &time, NULL, date, 64);
 			::GetTimeFormatW (LOCALE_USER_DEFAULT, TIME_NOSECONDS, &time, NULL, clock, 64);
-			std::wstring line = std::wstring (date) + L"  " + clock + ((Chats[index].Id == Current) ? L"  (open now)  " : L"  ") +
+			std::wstring line = std::wstring (date) + L"  " + clock + ((std::find (OpenNow.begin (), OpenNow.end (), Chats[index].Id) != OpenNow.end ()) ? L"  (open now)  " : L"  ") +
 				Utf8_To_Wide (Chats[index].Title) + (Chats[index].Service.empty () ? L"" : L"   [" + Utf8_To_Wide (Chats[index].Service) + L"]");
 			::SendMessageW (list, LB_ADDSTRING, 0, (LPARAM)line.c_str ());
 			SIZE size = { 0 };
@@ -595,16 +596,16 @@ private:
 		}
 	}
 
-	std::string							Current;
+	std::vector<std::string>		OpenNow;
 	std::vector<AssistantChatInfo>	Chats;
 	std::vector<BYTE>					Template;
 };
 
 
 bool
-Assistant_Show_History (CWnd *parent, const std::string &current_id, std::string &open_id, std::vector<std::string> &deleted)
+Assistant_Show_History (CWnd *parent, const std::vector<std::string> &open_now, std::string &open_id, std::vector<std::string> &deleted)
 {
-	AssistantHistoryDialogClass dialog (parent, current_id);
+	AssistantHistoryDialogClass dialog (parent, open_now);
 	bool open = (dialog.DoModal () == IDOK);
 	open_id = dialog.Chosen;
 	deleted = dialog.Deleted;

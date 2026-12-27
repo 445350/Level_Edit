@@ -27,6 +27,10 @@ void	AssistantMore_Words (const std::string &line, std::vector<std::string> &wor
 
 bool	AssistantMore_Only_Reads (const std::string &line);
 
+bool	AssistantMore_Only_Undoable (const std::string &line);
+
+bool	AssistantMore_Is_Incomplete (const std::string &line, std::string &usage);
+
 bool	EditorAssistant_Run_Command (const std::vector<std::string> &tokens, std::string &result, std::string &error, bool &handled);
 
 #define MORE_PAIR		"{\"type\":\"array\",\"items\":{\"type\":\"number\"},\"minItems\":2,\"maxItems\":2}"
@@ -34,7 +38,39 @@ bool	EditorAssistant_Run_Command (const std::vector<std::string> &tokens, std::s
 #define MORE_BOOL		"{\"type\":\"boolean\"}"
 #define MORE_COUNT	"{\"type\":\"integer\",\"minimum\":0}"
 
+#define MORE_AREA		"\"box\":{\"type\":\"array\",\"items\":{\"type\":\"number\"},\"minItems\":4,\"maxItems\":4,\"description\":\"[x1,y1,x2,y2]\"}," \
+	"\"circle\":{\"type\":\"array\",\"items\":{\"type\":\"number\"},\"minItems\":3,\"maxItems\":3,\"description\":\"[x,y,radius]\"}," \
+	"\"polygon\":{\"type\":\"array\",\"items\":" MORE_PAIR ",\"minItems\":3,\"description\":\"[[x,y],...]\"}," \
+	"\"z\":{\"type\":\"array\",\"items\":{\"type\":\"number\"},\"minItems\":2,\"maxItems\":2,\"description\":\"[lowest,highest]\"}"
+#define MORE_NAMES	"{\"type\":\"array\",\"items\":{\"type\":[\"string\",\"integer\"]},\"minItems\":1}"
+#define MORE_LIST		"{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"minItems\":1}"
+#define MORE_WHICH	"\"presets\":" MORE_NAMES ",\"types\":" MORE_LIST "," MORE_AREA ",\"ids\":" MORE_NAMES ",\"selected\":" MORE_BOOL ",\"all\":" MORE_BOOL
+
 #define ASSISTANT_MORE_TOOLS \
+	{ "objects_scatter", "Place many objects on the ground at once: trees, rocks, props. presets are taken in turn at random (weights: one number " \
+		"for each), count of them inside box, circle or polygon, at random headings (or heading), at least spacing metres apart (default 2) and " \
+		"clear metres from the boxes of other objects (default 0.5). They go on the first ground from above; what stands on it is not ground, " \
+		"but buildings that are part of the terrain model are: leave those out with avoid, or name the ground with on. Both take names of " \
+		"terrain meshes, * for any text (on_parts in the answer shows the names). z keeps them between two heights, for example above the water; " \
+		"max_slope in degrees (default 45); offset lowers (below 0) or lifts them; align tilts them with the ground. The same seed gives the " \
+		"same places. One undo step for all.", \
+		OBJ ("\"presets\":" MORE_NAMES ",\"count\":{\"type\":\"integer\",\"minimum\":1}," MORE_AREA ",\"weights\":{\"type\":\"array\",\"items\":" NUM "}," \
+			"\"spacing\":" NUM ",\"clear\":" NUM ",\"max_slope\":" NUM ",\"on\":" MORE_LIST ",\"avoid\":" MORE_LIST ",\"heading\":" NUM "," \
+			"\"offset\":" NUM ",\"align\":" MORE_BOOL ",\"seed\":" MORE_COUNT, "\"presets\",\"count\""), 0x08 }, \
+	{ "objects_batch", "Do one thing to many objects without listing them. Which ones: presets (names, or masks such as palm*), types (tile, object, " \
+		"spawner, ...), box, circle, polygon or z (where they stand), ids (also ranges such as \\\"1200-1450\\\"), selected, or all=true; an object has " \
+		"to fit everything you give. action: list (how many, of which presets, IDs; limit adds that many positions), select, delete, move " \
+		"(dx, dy, dz; drop=true puts them on the ground after it), drop (onto the ground, up or down; other objects are not ground unless " \
+		"onto=anything), turn (heading, or a random one each). For drop: offset lowers or lifts, align tilts with the ground, and the ground is " \
+		"looked for from up metres above each object (default 50; use 1 under a roof or in a tunnel). One undo step for each call.", \
+		OBJ ("\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"select\",\"delete\",\"move\",\"drop\",\"turn\"]}," MORE_WHICH "," \
+			"\"dx\":" NUM ",\"dy\":" NUM ",\"dz\":" NUM ",\"drop\":" MORE_BOOL ",\"offset\":" NUM ",\"align\":" MORE_BOOL ",\"up\":" NUM "," \
+			"\"onto\":{\"type\":\"string\",\"enum\":[\"ground\",\"anything\"]},\"heading\":" NUM ",\"seed\":" MORE_COUNT ",\"limit\":" MORE_COUNT, "\"action\""), 0x08 }, \
+	{ "objects_check", "Check whether objects stand on the ground: how many float, are buried or have no ground below, and the worst ones. Which " \
+		"objects: as in objects_batch. tolerance in metres (default 0.5); spacing also lists pairs closer than that; fix=true puts the wrong ones " \
+		"on the ground (one undo step). Use it after terrain edits, instead of pictures.", \
+		OBJ (MORE_WHICH ",\"tolerance\":" NUM ",\"spacing\":" NUM ",\"offset\":" NUM ",\"up\":" NUM ",\"onto\":{\"type\":\"string\",\"enum\":[\"ground\",\"anything\"]}," \
+			"\"fix\":" MORE_BOOL ",\"limit\":" MORE_COUNT, ""), 0x08 }, \
 	{ "objects_duplicate", "Copy objects (with their scripts and settings), offset by dx dy dz. Returns the new IDs. Undoable.", \
 		OBJ ("\"ids\":" IDS ",\"dx\":" NUM ",\"dy\":" NUM ",\"dz\":" NUM, "\"ids\",\"dx\",\"dy\",\"dz\""), 0x00 }, \
 	{ "objects_lock", "Lock or unlock objects (locked objects cannot be moved in the 3D view).", \
@@ -84,6 +120,10 @@ bool	EditorAssistant_Run_Command (const std::vector<std::string> &tokens, std::s
 	{ "light_solve", "Compute static vertex lighting (Lighting > Compute Vertex Solve). occlusion casts shadows; filtering smooths. Long on big " \
 		"maps.", \
 		OBJ ("\"occlusion\":" MORE_BOOL ",\"filtering\":" MORE_BOOL, ""), 0x24 }, \
+	{ "lightmaps", "The terrain models' lightmaps (Lighting > Bake Lightmaps): soft shadows and light pools in textures, better than light_solve. " \
+		"status lists every terrain model and whether its bake is out of date; bake makes them from the level's lights, sun and ambient light and saves the " \
+		"models; remove takes them off again. replace: also those that came with a terrain. Not for heightfields. Bake after the lights are final.", \
+		OBJ ("\"action\":{\"type\":\"string\",\"enum\":[\"status\",\"bake\",\"remove\"]},\"quality\":{\"type\":\"string\",\"enum\":[\"draft\",\"normal\",\"high\"]},\"replace\":" MORE_BOOL, ""), 0x24 }, \
 	{ "lights_export", "Export the level's lights to a .wlt file.", \
 		OBJ ("\"path\":" PATH, "\"path\""), 0x22 }, \
 	{ "lights_import", "Import lights from a .wlt file (sun_only: take only its sun settings).", \
@@ -207,7 +247,7 @@ bool	EditorAssistant_Run_Command (const std::vector<std::string> &tokens, std::s
 		"object_settings (a light's or sound's own), groups_list, group_create, group_select, group_delete. " \
 		"Buildings: building_points, building_add_point, building_move_point, building_remove_point, harvester_check, harvester_setup (a team's " \
 		"whole harvester loop). " \
-		"Sky and light: level_background (music, time, clouds, fog, wind, rain), level_lighting (sun, ambient), light_solve, lights_export, lights_import. " \
+		"Sky and light: level_background (music, time, clouds, fog, wind, rain), level_lighting (sun, ambient), light_solve, lightmaps, lights_export, lights_import. " \
 		"VIS and pathfind: vis_discard, vis_optimize, vis_stats, vis_report, vis_point, vis_import, vis_run_job, vis_remap_export, vis_remap_import, " \
 		"culling_rebuild, pathfind_raw_sectors, pathfind_discard, pathfind_import, pathfind_show_sectors, path_test_objects, flight_data_generate. " \
 		"IDs: ids_check, ids_fix, ids_remap, ids_start. " \

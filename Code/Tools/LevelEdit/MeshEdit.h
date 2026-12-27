@@ -129,7 +129,11 @@ struct Region
 	std::string								Description;
 	std::shared_ptr<SolidClass>		Solid;
 
-	Region (void) : All (false) {}
+	std::vector<Vec3>						Outline;
+	Vec3										OutlineOrigin, OutlineDir, OutlineRight, OutlineUp;
+	double									OutlineLength;
+
+	Region (void) : All (false), OutlineLength (0) {}
 	double		Distance (const Vec3 &p) const;
 	bool			Inside (const Vec3 &p, double eps = 1e-6) const	{ return Distance (p) <= eps; }
 	bool			Is_Convex (void) const									{ return All || Pieces.size () == 1; }

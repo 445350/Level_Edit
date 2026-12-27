@@ -49,6 +49,8 @@ public:
 
 	static int			Get_Exit_Code (void)		{ return ExitCode; }
 
+	static std::string	Resolve_Path (const std::string &path);
+
 private:
 	static bool			Pending;
 	static bool			Unattended;

@@ -66,6 +66,12 @@
 #include "ww3d.h"
 #include "wwmemlog.h"
 #include "animatedsoundmgr.h"
+#include "wwparallel.h"
+#if WWPARALLEL_EDITOR_THREADS
+#include <mutex>
+
+static std::recursive_mutex _AnimationMutex;
+#endif
 
 
 /***********************************************************************************************
@@ -737,6 +743,13 @@ void Animatable3DObjClass::Control_Bone(int bindex,const Matrix3D & objtm,bool w
  *=============================================================================================*/
 void Animatable3DObjClass::Update_Sub_Object_Transforms(void)
 {
+#if WWPARALLEL_EDITOR_THREADS
+	std::unique_lock<std::recursive_mutex> lock(_AnimationMutex,std::defer_lock);
+	if (WWParallel::In_Parallel()) {
+		lock.lock();
+	}
+#endif
+
 	/*
 	** The RenderObj impementation will cause our 'container' 
 	** to update if we are not valid yet

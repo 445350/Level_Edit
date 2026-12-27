@@ -59,6 +59,14 @@ public:
 	int									MaxSteps;
 
 	static void		Default_Connections (std::vector<AssistantConnection> &list);
+
+	static bool		Is_Always_Allowed (const std::string &kind);
+	static void		Always_Allow (const std::string &kind);
+	static int		Count_Always_Allowed (void);
+	static void		Forget_Always_Allowed (void);
+
+	static void		Load_Open_Chats (std::vector<std::string> &ids, std::string &active);
+	static void		Save_Open_Chats (const std::vector<std::string> &ids, const std::string &active);
 };
 
 
@@ -70,15 +78,46 @@ struct AssistantToolCall
 	std::string		ArgumentsText;
 };
 
+enum
+{
+	ASSISTANT_MAX_CHOICES = 6
+};
+
+struct AssistantChoice
+{
+	std::string		Label;
+	std::string		Description;
+};
+
+struct AssistantQuestion
+{
+	AssistantQuestion (void) : TakesText (false) {}
+
+	std::string		Text;
+	std::vector<AssistantChoice>	Choices;
+	bool				TakesText;
+};
+
+struct AssistantAnswer
+{
+	std::string		Question;
+	int				Choice;
+	std::string		Text;
+};
+
 struct AssistantToolResult
 {
-	AssistantToolResult (void) : IsError (false), Undoable (false) {}
+	AssistantToolResult (void) : IsError (false), Undoable (false), CanAsk (false) {}
 
 	std::string		CallId;
 	std::string		Text;
 	bool				IsError;
 	std::string		ImageBase64;
 	bool				Undoable;
+
+	bool				CanAsk;
+	AssistantQuestion					Question;
+	std::vector<AssistantAnswer>	Answers;
 };
 
 struct AssistantPicture
@@ -172,6 +211,8 @@ public:
 	virtual void		Save_Point (void) = 0;
 
 	virtual void		Run_Tool (const AssistantToolCall &call, AssistantToolResult &result) = 0;
+
+	virtual void		Allow_Questions (bool allow) = 0;
 };
 
 

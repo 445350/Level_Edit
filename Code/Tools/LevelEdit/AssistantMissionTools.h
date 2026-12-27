@@ -29,6 +29,7 @@ const char *	AssistantMission_Prompt (void);
 #define MISSION_NUM		"{\"type\":\"number\"}"
 #define MISSION_BOOL		"{\"type\":\"boolean\"}"
 #define MISSION_VEC		"{\"type\":\"array\",\"items\":{\"type\":\"number\"},\"minItems\":3,\"maxItems\":3}"
+#define MISSION_TIME		"{\"type\":[\"number\",\"string\"]}"
 #define MISSION_PAIR		"{\"type\":\"array\",\"items\":{\"type\":\"number\"},\"minItems\":2,\"maxItems\":2}"
 
 #define MISSION_CONVERSATION \
@@ -94,6 +95,21 @@ const char *	AssistantMission_Prompt (void);
 		MISSION_OBJ ("\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"read\",\"search\",\"write\",\"edit\"]},\"name\":" MISSION_TEXT "," \
 			"\"text\":" MISSION_TEXT ",\"old_text\":" MISSION_TEXT ",\"new_text\":" MISSION_TEXT ",\"kit\":" MISSION_BOOL "," \
 			"\"first_line\":{\"type\":\"integer\",\"minimum\":1},\"line_count\":{\"type\":\"integer\",\"minimum\":1}", "\"action\""), 0 }, \
+	{ "fixed_camera_create", "Make a cinematic with a camera that stands still, for every player who is in the game: makes the camera, its cinematic " \
+		"<name>.txt and the object that starts it at the start of the map, and puts the files on the include list. Without position, heading_deg or " \
+		"tilt_deg (down is positive) it takes them from the editor's own view. start (default 5) and length (default 10): seconds after the start of " \
+		"the map. The same name again changes the camera. Needs TT 4.x scripts in the game.", \
+		MISSION_OBJ ("\"name\":{\"type\":\"string\",\"description\":\"at most 11 letters, digits, _ and -\"},\"position\":" MISSION_VEC "," \
+			"\"heading_deg\":" MISSION_NUM ",\"tilt_deg\":{\"type\":\"number\",\"minimum\":-89,\"maximum\":89}," \
+			"\"start\":{\"type\":\"number\",\"minimum\":0},\"length\":{\"type\":\"number\",\"minimum\":0.5}", "\"name\""), 0 }, \
+	{ "cinematic_music", "Play chosen parts of music during a cinematic (a .txt, for example one from fixed_camera_create), for every player. Each part " \
+		"plays from..to of file, starting at 'at'. 'at' counts from the start of the cinematic (the start of the map for one from " \
+		"fixed_camera_create), NOT from when its camera comes on: never add the camera's start to it. Times are seconds or \"m:ss\". The parts " \
+		"are cut out of the .mp3 or .wav into the mod. file: a full path, a path in the mod, or the name of one of the game's own tracks. parts " \
+		"replaces all of the cinematic's earlier parts; [] takes the music off; without parts it shows them. The map's own music does not come back by itself.", \
+		MISSION_OBJ ("\"name\":" MISSION_TEXT ",\"parts\":{\"type\":\"array\",\"maxItems\":20,\"items\":" \
+			MISSION_OBJ ("\"file\":" MISSION_TEXT ",\"at\":" MISSION_TIME ",\"from\":" MISSION_TIME ",\"to\":" MISSION_TIME ",\"fade_in\":" MISSION_TIME, \
+			"\"file\",\"at\",\"from\",\"to\"") "}", "\"name\""), 0 }, \
 	{ "scripts_build", "Compile the mod's script source together with Westwood's into the mod's Scripts\\\\scripts2.dll (on a TT game it goes beside TT's scripts.dll) and load it, so its scripts can " \
 		"be put on objects. Returns compiler errors to fix. check_only compiles without loading. Takes up to a minute.", \
 		MISSION_OBJ ("\"check_only\":" MISSION_BOOL, ""), 0x02 | 0x04 }, \
