@@ -39,6 +39,7 @@
 #include "saveloadsubsystem.h"
 #include "persist.h"
 #include "persistfactory.h"
+#include "refcount.h"
 #include "chunkio.h"
 #include "wwdebug.h"
 #include "saveloadstatus.h"
@@ -53,6 +54,7 @@
 SaveLoadSubSystemClass *		SaveLoadSystemClass::SubSystemListHead = NULL;
 PersistFactoryClass *			SaveLoadSystemClass::FactoryListHead = NULL;
 SList<PostLoadableClass>		SaveLoadSystemClass::PostLoadList;
+DynamicVectorClass<RefCountClass *>	SaveLoadSystemClass::KeepList;
 PointerRemapClass					SaveLoadSystemClass::PointerRemapper;
 
 
@@ -96,6 +98,11 @@ bool SaveLoadSystemClass::Load (ChunkLoadClass &cload,bool auto_post_load)
 	WWLOG_INTERMEDIATE("PointerRemapper.Process()");
 	PointerRemapper.Reset();
 	WWLOG_INTERMEDIATE("PointerRemapper.Reset()");
+
+	for (int index=0; index<KeepList.Count(); index++) {
+		KeepList[index]->Release_Ref();
+	}
+	KeepList.Delete_All();
 
 	// Call PostLoad on each PersistClass that wanted post-load
 	if (auto_post_load) {
@@ -205,6 +212,26 @@ void SaveLoadSystemClass::Register_Post_Load_Callback(PostLoadableClass * obj)
 		obj->Set_Post_Load_Registered(true);
 		PostLoadList.Add_Head(obj);
 	}
+}
+
+void SaveLoadSystemClass::Unregister_Post_Load_Callback(PostLoadableClass * obj)
+{
+	if (obj->Is_Post_Load_Registered()) {
+		obj->Set_Post_Load_Registered(false);
+		PostLoadList.Remove(obj);
+	}
+}
+
+void SaveLoadSystemClass::Keep_Until_Loaded(RefCountClass * obj)
+{
+	WWASSERT(obj != NULL);
+	obj->Add_Ref();
+	KeepList.Add(obj);
+}
+
+PostLoadableClass::~PostLoadableClass(void)
+{
+	SaveLoadSystemClass::Unregister_Post_Load_Callback(this);
 }
 
 void SaveLoadSystemClass::Register_Pointer (void *old_pointer, void *new_pointer)

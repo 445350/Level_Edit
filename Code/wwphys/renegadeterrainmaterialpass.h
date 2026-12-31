@@ -93,10 +93,12 @@ public:
 	bool		Save (ChunkSaveClass &csave);
 	bool		Load (ChunkLoadClass &cload);
 	void		Load_Variables (ChunkLoadClass &cload);
+	bool		Is_Valid (int vertex_count, int quad_count);
 
 	///////////////////////////////////////////////////////////////////
 	//	Public member data
 	///////////////////////////////////////////////////////////////////
+	int								MaxVertexCount;
 	int								VertexCount;
 	float *							VertexAlpha;
 	Vector2 *						GridUVs;

@@ -423,6 +423,7 @@ void LightClass::Compute_Lighting(const Vector3 & pos,const Vector3 & norm, Vect
 WW3DErrorType LightClass::Load_W3D(ChunkLoadClass & cload)
 {
 	W3dLightStruct lightinfo;
+	memset(&lightinfo,0,sizeof(lightinfo));
 
 	cload.Open_Chunk();
 	WWASSERT(cload.Cur_Chunk_ID() == W3D_CHUNK_LIGHT_INFO);
@@ -456,6 +457,8 @@ WW3DErrorType LightClass::Load_W3D(ChunkLoadClass & cload)
 	W3dSpotLightStruct				spotinfo;
 	W3dLightAttenuationStruct		atteninfo;
 	Vector3								vec;
+	memset(&spotinfo,0,sizeof(spotinfo));
+	memset(&atteninfo,0,sizeof(atteninfo));
 
 	while (cload.Open_Chunk()) {
 		switch(cload.Cur_Chunk_ID()) 

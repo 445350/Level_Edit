@@ -66,6 +66,10 @@ LPFN_DESTROY_SCRIPT ScriptManager::ScriptDestroyFunct = NULL;
 SimpleDynVecClass<ScriptClass *> ScriptManager::ActiveScriptList;
 SimpleDynVecClass<ScriptClass *> ScriptManager::PendingDestroyList;
 bool	ScriptManager::EnableScriptCreation = true;
+#ifdef PARAM_EDITING_ON
+LPFN_CREATE_SCRIPT ScriptManager::EditorCreateFunct = NULL;
+LPFN_DESTROY_SCRIPT ScriptManager::EditorDestroyFunct = NULL;
+#endif
 
 
 
@@ -79,6 +83,11 @@ void ScriptManager::Init(void)
 	EngineCommands = Get_Script_Commands();
 
 #ifdef	PARAM_EDITING_ON	// Editor build
+	if (EditorCreateFunct != NULL) {
+		ScriptCreateFunct = EditorCreateFunct;
+		ScriptDestroyFunct = EditorDestroyFunct;
+		return;
+	}
 	if (::GetFileAttributes(".\\SCRIPTS2.DLL") != INVALID_FILE_ATTRIBUTES) {
 		Load_Scripts(".\\SCRIPTS2.DLL");
 	} else {

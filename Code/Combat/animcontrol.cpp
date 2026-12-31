@@ -137,7 +137,7 @@ bool	AnimChannelClass::Load( ChunkLoadClass &cload )
 						case MICROCHUNKID_ANIMATION_NAME:
 						{
 							char anim_name[80];
-							cload.Read( anim_name, cload.Cur_Micro_Chunk_Length() );
+							cload.Read_String( anim_name, sizeof( anim_name ) );
 							Set_Animation( anim_name );
 							break;
 						}

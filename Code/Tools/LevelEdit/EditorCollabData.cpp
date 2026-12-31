@@ -503,7 +503,7 @@ CollabGroundClass::Localize_Texture (EditableHeightfieldClass *field, int slot)
 	std::string data, name;
 	if (material != NULL && Save_Texture (field, slot, data, name) &&
 		Is_Foreign ((LPCTSTR)::Get_File_Mgr ()->Make_Relative_Path (material->Get_Texture_Name ())) &&
-		::GetFileAttributes (material->Get_Texture_Name ()) == INVALID_FILE_ATTRIBUTES)
+		::GetFileAttributes (::Get_File_Mgr ()->Make_Full_Path (material->Get_Texture_Name ())) == INVALID_FILE_ATTRIBUTES)
 	{
 		Apply_Texture (field, slot, data);
 	}
@@ -521,6 +521,12 @@ CollabGroundClass::Apply_Texture (EditableHeightfieldClass *field, int slot, con
 	unsigned surface = in.Number ();
 	if (!in.Done () || name.empty () || name.size () > 259 || !(metres > 0.0001F && metres < 1000000.0F)) {
 		return false;
+	}
+	if (Is_Foreign (name) || name.find ("..") != std::string::npos || ::Is_Network_Path (name.c_str ())) {
+		name.erase (0, name.find_last_of ("\\/:") + 1);
+		if (name.empty ()) {
+			return false;
+		}
 	}
 	CString full = ::Get_File_Mgr ()->Make_Full_Path (name.c_str ());
 	TerrainMaterialClass *material = new TerrainMaterialClass;

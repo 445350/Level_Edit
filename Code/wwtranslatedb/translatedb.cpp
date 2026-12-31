@@ -324,7 +324,7 @@ TranslateDBClass::Load_Categories (ChunkLoadClass &cload)
 		//
 		PersistFactoryClass *factory = SaveLoadSystemClass::Find_Persist_Factory (cload.Cur_Chunk_ID ());
 		if (factory != NULL) {
-			TDBCategoryClass *category = (TDBCategoryClass *)factory->Load (cload);
+			TDBCategoryClass *category = dynamic_cast<TDBCategoryClass *> (factory->Load (cload));
 			if (category != NULL) {
 				Add_Category (category, false);
 			}
@@ -354,7 +354,7 @@ TranslateDBClass::Load_Objects (ChunkLoadClass &cload)
 		//
 		PersistFactoryClass *factory = SaveLoadSystemClass::Find_Persist_Factory (cload.Cur_Chunk_ID ());
 		if (factory != NULL) {
-			TDBObjClass *translate_obj = (TDBObjClass *)factory->Load (cload);
+			TDBObjClass *translate_obj = dynamic_cast<TDBObjClass *> (factory->Load (cload));
 			if (translate_obj != NULL) {
 				Add_Object (translate_obj);
 			}

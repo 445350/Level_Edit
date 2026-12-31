@@ -388,7 +388,7 @@ ObjectNodeClass::Create_Game_Obj (void)
 			//
 			if (m_GameObj != NULL) {
 				PhysClass *phys_obj			= Peek_Physics_Obj ();			
-				RenderObjClass *render_obj	= phys_obj->Peek_Model ();
+				RenderObjClass *render_obj	= (phys_obj != NULL) ? phys_obj->Peek_Model () : NULL;
 				if (render_obj != NULL) {
 					render_obj->Set_User_Data ((PVOID)&m_HitTestInfo, FALSE);
 					::Set_Model_Collision_Type (render_obj, COLLISION_TYPE_6);
@@ -408,7 +408,7 @@ ObjectNodeClass::Create_Game_Obj (void)
 				//
 				//	Make sure we don't put the object into the scene prematurely
 				//
-				if (phys_obj->Get_Culling_System () != NULL) {
+				if (phys_obj != NULL && phys_obj->Get_Culling_System () != NULL) {
 					::Get_Scene_Editor ()->Remove_Object (phys_obj);
 				}
 			}

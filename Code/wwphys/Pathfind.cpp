@@ -503,8 +503,11 @@ PathfindClass::Load (ChunkLoadClass &cload)
 						//	If this is a waypath, then register it with the system
 						//
 						if (cload.Cur_Chunk_ID () == PHYSICS_CHUNKID_WAYPATH) {
-							Add_Waypath ((WaypathClass *)object);
-							((WaypathClass *)object)->Release_Ref ();
+							WaypathClass *waypath = dynamic_cast<WaypathClass *> (object);
+							if (waypath != NULL) {
+								Add_Waypath (waypath);
+								waypath->Release_Ref ();
+							}
 						}
 
 					} else {

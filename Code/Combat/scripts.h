@@ -109,7 +109,10 @@ private:
 public:
 	static int Get_Active_Count(void)				{ return ActiveScriptList.Count(); }
 	static ScriptClass * Get_Active(int index)	{ return ActiveScriptList[index]; }
+	static void Set_Editor_Functions(LPFN_CREATE_SCRIPT create, LPFN_DESTROY_SCRIPT destroy) { EditorCreateFunct = create; EditorDestroyFunct = destroy; }
 private:
+	static LPFN_CREATE_SCRIPT EditorCreateFunct;
+	static LPFN_DESTROY_SCRIPT EditorDestroyFunct;
 #endif
 
 	static SimpleDynVecClass<ScriptClass *> ActiveScriptList;

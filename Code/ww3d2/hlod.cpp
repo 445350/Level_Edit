@@ -166,6 +166,7 @@ public:
 	{
 		BoneIndex = w3d_data.BoneIndex;
 		strncpy(Name,w3d_data.Name,sizeof(Name));
+		Name[sizeof(Name)-1] = 0;
 	}
 
 	int					Get_Bone_Index(void)		{ return BoneIndex; }
@@ -600,7 +601,9 @@ WW3DErrorType HLodDefClass::Load_W3D(ChunkLoadClass & cload)
 			return WW3D_ERROR_LOAD_FAILED;
 		}
 
-		Lod[iLOD].Load_W3D(cload);
+		if (!Lod[iLOD].Load_W3D(cload)) {
+			return WW3D_ERROR_LOAD_FAILED;
+		}
 
 		// Close-out the chunk
 		cload.Close_Chunk();
@@ -613,10 +616,14 @@ WW3DErrorType HLodDefClass::Load_W3D(ChunkLoadClass & cload)
 		switch(cload.Cur_Chunk_ID()) 
 		{
 			case W3D_CHUNK_HLOD_AGGREGATE_ARRAY:
-				Aggregates.Load_W3D(cload);
+				if (!Aggregates.Load_W3D(cload)) {
+					return WW3D_ERROR_LOAD_FAILED;
+				}
 				break;
 			case W3D_CHUNK_HLOD_PROXY_ARRAY:
-				read_proxy_array(cload);
+				if (!read_proxy_array(cload)) {
+					return WW3D_ERROR_LOAD_FAILED;
+				}
 				break;
 		}
 		cload.Close_Chunk();
@@ -655,6 +662,12 @@ bool HLodDefClass::read_header(ChunkLoadClass & cload)
 		return false;
 	}
 	cload.Close_Chunk();
+
+	header.Name[sizeof(header.Name)-1] = 0;
+	header.HierarchyName[sizeof(header.HierarchyName)-1] = 0;
+	if ((header.LodCount == 0) || (header.LodCount > cload.Cur_Bytes_Left() / sizeof(W3dHLodArrayHeaderStruct))) {
+		return false;
+	}
 
 	// Copy the name into our internal variable
 	Name = ::_strdup(header.Name);
@@ -696,6 +709,7 @@ bool HLodDefClass::read_proxy_array(ChunkLoadClass & cload)
 	
 	if (!cload.Close_Chunk()) return false;
 
+	if (header.ModelCount > cload.Cur_Bytes_Left() / sizeof(W3dHLodSubObjectStruct)) return false;
 	ProxyArray = NEW_REF(ProxyArrayClass,(header.ModelCount));
 
 	/*
@@ -810,10 +824,15 @@ bool HLodDefClass::SubObjectArrayClass::Load_W3D(ChunkLoadClass & cload)
 	
 	if (!cload.Close_Chunk()) return false;
 
+	if (header.ModelCount > cload.Cur_Bytes_Left() / sizeof(W3dHLodSubObjectStruct)) return false;
+
+	Reset();
 	ModelCount = header.ModelCount;
 	MaxScreenSize = header.MaxScreenSize;
 	ModelName = new char * [ModelCount];
 	BoneIndex = new int [ModelCount];
+	memset(ModelName,0,ModelCount * sizeof(char *));
+	memset(BoneIndex,0,ModelCount * sizeof(int));
 
 	/*
 	** Read each sub object definition
@@ -827,6 +846,7 @@ bool HLodDefClass::SubObjectArrayClass::Load_W3D(ChunkLoadClass & cload)
 
 		if (!cload.Close_Chunk()) return false;
 
+		subobjdef.Name[sizeof(subobjdef.Name)-1] = 0;
 		ModelName[imodel] = strdup(subobjdef.Name);
 		BoneIndex[imodel] = subobjdef.BoneIndex;
 	}

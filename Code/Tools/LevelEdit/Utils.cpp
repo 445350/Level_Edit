@@ -389,7 +389,7 @@ Strip_Filename_From_Path (LPCTSTR path)
 {
 	// Copy the path to a buffer we can modify
 	TCHAR temp_path[MAX_PATH];
-	::lstrcpy (temp_path, path);
+	::lstrcpyn (temp_path, path, MAX_PATH);
 
 	// Find the last occurance of the directory deliminator
 	LPTSTR filename = ::strrchr (temp_path, '\\');
@@ -465,7 +465,7 @@ Up_One_Directory (LPCTSTR path)
 {
 	// Copy the path to a buffer we can modify
 	TCHAR local_copy[MAX_PATH];
-	::lstrcpy (local_copy, path);
+	::lstrcpyn (local_copy, path, MAX_PATH);
 
 	// Strip off the last subdir in the path
 	LPTSTR plast_dir = ::strrchr (local_copy, '\\');
@@ -596,6 +596,60 @@ Is_Path_Relative (LPCTSTR path)
 
 	// Return the true/false result code
 	return relative;
+}
+
+
+////////////////////////////////////////////////////////////////////////////
+//
+//
+//
+////////////////////////////////////////////////////////////////////////////
+bool
+Is_Network_Path (LPCTSTR path)
+{
+	if (path == NULL || (path[0] != '\\' && path[0] != '/')) {
+		return false;
+	}
+	return path[1] == '\\' || path[1] == '/' || path[1] == '?';
+}
+
+
+////////////////////////////////////////////////////////////////////////////
+//
+//
+//
+////////////////////////////////////////////////////////////////////////////
+CString
+Find_Program (LPCTSTR exe_name)
+{
+	DWORD size = ::GetEnvironmentVariable ("PATH", NULL, 0);
+	std::vector<char> folders (size + 1, 0);
+	if (size > 0) {
+		::GetEnvironmentVariable ("PATH", &folders[0], size);
+	}
+	std::string list = &folders[0];
+	for (size_t start = 0; start < list.size (); ) {
+		size_t end = list.find (';', start);
+		end = (end == std::string::npos) ? list.size () : end;
+		std::string folder;
+		for (size_t index = start; index < end; index ++) {
+			if (list[index] != '"') {
+				folder += list[index];
+			}
+		}
+		start = end + 1;
+
+		bool whole = (folder.size () >= 3 && folder[1] == ':' && (folder[2] == '\\' || folder[2] == '/')) ||
+			::Is_Network_Path (folder.c_str ());
+		if (whole) {
+			CString path = ::Make_Path (folder.c_str (), exe_name);
+			DWORD attributes = ::GetFileAttributes (path);
+			if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+				return path;
+			}
+		}
+	}
+	return CString ();
 }
 
 
@@ -764,7 +818,7 @@ Build_List_From_String
 
 		// Determine how many entries there will be in the list
 		for (LPCTSTR entry = buffer;
-			  (entry != NULL) && (entry[1] != 0);
+			  (entry != NULL) && (entry[0] != 0) && (entry[1] != 0);
 			  entry = ::strstr (entry, delimiter)) {
 			
 			// Move past the current delimiter (if necessary)
@@ -784,7 +838,7 @@ Build_List_From_String
 			// Parse the string and pull out its entries.
 			count = 0;
 			for (entry = buffer;
-				  (entry != NULL) && (entry[1] != 0);
+				  (entry != NULL) && (entry[0] != 0) && (entry[1] != 0);
 				  entry = ::strstr (entry, delimiter)) {
 				
 				// Move past the current delimiter (if necessary)

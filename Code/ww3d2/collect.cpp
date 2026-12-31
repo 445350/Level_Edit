@@ -171,9 +171,11 @@ CollectionClass::CollectionClass(const CollectionDefClass & def) :
 	// create the sub objects
 	SubObjects.Resize(def.ObjectNames.Count());
 	for (int i=0; i<def.ObjectNames.Count(); i++) {
-		WWASSERT(SubObjects.Count() == i);
-		SubObjects.Add(WW3DAssetManager::Get_Instance()->Create_Render_Obj(def.ObjectNames[i]));
-		SubObjects[i]->Set_Container(this);
+		RenderObjClass * subobj = WW3DAssetManager::Get_Instance()->Create_Render_Obj(def.ObjectNames[i]);
+		if (subobj != NULL) {
+			SubObjects.Add(subobj);
+			subobj->Set_Container(this);
+		}
 	}
 
 	// Copy the list of placeholder objects from the definition
@@ -1010,6 +1012,8 @@ WW3DErrorType CollectionDefClass::Load(ChunkLoadClass & cload)
 	if (!cload.Close_Chunk()) goto Error;
 
 	strncpy(Name,header.Name,W3D_NAME_LEN);
+	Name[W3D_NAME_LEN-1] = 0;
+	if (header.RenderObjectCount > cload.Cur_Bytes_Left() / 8) goto Error;
 	ObjectNames.Resize(header.RenderObjectCount);
 	
 	while (cload.Open_Chunk()) {
@@ -1018,8 +1022,12 @@ WW3DErrorType CollectionDefClass::Load(ChunkLoadClass & cload)
 		case W3D_CHUNK_COLLECTION_OBJ_NAME:
 			{
 				WWASSERT(cload.Cur_Chunk_Length() > 0);
-				char * name = new char [cload.Cur_Chunk_Length()];
-				cload.Read(name,cload.Cur_Chunk_Length());
+				uint32 length = cload.Cur_Bytes_Left();
+				char * name = new char [length + 1];
+				if (cload.Read(name,length) != length) {
+					length = 0;
+				}
+				name[length] = 0;
 				ObjectNames.Add(name);
 				break;
 			}
@@ -1029,7 +1037,8 @@ WW3DErrorType CollectionDefClass::Load(ChunkLoadClass & cload)
 				// Read the placeholder information from the chunk
 				WWASSERT(cload.Cur_Chunk_Length() > 0);
 				W3dPlaceholderStruct info;
-				cload.Read(&info, sizeof (info));
+				if (cload.Read(&info, sizeof (info)) != sizeof (info)) goto Error;
+				if (info.name_len > cload.Cur_Bytes_Left()) goto Error;
 
 				// Read the placeholder name from the chunk
 				char *name = new char[info.name_len + 1];
@@ -1050,6 +1059,7 @@ WW3DErrorType CollectionDefClass::Load(ChunkLoadClass & cload)
 			}
 
 		case W3D_CHUNK_POINTS:
+			REF_PTR_RELEASE(SnapPoints);
 			SnapPoints = NEW_REF(SnapPointsClass, ());
 			SnapPoints->Load_W3D(cload);
 			break;

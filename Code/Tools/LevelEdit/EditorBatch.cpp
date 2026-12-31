@@ -666,9 +666,15 @@ EditorBatchClass::Run_Command (const char *line, std::string &result, std::strin
 			for (int index = 0; index < list.Count (); index ++) {
 				found = found || (list[index].CompareNoCase (tokens[1].c_str ()) == 0);
 			}
+			CString clean;
+			CString why;
+			if (!found && !FileMgrClass::Is_Safe_Include (tokens[1].c_str (), clean, why)) {
+				error = "cannot include " + tokens[1] + ": " + (LPCTSTR)why;
+				return false;
+			}
 			if (!found) {
 				EditorUndoScopeClass undo ("Include files", EditorUndoScopeClass::SETTINGS);
-				list.Add (tokens[1].c_str ());
+				list.Add (clean);
 			}
 		}
 		result = "[";

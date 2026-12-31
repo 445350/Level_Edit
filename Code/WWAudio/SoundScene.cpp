@@ -1209,7 +1209,7 @@ SoundSceneClass::Load_Static_Sounds (ChunkLoadClass &cload)
 		//
 		PersistFactoryClass *factory = SaveLoadSystemClass::Find_Persist_Factory (cload.Cur_Chunk_ID ());
 		if (factory != NULL) {
-			AudibleSoundClass *sound_obj = (AudibleSoundClass *)factory->Load (cload);
+			AudibleSoundClass *sound_obj = dynamic_cast<AudibleSoundClass *> (factory->Load (cload));
 			if (sound_obj != NULL) {
 				sound_obj->Add_To_Scene (true);
 				REF_PTR_RELEASE (sound_obj);

@@ -154,6 +154,9 @@ inline int VisTableClass::Get_Bit(int i) const
 { 
 	WWASSERT(Buffer != NULL);
 	WWASSERT(i < BitCount);
+	if ((unsigned)i >= (unsigned)BitCount) {
+		return 1;
+	}
 
 	return (Buffer[i>>5] & (0x80000000u >> (i & 0x1F))); 
 }
@@ -162,6 +165,9 @@ inline void VisTableClass::Set_Bit(int i,bool onoff)
 { 
 	WWASSERT(Buffer != NULL);
 	WWASSERT(i < BitCount);
+	if ((unsigned)i >= (unsigned)BitCount) {
+		return;
+	}
 
 	if (onoff) {
 		Buffer[i>>5] |= (0x80000000u >> (i & 0x01F)); 

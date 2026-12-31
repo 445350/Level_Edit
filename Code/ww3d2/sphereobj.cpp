@@ -1097,6 +1097,7 @@ bool SpherePrototypeClass::Load (ChunkLoadClass &cload)
 			
 			case CHUNKID_SPHERE_DEF:
 				cload.Read (&Definition, sizeof (Definition));
+				Definition.Name[sizeof (Definition.Name) - 1] = 0;
 				break;
 
 			case CHUNKID_COLOR_CHANNEL:

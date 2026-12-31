@@ -35,6 +35,7 @@
 #include "wwdebug.h"
 #include "utils.h"
 #include "editorassetmgr.h"
+#include "ScriptMgr.h"
 #include "filemgr.h"
 #include "aabtreecull.h"
 #include "_assetmgr.h"
@@ -429,6 +430,19 @@ Resolve_Editor_Data_Path (CString &data_path)
 
 	return Read_Renegade_Install_Path (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, data_path) ||
 		Read_Renegade_Install_Path (HKEY_CURRENT_USER, 0, data_path);
+}
+
+
+CString
+Get_Game_Folder (void)
+{
+	CString path;
+	if (!Resolve_Editor_Data_Path (path)) {
+		return "";
+	}
+	path.TrimRight ("\\/");
+	int slash = max (path.ReverseFind ('\\'), path.ReverseFind ('/'));
+	return (slash > 0) ? path.Left (slash) : CString ("");
 }
 
 
@@ -943,7 +957,9 @@ CLevelEditApp::InitInstance (void)
 		CString test_company = "Westwood Studios Test" + Hidden_Run_Suffix ();
 		CString test_key = "Software\\" + test_company + "\\LevelEdit";
 		HKEY settings = NULL;
-		::SHDeleteKey (HKEY_CURRENT_USER, test_key);
+		if (::GetEnvironmentVariableA ("LEVELEDIT_TEST_TRUST", NULL, 0) == 0) {
+			::SHDeleteKey (HKEY_CURRENT_USER, test_key);
+		}
 		if (::RegCreateKeyEx (HKEY_CURRENT_USER, test_key, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &settings, NULL) == ERROR_SUCCESS) {
 			::SHCopyKey (HKEY_CURRENT_USER, "Software\\Westwood Studios\\LevelEdit", settings, 0);
 			::RegCloseKey (settings);
@@ -1056,6 +1072,7 @@ CLevelEditApp::InitInstance (void)
 
 	ProgramInstance	= m_hInstance;
 	MainWindow			= m_pMainWnd->m_hWnd;	
+	ScriptMgrClass::Show_Report ();
 	PresetMgrClass::Initialize ();
 	Write_ProcMap_Batch_Trace ("preset manager initialized");
 	Load_Timer_Mark ("presets and preset tree");

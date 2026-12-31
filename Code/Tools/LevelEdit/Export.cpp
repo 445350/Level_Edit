@@ -543,6 +543,35 @@ ExporterClass::Get_Entry_Name (int file_index)
 
 /////////////////////////////////////////////////////////
 //
+//
+/////////////////////////////////////////////////////////
+static bool
+Can_Take_Along (LPCTSTR path)
+{
+	char full[MAX_PATH * 2] = { 0 };
+	char base[MAX_PATH * 2] = { 0 };
+	DWORD length = ::GetFullPathName (path, sizeof (full), full, NULL);
+	DWORD base_length = ::GetFullPathName (::Get_File_Mgr ()->Get_Base_Path (), sizeof (base) - 1, base, NULL);
+	if (length == 0 || length >= sizeof (full) || base_length == 0 || base_length >= sizeof (base) - 1) {
+		return false;
+	}
+	::Delimit_Path (base);
+	if (::strnicmp (full, base, ::lstrlen (base)) == 0) {
+		return true;
+	}
+	static const char * const TYPES[] = { ".w3d", ".tga", ".dds", ".wav", ".mp3" };
+	const char *extension = ::strrchr (full, '.');
+	for (int type = 0; extension != NULL && type < sizeof (TYPES) / sizeof (TYPES[0]); type ++) {
+		if (::lstrcmpi (extension, TYPES[type]) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+
+/////////////////////////////////////////////////////////
+//
 //	Export_Level_Data
 //
 /////////////////////////////////////////////////////////
@@ -563,6 +592,13 @@ ExporterClass::Export_Level_Data (void)
 		//
 		CString file_path  = ::Get_File_Mgr ()->Get_File_Name (file_index);
 		CString entry_name = Get_Entry_Name (file_index);
+
+		//
+		//
+		if (!Can_Take_Along (file_path)) {
+			Report.Add_Note (std::string ((LPCTSTR)file_path) + " is not in the mod and not a model, picture or sound, so it was left out.");
+			continue;
+		}
 
 		//
 		// Add this file to the mix file with the given name
@@ -731,7 +767,12 @@ ExporterClass::Build_File_List (const STRING_LIST &search_list, STRING_LIST &fil
 	// Loop through all the files in our include list
 	//
 	for (int index = 0; index < search_list.Count (); index ++) {
-		CString wildcard = search_list[index];
+		CString wildcard;
+		CString why;
+		if (!FileMgrClass::Is_Safe_Include (search_list[index], wildcard, why)) {
+			Report.Add_Note ("The include list has " + std::string ((LPCTSTR)search_list[index]) + ", which was left out: " + (LPCTSTR)why + ".");
+			continue;
+		}
 		CString search = ::Get_File_Mgr ()->Make_Full_Path (wildcard);
 		
 		//

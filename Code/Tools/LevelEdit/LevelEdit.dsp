@@ -322,6 +322,10 @@ SOURCE=.\EditorMixImport.cpp
 # End Source File
 # Begin Source File
 
+SOURCE=.\EditorMixParts.cpp
+# End Source File
+# Begin Source File
+
 SOURCE=.\EditorBulk.cpp
 # End Source File
 # Begin Source File

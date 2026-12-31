@@ -155,11 +155,45 @@ GitDatabaseClass::Quote (const std::string &text)
 }
 
 
+static std::string
+Find_Git (void)
+{
+	static std::string _git;
+	if (_git.empty ()) {
+		_git = (LPCTSTR)::Find_Program ("git.exe");
+	}
+	static const char * const FOLDERS[][2] = {
+		{ "ProgramW6432",			"\\Git\\cmd\\git.exe" },
+		{ "ProgramFiles",			"\\Git\\cmd\\git.exe" },
+		{ "ProgramFiles(x86)",	"\\Git\\cmd\\git.exe" },
+		{ "LOCALAPPDATA",			"\\Programs\\Git\\cmd\\git.exe" },
+	};
+	for (int index = 0; index < sizeof (FOLDERS) / sizeof (FOLDERS[0]) && _git.empty (); index ++) {
+		char folder[MAX_PATH] = { 0 };
+		DWORD length = ::GetEnvironmentVariable (FOLDERS[index][0], folder, MAX_PATH);
+		if (length > 0 && length < MAX_PATH && folder[1] == ':') {
+			std::string path = std::string (folder) + FOLDERS[index][1];
+			if (::GetFileAttributes (path.c_str ()) != INVALID_FILE_ATTRIBUTES) {
+				_git = path;
+			}
+		}
+	}
+	return _git;
+}
+
+
 bool
 GitDatabaseClass::Run_Git (const std::string &args, std::string *output, DWORD *exit_code, DWORD timeout_ms)
 {
 	std::string folder = m_RepoRoot.empty () ? std::string (AssetPackageMgrClass::Get_Current_Package_Path ()) : m_RepoRoot;
-	std::string command_line = "git -C " + Quote (folder) + " " + args;
+	std::string git = Find_Git ();
+	if (git.empty ()) {
+		if (output != NULL) {
+			*output = "Git was not found. Install Git for Windows, or put its folder on the PATH.";
+		}
+		return false;
+	}
+	std::string command_line = "\"" + git + "\" -C " + Quote (folder) + " " + args;
 
 	SECURITY_ATTRIBUTES security = { sizeof (security), NULL, TRUE };
 	HANDLE read_pipe = NULL;
@@ -197,7 +231,7 @@ GitDatabaseClass::Run_Git (const std::string &args, std::string *output, DWORD *
 		}
 	}
 
-	BOOL started = ::CreateProcess (NULL, &buffer[0], NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &startup, &process);
+	BOOL started = ::CreateProcess (git.c_str (), &buffer[0], NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &startup, &process);
 
 	for (int index = 0; index < override_count; index ++) {
 		::SetEnvironmentVariable (overrides[index].name, had_value[index] ? saved[index].c_str () : NULL);

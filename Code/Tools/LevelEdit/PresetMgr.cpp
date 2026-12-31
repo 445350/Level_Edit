@@ -494,7 +494,7 @@ PresetMgrClass::Load_Presets (ChunkLoadClass &cload)
 		//
 		PersistFactoryClass *factory = SaveLoadSystemClass::Find_Persist_Factory (cload.Cur_Chunk_ID ());
 		if (factory != NULL) {
-			PresetClass *preset = (PresetClass *)factory->Load (cload);
+			PresetClass *preset = dynamic_cast<PresetClass *> (factory->Load (cload));
 			if (preset != NULL) {
 				
 				if (preset->Is_Valid ()) {

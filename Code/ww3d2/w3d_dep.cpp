@@ -227,7 +227,9 @@ static void Scan_Mesh_Header (ChunkLoadClass &cload, StringList &files, const ch
 {
 	// In the mesh header, we want the 'ContainerName' string.
 	W3dMeshHeader3Struct	hdr;
-	cload.Read(&hdr, sizeof(hdr));
+	if (cload.Read(&hdr, sizeof(hdr)) != sizeof(hdr))
+		return;
+	hdr.ContainerName[sizeof(hdr.ContainerName)-1] = 0;
 	if (strcmp(hdr.ContainerName, w3d_name) != 0)
 	{
 		// The container is not this file... Create a W3D filename
@@ -268,7 +270,7 @@ static void Scan_Mesh_Textures (ChunkLoadClass &cload, StringList &files, const 
 					// which is the texture filename. Read it and
 					// add it to the list of files referred to.
 					char texture[_MAX_PATH];
-					cload.Read(texture, cload.Cur_Chunk_Length());
+					cload.Read_String(texture, sizeof(texture));
 					if (*texture)	// don't push empty filenames
 						files.push_back(texture);
 				}
@@ -300,7 +302,9 @@ static void Scan_Anim (ChunkLoadClass &cload, StringList &files, const char *w3d
 		{
 			// Read in the header.
 			W3dAnimHeaderStruct hdr;
+			memset(&hdr, 0, sizeof(hdr));
 			cload.Read(&hdr, sizeof(hdr));
+			hdr.HierarchyName[sizeof(hdr.HierarchyName)-1] = 0;
 			if (strcmp(hdr.HierarchyName, w3d_name) != 0)
 			{
 				const char *hierarchy = Make_W3D_Filename(hdr.HierarchyName);
@@ -333,7 +337,9 @@ static void Scan_Compressed_Anim (ChunkLoadClass &cload, StringList &files, cons
 		{
 			// Read in the header.
 			W3dCompressedAnimHeaderStruct hdr;
+			memset(&hdr, 0, sizeof(hdr));
 			cload.Read(&hdr, sizeof(hdr));
+			hdr.HierarchyName[sizeof(hdr.HierarchyName)-1] = 0;
 			if (strcmp(hdr.HierarchyName, w3d_name) != 0)
 			{
 				const char *hierarchy = Make_W3D_Filename(hdr.HierarchyName);
@@ -366,7 +372,9 @@ static void Scan_HModel (ChunkLoadClass &cload, StringList &files, const char *w
 		{
 			// Read in the header.
 			W3dHModelHeaderStruct hdr;
+			memset(&hdr, 0, sizeof(hdr));
 			cload.Read(&hdr, sizeof(hdr));
+			hdr.HierarchyName[sizeof(hdr.HierarchyName)-1] = 0;
 			if (strcmp(hdr.HierarchyName, w3d_name) != 0)
 			{
 				const char *hierarchy = Make_W3D_Filename(hdr.HierarchyName);
@@ -399,7 +407,9 @@ static void Scan_Emitter (ChunkLoadClass &cload, StringList &files, const char *
 		{
 			// Read in the header.
 			W3dEmitterInfoStruct hdr;
+			memset(&hdr, 0, sizeof(hdr));
 			cload.Read(&hdr, sizeof(hdr));
+			hdr.TextureFilename[sizeof(hdr.TextureFilename)-1] = 0;
 			if (hdr.TextureFilename[0])	// don't push an empty texture name
 				files.push_back(hdr.TextureFilename);
 		}
@@ -427,7 +437,9 @@ static void Scan_Aggregate (ChunkLoadClass &cload, StringList &files, const char
 		if (cload.Cur_Chunk_ID() == W3D_CHUNK_AGGREGATE_INFO)
 		{
 			W3dAggregateInfoStruct chunk;
+			memset(&chunk, 0, sizeof(chunk));
 			cload.Read(&chunk, sizeof(chunk));
+			chunk.BaseModelName[sizeof(chunk.BaseModelName)-1] = 0;
 			if (strcmp(chunk.BaseModelName, w3d_name) != 0)
 			{
 				// Check the name of the base model against the name of this file.
@@ -441,7 +453,9 @@ static void Scan_Aggregate (ChunkLoadClass &cload, StringList &files, const char
 			for (i = 0; i < chunk.SubobjectCount; ++i)
 			{
 				W3dAggregateSubobjectStruct subchunk;
-				cload.Read(&subchunk, sizeof(subchunk));
+				if (cload.Read(&subchunk, sizeof(subchunk)) != sizeof(subchunk))
+					break;
+				subchunk.SubobjectName[sizeof(subchunk.SubobjectName)-1] = 0;
 				if (strcmp(subchunk.SubobjectName, w3d_name) != 0)
 				{
 					// Check the name of the subobject against the name of this file.
@@ -475,7 +489,9 @@ static void Scan_HLOD (ChunkLoadClass &cload, StringList &files, const char *w3d
 		if (cload.Cur_Chunk_ID() == W3D_CHUNK_HLOD_HEADER)
 		{
 			W3dHLodHeaderStruct hdr;
+			memset(&hdr, 0, sizeof(hdr));
 			cload.Read(&hdr, sizeof(hdr));
+			hdr.HierarchyName[sizeof(hdr.HierarchyName)-1] = 0;
 			if (strcmp(hdr.HierarchyName, w3d_name) != 0)
 			{
 				const char *hierarchy = Make_W3D_Filename(hdr.HierarchyName);
@@ -543,7 +559,6 @@ static void Get_W3D_Name (const char *filename, char *w3d_name)
 static const char * Make_W3D_Filename (const char *w3d_name)
 {
 	assert(w3d_name);
-	assert(strlen(w3d_name) < W3D_NAME_LEN);
 
 	// Copy the w3d name into a static buffer, turn it into lowercase
 	// letters, and append a ".w3d" file extension. That's the filename.
@@ -554,7 +569,8 @@ static const char * Make_W3D_Filename (const char *w3d_name)
 		buffer[0] = 0;
 		return buffer;
 	}
-	strcpy(buffer, w3d_name);
+	strncpy(buffer, w3d_name, sizeof(buffer) - 5);
+	buffer[sizeof(buffer) - 5] = 0;
 	char *dot = strchr(buffer, '.');
 	if (dot)
 		*dot = 0;

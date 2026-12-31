@@ -1873,6 +1873,7 @@ RenegadeTerrainPatchClass::Load (ChunkLoadClass &cload)
 			//	Load all the variables from this chunk
 			//
 			case CHUNKID_VARIABLES:
+				Free_Grid ();
 				Load_Variables (cload);
 				break;
 
@@ -1918,7 +1919,9 @@ RenegadeTerrainPatchClass::Load (ChunkLoadClass &cload)
 				//	Read the array of quad flags
 				//
 				int quad_count = (GridPointsX - 1) * (GridPointsY - 1);
-				cload.Read (QuadFlags, sizeof (uint8) * quad_count);
+				if (QuadFlags != NULL && quad_count > 0) {
+					cload.Read (QuadFlags, sizeof (uint8) * quad_count);
+				}
 				break;
 			}
 
@@ -1965,6 +1968,16 @@ RenegadeTerrainPatchClass::Load_Variables (ChunkLoadClass &cload)
 	Set_Has_User_Lighting(IsPreLit);
 
 	//
+	//
+	if (	GridPointsX < 2 || GridPointsY < 2 || GridPointsX > 4096 || GridPointsY > 4096 ||
+			GridPointCount != GridPointsX * GridPointsY)
+	{
+		GridPointsX		= 1;
+		GridPointsY		= 1;
+		GridPointCount	= 1;
+	}
+
+	//
 	//	Allocate and initialize the grid and supporting data structures
 	//
 	Allocate_Grid ();
@@ -1989,12 +2002,18 @@ RenegadeTerrainPatchClass::Load_Materials (ChunkLoadClass &cload)
 				//	Create and load the material
 				//
 				RenegadeTerrainMaterialPassClass *material = new RenegadeTerrainMaterialPassClass;
-				material->Load (cload);
+				material->MaxVertexCount = GridPointCount;
+				int depth = cload.Cur_Chunk_Depth ();
+				bool loaded = material->Load (cload);
+				cload.Close_To_Depth (depth);
 
 				//
-				//	Add the material to our list
 				//
-				MaterialPassList.Add (material);
+				if (loaded && material->Is_Valid (GridPointCount, (GridPointsX - 1) * (GridPointsY - 1))) {
+					MaterialPassList.Add (material);
+				} else {
+					delete material;
+				}
 				break;
 			}
 		}

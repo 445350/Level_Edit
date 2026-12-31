@@ -137,11 +137,14 @@ EditorAssetMgrClass::Determine_Real_Location
 	TCHAR full_path[MAX_PATH];
 	LOAD_TIMER ("asset.real_location");
 
+	CString local_path = ::Get_File_Mgr ()->Avoid_Network (path);
+	path = local_path;
+
 	//
 	// Did the caller supply a path?
 	//
 	if (Is_Full_Path (path)) {
-		::lstrcpy (full_path, path);
+		::lstrcpyn (full_path, path, sizeof (full_path));
 	} else {		
 
 		//
@@ -195,7 +198,7 @@ EditorAssetMgrClass::Determine_Real_Location
 		}
 		search_timer.End ();
 
-		::lstrcpy (full_path, test_path);
+		::lstrcpyn (full_path, test_path, sizeof (full_path));
 	}
 
 	//
@@ -293,19 +296,19 @@ EditorAssetMgrClass::Create_Render_Obj (const char * name)
 
 	if (WW3D_Load_On_Demand && proto == NULL) {	// If we didn't find one, try to load on demand
 		char filename[ MAX_PATH ];
-		sprintf( filename, "%s.W3D", name);
+		sprintf( filename, "%.250s.W3D", name);
 		const char *mesh_name = ::strchr (name, '.');
 		if (mesh_name != NULL) {
-			::lstrcpyn (filename, name, ((int)mesh_name) - ((int)name) + 1);
+			::lstrcpyn (filename, name, min (((int)mesh_name) - ((int)name) + 1, (int)sizeof (filename) - 4));
 			::lstrcat (filename, ".W3D");
 		} else {
-			sprintf( filename, "%s.W3D", name);
+			sprintf( filename, "%.250s.W3D", name);
 		}
 
 		// See if we can determine where this file exists
 		CString real_location;
 		if (Determine_Real_Location (filename, real_location)) {
-			::lstrcpy (filename, real_location);
+			::lstrcpyn (filename, real_location, sizeof (filename));
 		} else {
 			TRACE ("Asset file not found!\n");
 		}
@@ -323,7 +326,10 @@ EditorAssetMgrClass::Create_Render_Obj (const char * name)
 	// use it to create a new instance of the requested asset.
 	if (proto != NULL) {
 		LOAD_TIMER ("asset.proto_create");
-		prenderobj = proto->Create ();
+		AssetNestingClass nesting (proto);
+		if (nesting.Is_OK ()) {
+			prenderobj = proto->Create ();
+		}
 	}
 
 	// Return a pointer to the render object
@@ -349,7 +355,7 @@ EditorAssetMgrClass::Get_HAnim (const char * name)
 		char filename[ MAX_PATH ];
 		const char *animname = strchr( name, '.');
 		if (animname != NULL) {
-			sprintf( filename, "%s.W3D", animname+1);
+			sprintf( filename, "%.250s.W3D", animname+1);
 		} else {
 			TRACE ("Animation has no . in the name\n");
 			return NULL;
@@ -358,7 +364,7 @@ EditorAssetMgrClass::Get_HAnim (const char * name)
 		// See if we can determine where this file exists
 		CString real_location;
 		if (Determine_Real_Location (filename, real_location)) {
-			::lstrcpy (filename, real_location);
+			::lstrcpyn (filename, real_location, sizeof (filename));
 		} else {
 			TRACE ("Asset file not found!\n");
 		}
@@ -391,12 +397,12 @@ EditorAssetMgrClass::Get_HTree (const char * name)
 	if (WW3D_Load_On_Demand && phtree == NULL) {	// If we didn't find it, try to load on demand
 		
 		char filename[ MAX_PATH ];
-		sprintf( filename, "%s.W3D", name);
+		sprintf( filename, "%.250s.W3D", name);
 
 		// See if we can determine where this file exists
 		CString real_location;
 		if (Determine_Real_Location (filename, real_location)) {
-			::lstrcpy (filename, real_location);
+			::lstrcpyn (filename, real_location, sizeof (filename));
 		} else {
 			TRACE ("Asset file not found!\n");
 		}
@@ -618,6 +624,8 @@ FileClass *
 EditorFileFactoryClass::Get_File (char const *filename)
 {
 	CString path;
+	CString local_name = ::Get_File_Mgr ()->Avoid_Network (filename);
+	filename = local_name;
 
 	//
 	//	If the filename contains a relative path, then

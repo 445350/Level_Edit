@@ -284,7 +284,7 @@ VisTableClass * VisTableMgrClass::Get_Vis_Table(int id,bool allocate/*= false*/)
 	/*
 	** if id is invalid, return NULL
 	*/
-	if ((id == -1) || (id >= VisTables.Count())) {
+	if ((id < 0) || (id >= VisTables.Count())) {
 #ifdef WWDEBUG
 		if (id > 0) WWDEBUG_SAY(("Vis Table ID out of range: %d\r\n",id));
 #endif
@@ -363,7 +363,7 @@ void VisTableMgrClass::Update_Vis_Table(int id,VisTableClass * pvs)
 
 bool VisTableMgrClass::Has_Vis_Table(int id)
 {
-	return (VisTables[id] != NULL);
+	return (id >= 0) && (id < VisTables.Count()) && (VisTables[id] != NULL);
 }
 
 void VisTableMgrClass::Notify_Frame_Ended(void)
@@ -414,6 +414,8 @@ void VisTableMgrClass::Save(ChunkSaveClass & csave)
 }
 
 
+enum { MAX_VIS_COUNT = 1000000 };
+
 void VisTableMgrClass::Load(ChunkLoadClass & cload)
 {
 	WWMEMLOG(MEM_VIS);
@@ -434,6 +436,12 @@ void VisTableMgrClass::Load(ChunkLoadClass & cload)
 
 	if (version < 0x00010001) {
 		WWDEBUG_SAY(("Obsolete Vis-Data detected, Reseting Visiblity System!\r\n"));
+		Reset();
+		return;
+	}
+
+	if ((VisSectorCount < 0) || (VisSectorCount > MAX_VIS_COUNT) || (VisObjectCount < 0) || (VisObjectCount > MAX_VIS_COUNT)) {
+		WWDEBUG_SAY(("Damaged Vis-Data detected, Reseting Visiblity System!\r\n"));
 		Reset();
 		return;
 	}
@@ -458,10 +466,12 @@ void VisTableMgrClass::Load(ChunkLoadClass & cload)
 
 			case VISMGR_CHUNK_VISTABLEDATA:
 				WWASSERT(id != 0xFFFFFFFF);
-				if (VisTables[id] == NULL) {
-					VisTables[id] = new CompressedVisTableClass;
+				if (id < (uint32)VisTables.Count()) {
+					if (VisTables[id] == NULL) {
+						VisTables[id] = new CompressedVisTableClass;
+					}
+					VisTables[id]->Load(cload);
 				}
-				VisTables[id]->Load(cload);
 
 				id = 0xFFFFFFFF;
 				break;

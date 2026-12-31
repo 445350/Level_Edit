@@ -624,7 +624,7 @@ void MeshMatDescClass::Install_UV_Array(int pass,int stage,Vector2 * uvs,int cou
 		** Find the first empty UV-array slot
 		*/
 		int new_index = 0;
-		while ((UV[new_index] != NULL) && (new_index < MAX_UV_ARRAYS)) {
+		while ((new_index < MAX_UV_ARRAYS) && (UV[new_index] != NULL)) {
 			new_index++;
 		}
 

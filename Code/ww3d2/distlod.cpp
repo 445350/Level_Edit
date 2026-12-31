@@ -305,6 +305,7 @@ WW3DErrorType DistLODDefClass::Load_W3D(ChunkLoadClass & cload)
 		}
 
 		// Add the information from the chunk into the LOD array
+		lodStruct.RenderObjName[sizeof(lodStruct.RenderObjName)-1] = 0;
 		Lods[iLOD].Name = nstrdup (lodStruct.RenderObjName);
 		Lods[iLOD].ResUpDist = lodStruct.LODMin;
 		Lods[iLOD].ResDownDist = lodStruct.LODMax;
@@ -347,6 +348,11 @@ bool DistLODDefClass::read_header(ChunkLoadClass & cload)
 	}
 
 	cload.Close_Chunk();
+
+	lodHeader.Name[sizeof(lodHeader.Name)-1] = 0;
+	if ((lodHeader.NumLODs == 0) || (lodHeader.NumLODs > cload.Cur_Bytes_Left() / sizeof(W3dLODStruct))) {
+		return false;
+	}
 
 	// Copy the name into our internal variable
 	Name = ::nstrdup (lodHeader.Name);

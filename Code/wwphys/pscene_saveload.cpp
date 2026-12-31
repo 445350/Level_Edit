@@ -444,7 +444,7 @@ void PhysicsSceneClass::Load_Static_Objects(ChunkLoadClass & cload)
 			PersistFactoryClass * fact = SaveLoadSystemClass::Find_Persist_Factory(cload.Cur_Chunk_ID());
 			WWASSERT(fact != NULL);
 			if (fact) {
-				obj = (StaticPhysClass *)fact->Load(cload);
+				obj = dynamic_cast<StaticPhysClass *>(fact->Load(cload));
 			}
 			cload.Close_Chunk();
 
@@ -465,8 +465,10 @@ void PhysicsSceneClass::Load_Static_Objects(ChunkLoadClass & cload)
 			** - If it requires time-stepping, add to the timestep list
 			** - Let the base SceneClass notify the render object that it has been added.
 			*/
-			Internal_Add_Static_Object(obj);
-			obj->Release_Ref();
+			if (obj) {
+				Internal_Add_Static_Object(obj);
+				obj->Release_Ref();
+			}
 
 		} else {
 			WWDEBUG_SAY(("Unhandled Chunk: 0x%x in file %s, line %d\n",cload.Cur_Chunk_ID(),__FILE__,__LINE__));
@@ -519,7 +521,7 @@ void PhysicsSceneClass::Load_Static_Lights(ChunkLoadClass & cload)
 			PersistFactoryClass * fact = SaveLoadSystemClass::Find_Persist_Factory(cload.Cur_Chunk_ID());
 			WWASSERT(fact != NULL);
 			if (fact) {
-				obj = (LightPhysClass *)fact->Load(cload);
+				obj = dynamic_cast<LightPhysClass *>(fact->Load(cload));
 			}
 			cload.Close_Chunk();
 			cload.Close_Chunk();
@@ -537,8 +539,10 @@ void PhysicsSceneClass::Load_Static_Lights(ChunkLoadClass & cload)
 			/*
 			** Finish installing the object into the physics scene
 			*/
-			Internal_Add_Static_Light(obj);
-			obj->Release_Ref();
+			if (obj) {
+				Internal_Add_Static_Light(obj);
+				obj->Release_Ref();
+			}
 
 		} else {
 			WWDEBUG_SAY(("Unhandled Chunk: 0x%x in file &s, line %d\n",cload.Cur_Chunk_ID(),__FILE__,__LINE__));
@@ -620,12 +624,15 @@ void PhysicsSceneClass::Load_Dynamic_Objects(ChunkLoadClass & cload)
 			PersistFactoryClass * fact = SaveLoadSystemClass::Find_Persist_Factory(cload.Cur_Chunk_ID());
 			WWASSERT(fact != NULL);
 			if (fact) {
-				obj = (PhysClass *)fact->Load(cload);
+				obj = dynamic_cast<PhysClass *>(fact->Load(cload));
 			}
 			cload.Close_Chunk();
 			cload.Close_Chunk();
 			
 			WWASSERT(obj);
+			if (obj == NULL) {
+				continue;
+			}
 			
 			/* 
 			** Add the object to the dynamic culling system

@@ -208,7 +208,12 @@ EditScriptClass::Update_Data (void)
 		}
 
 		// Was there a default value?
-		if (def_index != -1) {
+		if (def_index != -1 && def_index >= param_desc.GetLength ()) {
+			int equals = type.Find ('=');
+			def_value = type.Mid (equals + 1);
+			type = type.Left (equals);
+			type.TrimRight ();
+		} else if (def_index != -1) {
 			name = param_desc.Left (def_index);
 			def_value = &(((LPCTSTR)param_desc)[def_index+1]);
 		}
@@ -329,8 +334,7 @@ EditScriptClass::Load (ChunkLoadClass &cload)
 				//	Read the parameter value string from the chunk
 				//
 				StringClass values;
-				int len = cload.Cur_Chunk_Length ();
-				cload.Read (values.Get_Buffer (len), len);
+				Chunk_Load_WWString (cload, values);
 
 				//
 				//

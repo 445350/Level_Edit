@@ -91,7 +91,7 @@ public:
 	AABTreeClass(const AABTreeClass & that);
 	~AABTreeClass(void);
 
-	void						Load_W3D(ChunkLoadClass & cload);
+	bool						Load_W3D(ChunkLoadClass & cload,int mesh_poly_count);
 
 	int						Get_Node_Count(void) { return NodeCount; }
 	int						Get_Poly_Count(void) { return PolyCount; }
@@ -110,8 +110,8 @@ private:
 	
 	AABTreeClass &			operator = (const AABTreeClass & that);
 
-	void						Read_Poly_Indices(ChunkLoadClass & cload);
-	void						Read_Nodes(ChunkLoadClass & cload);
+	bool						Read_Poly_Indices(ChunkLoadClass & cload,int mesh_poly_count);
+	bool						Read_Nodes(ChunkLoadClass & cload);
 	
 	void						Build_Tree_Recursive(AABTreeBuilderClass::CullNodeStruct * node,int &curpolyindex);
 	void						Reset(void);

@@ -757,7 +757,7 @@ NodeMgrClass::Load_Node_List (ChunkLoadClass &cload, NODE_LIST &node_list)
 		//
 		PersistFactoryClass *factory = SaveLoadSystemClass::Find_Persist_Factory (cload.Cur_Chunk_ID ());
 		if (factory != NULL) {
-			NodeClass *node = (NodeClass *)factory->Load (cload);
+			NodeClass *node = dynamic_cast<NodeClass *> (factory->Load (cload));
 			if (node != NULL) {
 				
 				//
@@ -780,6 +780,7 @@ NodeMgrClass::Load_Node_List (ChunkLoadClass &cload, NODE_LIST &node_list)
 					node_list.Add (node);
 
 				} else {
+					SaveLoadSystemClass::Keep_Until_Loaded (node);
 					WWDEBUG_SAY (("No preset for linked node %s.\r\n", node->Get_Name ()));
 				}
 
@@ -844,7 +845,7 @@ NodeMgrClass::Load_Nodes (ChunkLoadClass &cload)
 			NodeClass *node = NULL;
 			{
 				LOAD_TIMER ("nodes.factory_load");
-				node = (NodeClass *)factory->Load (cload);
+				node = dynamic_cast<NodeClass *> (factory->Load (cload));
 			}
 			if (node != NULL) {
 				
@@ -871,6 +872,7 @@ NodeMgrClass::Load_Nodes (ChunkLoadClass &cload)
 				} else {
 					node->Add_Ref ();
 					removed_node_list.Add (node);
+					SaveLoadSystemClass::Keep_Until_Loaded (node);
 
 					WWDEBUG_SAY (("No preset for %s, removing from level.\r\n", node->Get_Name ()));
 				}

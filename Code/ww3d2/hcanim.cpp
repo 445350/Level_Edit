@@ -216,6 +216,7 @@ void HCompressedAnimClass::Free(void)
 {
 	if (NodeMotion != NULL) {
 		delete[] NodeMotion;
+		NodeMotion = NULL;
 	}
 }
 
@@ -257,6 +258,8 @@ int HCompressedAnimClass::Load_W3D(ChunkLoadClass & cload)
 
 	cload.Close_Chunk();
 
+	aheader.HierarchyName[sizeof(aheader.HierarchyName)-1] = 0;
+	aheader.Name[sizeof(aheader.Name)-1] = 0;
 	strcpy(Name,aheader.HierarchyName);
 	strcat(Name,".");
 	strcat(Name,aheader.Name);
@@ -278,7 +281,9 @@ int HCompressedAnimClass::Load_W3D(ChunkLoadClass & cload)
 	Flavor    = aheader.Flavor;
   																					
 	// Just for now                                          
-	WWASSERT((Flavor == ANIM_FLAVOR_TIMECODED)||(Flavor == ANIM_FLAVOR_ADAPTIVE_DELTA));
+	if ((Flavor != ANIM_FLAVOR_TIMECODED) && (Flavor != ANIM_FLAVOR_ADAPTIVE_DELTA)) {
+		goto Error;
+	}
 
 	NodeMotion = new NodeCompressedMotionStruct[ NumNodes ];
 	if (NodeMotion == NULL) {
@@ -308,6 +313,7 @@ int HCompressedAnimClass::Load_W3D(ChunkLoadClass & cload)
 					case ANIM_FLAVOR_TIMECODED:
 						
 						if (!read_channel(cload,&tc_chan)) {
+							delete tc_chan;
 							goto Error;
 						}			
 						if (tc_chan->Get_Pivot() < NumNodes) {
@@ -325,6 +331,7 @@ int HCompressedAnimClass::Load_W3D(ChunkLoadClass & cload)
 
 					case ANIM_FLAVOR_ADAPTIVE_DELTA:
 						if (!read_channel(cload,&ad_chan)) {
+							delete ad_chan;
 							goto Error;
 						}			
 						if (ad_chan->Get_Pivot() < NumNodes) {
@@ -343,6 +350,7 @@ int HCompressedAnimClass::Load_W3D(ChunkLoadClass & cload)
 	
 			case W3D_CHUNK_COMPRESSED_BIT_CHANNEL:
 				if (!read_bit_channel(cload,&newbitchan)) {
+					delete newbitchan;
 					goto Error;
 				}
 				if (newbitchan->Get_Pivot() < NumNodes) {

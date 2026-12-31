@@ -345,6 +345,11 @@ template<class T> T
 LERPAnimationChannelClass<T>::Evaluate (float time)
 {
 	int key_count	= m_Data.Count ();
+	if (key_count <= 0) {
+		KeyClass empty;
+		::memset (&empty, 0, sizeof (empty));
+		return empty.Get_Value ();
+	}
 	T value			= m_Data[key_count - 1].Get_Value ();
 
 	//

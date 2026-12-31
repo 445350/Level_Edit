@@ -227,6 +227,12 @@ public:
 	// Seek over a block of bytes in the stream (same as Read but don't copy the data to a buffer)
 	uint32				Seek(uint32 nbytes);
 
+	uint32				Cur_Bytes_Left();
+
+	bool					Read_String(char * buf, uint32 bufsize);
+
+	void					Close_To_Depth(int depth);
+
 	// Sneak peek at the next chunk that will be opened.  Beware, if you need
 	// this, then you are probably hacking so be careful!
 	bool					Peek_Next_Chunk(uint32 * set_id,uint32 * set_size);
@@ -248,6 +254,29 @@ private:
 	MicroChunkHeader	MCHeader;
 
 };
+
+template<class T>
+inline void Chunk_Load_WWString(ChunkLoadClass &cload, T &var)
+{
+	uint32 length = cload.Cur_Bytes_Left();
+	char *buffer = (char *)var.Get_Buffer(length + 1);
+	if (cload.Read(buffer, length) != length) {
+		length = 0;
+	}
+	buffer[length] = 0;
+}
+
+template<class T>
+inline void Chunk_Load_WideString(ChunkLoadClass &cload, T &var)
+{
+	uint32 length = cload.Cur_Bytes_Left();
+	unsigned short *buffer = (unsigned short *)var.Get_Buffer((length + 1) / 2 + 1);
+	if (cload.Read(buffer, length) != length) {
+		length = 0;
+	}
+	buffer[length / 2] = 0;
+}
+
 
 /*
 ** WRITE_WWSTRING_CHUNK	- use this one-line macro to easily create a chunk to save a potentially
@@ -295,10 +324,10 @@ private:
 **
 */
 #define READ_WWSTRING_CHUNK(cload,id,var)		\
-	case (id):	cload.Read(var.Get_Buffer(cload.Cur_Chunk_Length()),cload.Cur_Chunk_Length()); break;	\
+	case (id):	Chunk_Load_WWString(cload,var); break;	\
 
 #define READ_WIDESTRING_CHUNK(cload,id,var)		\
-	case (id):	cload.Read(var.Get_Buffer((cload.Cur_Chunk_Length()+1)/2),cload.Cur_Chunk_Length()); break;	\
+	case (id):	Chunk_Load_WideString(cload,var); break;	\
 
 
 /*
@@ -368,13 +397,13 @@ private:
 	}
 
 #define READ_MICRO_CHUNK_STRING(cload,id,var,size)		\
-	case (id):	WWASSERT(cload.Cur_Micro_Chunk_Length() <= size); cload.Read(var,cload.Cur_Micro_Chunk_Length()); break;	\
+	case (id):	cload.Read_String(var,size); break;	\
 
 #define READ_MICRO_CHUNK_WWSTRING(cload,id,var)		\
-	case (id):	cload.Read(var.Get_Buffer(cload.Cur_Micro_Chunk_Length()),cload.Cur_Micro_Chunk_Length()); break;	\
+	case (id):	Chunk_Load_WWString(cload,var); break;	\
 
 #define READ_MICRO_CHUNK_WIDESTRING(cload,id,var)		\
-	case (id):	cload.Read(var.Get_Buffer((cload.Cur_Micro_Chunk_Length()+1)/2),cload.Cur_Micro_Chunk_Length()); break;	\
+	case (id):	Chunk_Load_WideString(cload,var); break;	\
 
 /*
 ** These load macros make it easier to add extra code to a specifc case
@@ -383,10 +412,10 @@ private:
 	cload.Read(&var,sizeof(var)); \
 
 #define LOAD_MICRO_CHUNK_WWSTRING(cload,var)		\
-	cload.Read(var.Get_Buffer(cload.Cur_Micro_Chunk_Length()),cload.Cur_Micro_Chunk_Length());	\
+	Chunk_Load_WWString(cload,var);	\
 
 #define LOAD_MICRO_CHUNK_WIDESTRING(cload,var)		\
-	cload.Read(var.Get_Buffer((cload.Cur_Micro_Chunk_Length()+1)/2),cload.Cur_Micro_Chunk_Length());	\
+	Chunk_Load_WideString(cload,var);	\
 
 
 /*

@@ -79,6 +79,12 @@ static float filtertable[FILTER_TABLE_SIZE] = {
 };
 static bool table_valid = false; 
 
+static bool Is_Vector_Length_OK(uint32 type,int length)
+{
+	return length == ((type == ANIM_CHANNEL_Q) ? 4 : 1);
+}
+
+
 /*********************************************************************************************** 
  * MotionChannelClass::MotionChannelClass -- constructor                                       * 
  *                                                                                             * 
@@ -175,9 +181,16 @@ bool MotionChannelClass::Load_W3D(ChunkLoadClass & cload)
 	Type 			 = chan.Flags;
 	PivotIdx   = chan.Pivot;
 
+	if ((LastFrame < FirstFrame) || !Is_Vector_Length_OK(Type,VectorLen)) {
+		return false;
+	}
+
 	unsigned int num_floats = LastFrame-FirstFrame+1;//(datasize / sizeof(float32)) + 1;
 	num_floats*=VectorLen;
 	unsigned int datasize=(num_floats-1)*sizeof(float);
+	if (datasize > cload.Cur_Bytes_Left()) {
+		return false;
+	}
 
 	Data = new float32[num_floats];
 	Data[0] = chan.Data[0];
@@ -286,6 +299,10 @@ bool BitChannelClass::Load_W3D(ChunkLoadClass & cload)
 	Type = chan.Flags;
 	PivotIdx = chan.Pivot;
 	DefaultVal = chan.DefaultVal;
+
+	if (LastFrame < FirstFrame) {
+		return false;
+	}
 
 	uint32 numbits = LastFrame - FirstFrame + 1;
 	uint32 numbytes = (numbits + 7) / 8;
@@ -400,9 +417,15 @@ bool TimeCodedMotionChannelClass::Load_W3D(ChunkLoadClass & cload)
 	PivotIdx     = chan.Pivot;
 	PacketSize   = VectorLen+1;
 	CachedIdx	 = 0;
+
+	if (	!Is_Vector_Length_OK(Type,VectorLen) || (NumTimeCodes < 1) || 
+			(NumTimeCodes > numInts / PacketSize)) 
+	{
+		return false;
+	}
 	LastTimeCodeIdx = (NumTimeCodes-1) * PacketSize;
 
-	Data = new uint32[numInts];
+	Data = new uint32[numInts + 1];
 	Data[0] = chan.Data[0];
 	
 	if (cload.Read(&(Data[1]), datasize) != datasize) {
@@ -577,11 +600,16 @@ uint32 TimeCodedMotionChannelClass::binary_search_index(uint32 timecode)
 
 		dx += leftIdx;
 
+		if (dx < 0) return(0);
+		if (dx > (int)NumTimeCodes - 2) return(LastTimeCodeIdx);
+
+
 		idx = dx * PacketSize;
 
 		time = Data[idx] & ~W3D_TIMECODED_BINARY_MOVEMENT_FLAG;
 
 		if (timecode < time) {
+			if (dx <= leftIdx) return(idx);
 			rightIdx = dx;
 			continue;
 		}
@@ -768,6 +796,10 @@ bool TimeCodedBitChannelClass::Load_W3D(ChunkLoadClass & cload)
 	DefaultVal = chan.DefaultVal;
 	CachedIdx = 0;
 
+	if ((NumTimeCodes < 1) || (NumTimeCodes - 1 > cload.Cur_Bytes_Left() / sizeof(uint32))) {
+		return false;
+	}
+
 	uint32 bytesleft = (NumTimeCodes - 1) * sizeof(uint32);
 
 	assert((sizeof(W3dTimeCodedBitChannelStruct) + bytesleft) == (unsigned)chunk_size);
@@ -838,6 +870,7 @@ int TimeCodedBitChannelClass::Get_Bit(int frame)
 
 
 // Begin Adaptive Delta
+#define PACKET_SIZE (9)
 
 
 /*********************************************************************************************** 
@@ -918,7 +951,7 @@ void AdaptiveDeltaMotionChannelClass::Free(void)
 	}
 
 	if (CacheData) {
-		delete CacheData;
+		delete[] CacheData;
 		CacheData = NULL;
 	}
 
@@ -954,9 +987,26 @@ bool AdaptiveDeltaMotionChannelClass::Load_W3D(ChunkLoadClass & cload)
 	NumFrames	= chan.NumFrames;
 	Scale			= chan.Scale;
 	CacheFrame	= 0x7FFFFFFF;	// a big number, so we know its not valid
+	if (!Is_Vector_Length_OK(Type,VectorLen) || (NumFrames < 1)) {
+		return false;
+	}
+	unsigned int group_size = PACKET_SIZE * VectorLen;
+	unsigned int groups = ((NumFrames - 1) / 16) + (((NumFrames - 1) % 16) ? 1 : 0);
+	if ((groups > 0) && (groups - 1 > (datasize + sizeof(uint32)) / group_size)) {
+		return false;
+	}
+	unsigned int needed = (sizeof(uint32) * VectorLen) + (groups * group_size);
+	if ((datasize + sizeof(uint32) + group_size) < needed) {
+		return false;
+	}
+	if (numInts < (needed / sizeof(uint32)) + 1) {
+		numInts = (needed / sizeof(uint32)) + 1;
+	}
+
 	CacheData   = new float[VectorLen * 2]; // cacheframe & cachedframe+1 by VectorLen
 
-	Data = new uint32[numInts];
+	Data = new uint32[numInts + 1];
+	memset(Data,0,(numInts + 1) * sizeof(uint32));
 	Data[0] = chan.Data[0];
 	
 	if (cload.Read(&(Data[1]), datasize) != datasize) {

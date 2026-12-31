@@ -295,6 +295,9 @@ Http_Error (int status, const std::string &body)
 		case 529:	::strcpy (prefix, "the service is overloaded (529)");		break;
 		default:		::sprintf (prefix, "the service answered %d", status);		break;
 	}
+	if (status >= 300 && status < 400) {
+		return std::string (prefix) + ": it wants to send the request to another address, which is not done. Check the base URL";
+	}
 	return std::string (prefix) + (message.empty () ? "" : ": " + message);
 }
 

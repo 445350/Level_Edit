@@ -115,7 +115,7 @@ public:
 protected:
 
 	void							Free(void);	
-	void							read_channel(ChunkLoadClass & cload,int channel);
+	bool							read_channel(ChunkLoadClass & cload,int channel);
 	void							write_channel(ChunkSaveClass & csave,int channel);
 	void							Resolve_Pivot_Channels(void);
 
@@ -157,6 +157,7 @@ public:
 	void					Get_Morph_Info(float morph_frame,int * pose_frame0,int * pose_frame1,float * fraction);
 
 	void					Add_Key (uint32 morph_frame, uint32 pose_frame);
+	int					Get_Key_Count (void) const				{ return Keys.Count (); }
 
 private:
 

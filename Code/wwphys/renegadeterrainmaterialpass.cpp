@@ -71,6 +71,7 @@ RenegadeTerrainMaterialPassClass::RenegadeTerrainMaterialPassClass (void)	:
 	VertexAlpha (NULL),
 	GridUVs (NULL),
 	Material (NULL),
+	MaxVertexCount (0),
 	VertexCount (0)
 {
 	::memset (VertexIndexMap, 0, sizeof (VertexIndexMap));
@@ -265,6 +266,46 @@ RenegadeTerrainMaterialPassClass::Save (ChunkSaveClass &csave)
 
 //////////////////////////////////////////////////////////////////////
 //
+//
+//
+//////////////////////////////////////////////////////////////////////
+bool
+RenegadeTerrainMaterialPassClass::Is_Valid (int vertex_count, int quad_count)
+{
+	if (Material == NULL || VertexCount != vertex_count || VertexAlpha == NULL || GridUVs == NULL) {
+		return false;
+	}
+
+	for (int pass = 0; pass < PASS_COUNT; pass ++) {
+		int quads		= QuadList[pass].Count ();
+		int vertices	= VertexRenderList[pass].Count ();
+
+		if (quads > 65535 / 6 || vertices > 65535) {
+			return false;
+		}
+		for (int index = 0; index < quads; index ++) {
+			if (QuadList[pass][index] < 0 || QuadList[pass][index] >= quad_count) {
+				return false;
+			}
+		}
+		for (int vertex = 0; vertex < vertices; vertex ++) {
+			if (VertexRenderList[pass][vertex] < 0 || VertexRenderList[pass][vertex] >= vertex_count) {
+				return false;
+			}
+		}
+		for (int entry = 0; entry < vertex_count; entry ++) {
+			if (VertexIndexMap[pass][entry] < -1 || VertexIndexMap[pass][entry] >= vertices) {
+				return false;
+			}
+		}
+	}
+
+	return true;
+}
+
+
+//////////////////////////////////////////////////////////////////////
+//
 //	Load
 //
 //////////////////////////////////////////////////////////////////////
@@ -296,6 +337,7 @@ RenegadeTerrainMaterialPassClass::Load (ChunkLoadClass &cload)
 				//
 				//	Load the material
 				//
+				REF_PTR_RELEASE (Material);
 				Material = new TerrainMaterialClass;
 				Material->Load (cload);
 				break;
@@ -303,6 +345,9 @@ RenegadeTerrainMaterialPassClass::Load (ChunkLoadClass &cload)
 
 			case CHUNKID_QUAD_LIST:
 			{
+				if (pass + 1 >= PASS_COUNT) {
+					return false;
+				}
 				pass ++;
 				
 				//
@@ -310,6 +355,9 @@ RenegadeTerrainMaterialPassClass::Load (ChunkLoadClass &cload)
 				//
 				int count = 0;
 				cload.Read (&count, sizeof (int));
+				if (count < 0 || (uint32)count > cload.Cur_Bytes_Left () / sizeof (int)) {
+					return false;
+				}
 
 				//
 				//	Allocate enough room for this many quads and read them in...
@@ -329,6 +377,9 @@ RenegadeTerrainMaterialPassClass::Load (ChunkLoadClass &cload)
 				//
 				int count = 0;
 				cload.Read (&count, sizeof (int));
+				if (pass < 0 || count < 0 || (uint32)count > cload.Cur_Bytes_Left () / sizeof (int)) {
+					return false;
+				}
 
 				//
 				//	Allocate enough room for this many vertices and read them in...
@@ -342,6 +393,9 @@ RenegadeTerrainMaterialPassClass::Load (ChunkLoadClass &cload)
 			}
 
 			case CHUNKID_VERTEX_INDEX_MAP:
+				if (pass < 0) {
+					return false;
+				}
 				cload.Read (VertexIndexMap[pass], sizeof (int) * VertexCount);
 				break;
 		}
@@ -376,8 +430,10 @@ RenegadeTerrainMaterialPassClass::Load_Variables (ChunkLoadClass &cload)
 	}
 
 	//
-	//	Allocate the necessary data structures
 	//
+	if (vertex_count < 0 || vertex_count > MaxVertexCount || VertexAlpha != NULL) {
+		return ;
+	}
 	Allocate (vertex_count);
 	return ;
 }

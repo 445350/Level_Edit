@@ -99,6 +99,8 @@ public:
 	// From PersistClass
 	//
 	virtual const PersistFactoryClass &	Get_Factory (void) const;
+	void											On_Post_Load (void);
+	static bool									Is_Live (const void *object);
 
 	//
 	//	RTTI

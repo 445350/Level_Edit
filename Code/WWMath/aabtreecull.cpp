@@ -161,7 +161,7 @@ void AABTreeCullSystemClass::Add_Object_Internal(CullableClass * obj,int node_in
 	obj->Set_Cull_Link(new_link);
 
 #ifdef PARAM_EDITING_ON
-	if (node_index >= NodeCount || IndexedNodes == NULL) {
+	if (node_index < 0 || node_index >= NodeCount || IndexedNodes == NULL) {
 		node_index = -1;
 	}
 #endif
@@ -745,10 +745,16 @@ void AABTreeCullSystemClass::Load(ChunkLoadClass & cload)
 	Reset_Statistics();
 }
 
-void AABTreeCullSystemClass::Load_Nodes(AABTreeNodeClass * node,ChunkLoadClass & cload)
+void AABTreeCullSystemClass::Load_Nodes(AABTreeNodeClass * node,ChunkLoadClass & cload,int depth)
 {
+	if (depth > 2048) {
+		return;
+	}
+
 	// Open the node description
-	cload.Open_Chunk();
+	if (!cload.Open_Chunk()) {
+		return;
+	}
 	WWASSERT(cload.Cur_Chunk_ID() == AABTREE_CHUNK_AABNODE);
 	
 	// Load the node description.  
@@ -758,7 +764,10 @@ void AABTreeCullSystemClass::Load_Nodes(AABTreeNodeClass * node,ChunkLoadClass &
 	IOAABNodeStruct node_desc;
 	memset(&node_desc,0,sizeof(IOAABNodeStruct));
 	
-	cload.Open_Chunk(); 
+	if (!cload.Open_Chunk()) {
+		cload.Close_Chunk();
+		return;
+	}
 	if (cload.Cur_Chunk_ID() == AABTREE_CHUNK_AABNODE_INFO) {
 
 		// Loading the legacy format...
@@ -788,10 +797,11 @@ void AABTreeCullSystemClass::Load_Nodes(AABTreeNodeClass * node,ChunkLoadClass &
 	node->Box.Extent.Z = node_desc.Extent.Z;
 
 	// Load the contents of the node.
-	cload.Open_Chunk();
-	WWASSERT(cload.Cur_Chunk_ID() == AABTREE_CHUNK_AABNODE_CONTENTS);
-	Load_Node_Contents(node,cload);
-	cload.Close_Chunk();
+	if (cload.Open_Chunk()) {
+		WWASSERT(cload.Cur_Chunk_ID() == AABTREE_CHUNK_AABNODE_CONTENTS);
+		Load_Node_Contents(node,cload);
+		cload.Close_Chunk();
+	}
 
 	// Close the node description
 	cload.Close_Chunk(); 
@@ -801,7 +811,7 @@ void AABTreeCullSystemClass::Load_Nodes(AABTreeNodeClass * node,ChunkLoadClass &
 		WWASSERT(node->Front == NULL);
 		node->Front = new AABTreeNodeClass();
 		node->Front->Parent = node;
-		Load_Nodes(node->Front,cload);
+		Load_Nodes(node->Front,cload,depth + 1);
 	}
 	
 	// if we have a back child, load it
@@ -809,7 +819,7 @@ void AABTreeCullSystemClass::Load_Nodes(AABTreeNodeClass * node,ChunkLoadClass &
 		WWASSERT(node->Back == NULL);
 		node->Back = new AABTreeNodeClass();
 		node->Back->Parent = node;
-		Load_Nodes(node->Back,cload);
+		Load_Nodes(node->Back,cload,depth + 1);
 	}
 }
 
@@ -869,11 +879,12 @@ void AABTreeCullSystemClass::Save_Nodes(AABTreeNodeClass * node,ChunkSaveClass &
 
 void AABTreeCullSystemClass::Load_Object_Linkage(ChunkLoadClass & cload,CullableClass * obj)
 {
-	uint32 index;
-	cload.Open_Chunk();
-	WWASSERT(cload.Cur_Chunk_ID() == AABTREE_CHUNK_NODE_INDEX);
-	cload.Read(&index,sizeof(index));
-	cload.Close_Chunk();
+	uint32 index = 0xFFFFFFFF;
+	if (cload.Open_Chunk()) {
+		WWASSERT(cload.Cur_Chunk_ID() == AABTREE_CHUNK_NODE_INDEX);
+		cload.Read(&index,sizeof(index));
+		cload.Close_Chunk();
+	}
 
 	Add_Object_Internal(obj,index);
 }

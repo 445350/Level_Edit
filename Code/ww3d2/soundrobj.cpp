@@ -619,6 +619,7 @@ SoundRenderObjDefClass::Read_Header (ChunkLoadClass &cload)
 			//
 			// Copy the names from the header structure
 			//
+			header.Name[sizeof (header.Name) - 1] = 0;
 			Name			= header.Name;
 			Version		= header.Version;
 			Flags			= (SoundRenderObjClass::FLAGS)header.Flags;

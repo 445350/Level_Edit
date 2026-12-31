@@ -70,7 +70,9 @@ bool TimeCodedMorphKeysClass::Load_W3D(ChunkLoadClass & cload)
 
 	W3dMorphAnimKeyStruct w3dkey;
 	for (uint32 i=0; i<key_count; i++) {
-		cload.Read(&w3dkey,sizeof(w3dkey));
+		if (cload.Read(&w3dkey,sizeof(w3dkey)) != sizeof(w3dkey)) {
+			return false;
+		}
 		Keys.Add (MorphKeyStruct (w3dkey.MorphFrame, w3dkey.PoseFrame));
 	}
 	CachedIdx = 0;
@@ -109,6 +111,11 @@ void TimeCodedMorphKeysClass::Get_Morph_Info(float morph_frame,int * pose_frame0
 	}
 
 	int key_index = get_index(morph_frame);
+	if (key_index + 1 >= Keys.Count ()) {
+		*pose_frame0 = *pose_frame1 = Keys[Keys.Count ()-1].PoseFrame;
+		*fraction = 0.0f;
+		return;
+	}
 
 	*pose_frame0 = Keys[key_index].PoseFrame;
 	*pose_frame1 = Keys[key_index+1].PoseFrame;
@@ -552,10 +559,21 @@ int HMorphAnimClass::Load_W3D(ChunkLoadClass & cload)
 
 	// read in the animation header
 	W3dMorphAnimHeaderStruct header;
-	cload.Open_Chunk();
-	WWASSERT(cload.Cur_Chunk_ID() == W3D_CHUNK_MORPHANIM_HEADER);
-	cload.Read(&header,sizeof(header));
+	if (!cload.Open_Chunk()) {
+		return LOAD_ERROR;
+	}
+	if (	(cload.Cur_Chunk_ID() != W3D_CHUNK_MORPHANIM_HEADER) ||
+			(cload.Read(&header,sizeof(header)) != sizeof(header))) 
+	{
+		return LOAD_ERROR;
+	}
 	cload.Close_Chunk();
+	header.Name[sizeof(header.Name)-1] = 0;
+	header.HierarchyName[sizeof(header.HierarchyName)-1] = 0;
+
+	if ((header.ChannelCount == 0) || (header.ChannelCount > cload.Cur_Bytes_Left() / 8)) {
+		return LOAD_ERROR;
+	}
 
 	strncpy(AnimName,header.Name,sizeof(AnimName));
    strncpy(HierarchyName,header.HierarchyName,sizeof(HierarchyName));
@@ -574,6 +592,7 @@ int HMorphAnimClass::Load_W3D(ChunkLoadClass & cload)
 	ChannelCount = header.ChannelCount;
 
 	PoseData = new HAnimClass * [ChannelCount];
+	memset(PoseData,0,ChannelCount * sizeof(HAnimClass *));
 	MorphKeyData = new TimeCodedMorphKeysClass[ChannelCount];
 	PivotChannel = new uint32[NumNodes];
 	memset(PivotChannel,0,NumNodes * sizeof(uint32));
@@ -584,29 +603,52 @@ int HMorphAnimClass::Load_W3D(ChunkLoadClass & cload)
 		switch(cload.Cur_Chunk_ID()) 
 		{
 		case W3D_CHUNK_MORPHANIM_CHANNEL:
-			read_channel(cload,cur_channel++);
+			if ((cur_channel >= ChannelCount) || !read_channel(cload,cur_channel++)) {
+				Free();
+				return LOAD_ERROR;
+			}
 			break;
 
 		case W3D_CHUNK_MORPHANIM_PIVOTCHANNELDATA:
-			cload.Read(PivotChannel,cload.Cur_Chunk_Length());	
+			{
+				uint32 size = NumNodes * sizeof(uint32);
+				if (size > cload.Cur_Bytes_Left()) {
+					size = cload.Cur_Bytes_Left();
+				}
+				cload.Read(PivotChannel,size);	
+			}
 			break;
 		};
 		cload.Close_Chunk();
+	}
+
+	for (int pivot=0; pivot<NumNodes; pivot++) {
+		uint32 channel = PivotChannel[pivot];
+		if (	(channel >= (uint32)ChannelCount) || (PoseData[channel] == NULL) ||
+				(PoseData[channel]->Get_Num_Pivots() <= pivot) || 
+				(MorphKeyData[channel].Get_Key_Count() == 0)) 
+		{
+			WWDEBUG_SAY(("Damaged morph animation %s\n",Name));
+			Free();
+			return LOAD_ERROR;
+		}
 	}
 	return OK;
 
 }
 
-void HMorphAnimClass::read_channel(ChunkLoadClass & cload,int channel)
+bool HMorphAnimClass::read_channel(ChunkLoadClass & cload,int channel)
 {
-	WWASSERT(channel >= 0);
-	WWASSERT(channel < ChannelCount);
+	if ((channel < 0) || (channel >= ChannelCount)) {
+		return false;
+	}
 
 	StringClass anim_name;
 
-	cload.Open_Chunk();
-	WWASSERT(cload.Cur_Chunk_ID() == W3D_CHUNK_MORPHANIM_POSENAME);
-	cload.Read(anim_name.Get_Buffer(cload.Cur_Chunk_Length()),cload.Cur_Chunk_Length());
+	if (!cload.Open_Chunk() || (cload.Cur_Chunk_ID() != W3D_CHUNK_MORPHANIM_POSENAME)) {
+		return false;
+	}
+	Chunk_Load_WWString(cload,anim_name);
 	cload.Close_Chunk();
 	
 	//StringClass channel_anim_name;
@@ -614,10 +656,14 @@ void HMorphAnimClass::read_channel(ChunkLoadClass & cload,int channel)
 	PoseData[channel] = WW3DAssetManager::Get_Instance()->Get_HAnim(anim_name);
 	WWASSERT(PoseData[channel] != NULL);
 
-	cload.Open_Chunk();
-	WWASSERT(cload.Cur_Chunk_ID() == W3D_CHUNK_MORPHANIM_KEYDATA);
-	MorphKeyData[channel].Load_W3D(cload);
+	if (!cload.Open_Chunk() || (cload.Cur_Chunk_ID() != W3D_CHUNK_MORPHANIM_KEYDATA)) {
+		return false;
+	}
+	if (!MorphKeyData[channel].Load_W3D(cload)) {
+		return false;
+	}
 	cload.Close_Chunk();
+	return true;
 }
 
 

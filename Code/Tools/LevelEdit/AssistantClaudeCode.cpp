@@ -317,13 +317,40 @@ File_Exists (const std::wstring &path)
 }
 
 static std::wstring
+Search_Path (const wchar_t *exe_name)
+{
+	DWORD size = ::GetEnvironmentVariableW (L"PATH", NULL, 0);
+	std::vector<wchar_t> buffer (size + 1, 0);
+	if (size > 0) {
+		::GetEnvironmentVariableW (L"PATH", &buffer[0], size);
+	}
+	std::wstring list = &buffer[0];
+	for (size_t start = 0; start < list.size (); ) {
+		size_t end = list.find (L';', start);
+		end = (end == std::wstring::npos) ? list.size () : end;
+		std::wstring folder;
+		for (size_t index = start; index < end; index ++) {
+			if (list[index] != L'"') {
+				folder += list[index];
+			}
+		}
+		start = end + 1;
+		bool drive = folder.size () >= 3 && folder[1] == L':' && (folder[2] == L'\\' || folder[2] == L'/');
+		if ((drive || folder.compare (0, 2, L"\\\\") == 0) && File_Exists (folder + L"\\" + exe_name)) {
+			return folder + L"\\" + exe_name;
+		}
+	}
+	return std::wstring ();
+}
+
+static std::wstring
 Find_Claude (const AssistantConnection &connection)
 {
 	if (!connection.BaseUrl.empty ()) {
 		return Utf8_To_Wide (connection.BaseUrl);
 	}
-	wchar_t found[MAX_PATH] = { 0 };
-	if (::SearchPathW (NULL, L"claude.exe", NULL, MAX_PATH, found, NULL) > 0) {
+	std::wstring found = Search_Path (L"claude.exe");
+	if (!found.empty ()) {
 		return found;
 	}
 	wchar_t profile[MAX_PATH] = { 0 };

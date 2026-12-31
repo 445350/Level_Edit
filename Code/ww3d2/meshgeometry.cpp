@@ -1573,7 +1573,9 @@ WW3DErrorType MeshGeometryClass::Load_W3D(ChunkLoadClass & cload)
 	/*
 	**	Open the first chunk, it should be the mesh header
 	*/
-	cload.Open_Chunk();
+	if (!cload.Open_Chunk()) {
+		return WW3D_ERROR_LOAD_FAILED;
+	}
 	
 	if (cload.Cur_Chunk_ID() != W3D_CHUNK_MESH_HEADER3) {
 		WWDEBUG_SAY(("Old format mesh mesh, no longer supported.\n"));
@@ -1585,6 +1587,16 @@ WW3DErrorType MeshGeometryClass::Load_W3D(ChunkLoadClass & cload)
 		goto Error;
 	}
 	cload.Close_Chunk();
+
+	header.MeshName[W3D_NAME_LEN-1] = 0;
+	header.ContainerName[W3D_NAME_LEN-1] = 0;
+	if (	(header.NumVertices == 0) || (header.NumTris == 0) ||
+			(header.NumVertices > cload.Cur_Bytes_Left() / sizeof(W3dVectorStruct)) ||
+			(header.NumTris > cload.Cur_Bytes_Left() / sizeof(W3dTriStruct))) 
+	{
+		WWDEBUG_SAY(("Damaged mesh %s: bad vertex or triangle count\n",header.MeshName));
+		goto Error;
+	}
 
 	/*
 	** Process the header
@@ -1651,7 +1663,13 @@ WW3DErrorType MeshGeometryClass::Load_W3D(ChunkLoadClass & cload)
 		Set_Flag(CAST_SHADOW,true);
 	}
 
-	read_chunks(cload);
+	if (read_chunks(cload) != WW3D_ERROR_OK) {
+		goto Error;
+	}
+
+	if (Get_Flag(SKIN) && (get_bone_links(false) == NULL)) {
+		Set_Flag(SKIN,false);
+	}
 
 	/*
 	** If this is a pre-3.0 mesh and it has vertex influences,
@@ -1853,6 +1871,11 @@ WW3DErrorType MeshGeometryClass::read_triangles(ChunkLoadClass & cload)
 		}
 
 		// set the vertex indices
+		if (	(tri.Vindex[0] >= (uint32)VertexCount) || (tri.Vindex[1] >= (uint32)VertexCount) || 
+				(tri.Vindex[2] >= (uint32)VertexCount)) 
+		{
+			return WW3D_ERROR_LOAD_FAILED;
+		}
 		vi[i].I = tri.Vindex[0];
 		vi[i].J = tri.Vindex[1];
 		vi[i].K = tri.Vindex[2];
@@ -1901,7 +1924,8 @@ WW3DErrorType MeshGeometryClass::read_user_text(ChunkLoadClass & cload)
 	/*
 	** Allocate the buffer and read in the text
 	*/
-	UserText = NEW_REF(ShareBufferClass<char>,(textlen));
+	UserText = NEW_REF(ShareBufferClass<char>,(textlen + 1));
+	UserText->Get_Array()[textlen] = 0;
 
 	if (cload.Read(UserText->Get_Array(),textlen) != textlen) {
 		return WW3D_ERROR_LOAD_FAILED;
@@ -1963,6 +1987,9 @@ WW3DErrorType MeshGeometryClass::read_vertex_shade_indices(ChunkLoadClass & cloa
 		if (cload.Read(&si,sizeof(uint32)) != sizeof(uint32)) {
 			return WW3D_ERROR_LOAD_FAILED;
 		}
+		if (si >= (uint32)VertexCount) {
+			return WW3D_ERROR_LOAD_FAILED;
+		}
 		shade_index[i] = si;
 	}
 	return WW3D_ERROR_OK;
@@ -1985,8 +2012,11 @@ WW3DErrorType MeshGeometryClass::read_aabtree(ChunkLoadClass &cload)
 {
 	REF_PTR_RELEASE(CullTree);
 	CullTree = NEW_REF(AABTreeClass,());
-	CullTree->Load_W3D(cload);
-	CullTree->Set_Mesh(this);
+	if (CullTree->Load_W3D(cload,PolyCount)) {
+		CullTree->Set_Mesh(this);
+	} else {
+		REF_PTR_RELEASE(CullTree);
+	}
 	return (WW3D_ERROR_OK);
 }
 

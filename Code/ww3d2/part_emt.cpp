@@ -65,6 +65,8 @@ bool ParticleEmitterClass::DebugDisable = false;
 bool ParticleEmitterClass::DefaultRemoveOnComplete = true;
 
 
+enum { MAX_BUFFER_PARTICLES = 500000 };
+
 ParticleEmitterClass::ParticleEmitterClass(float emit_rate, unsigned int burst_size,
 			Vector3Randomizer *pos_rnd, Vector3 base_vel, Vector3Randomizer *vel_rnd, float out_vel,
 			float vel_inherit_factor, 
@@ -99,7 +101,9 @@ ParticleEmitterClass::ParticleEmitterClass(float emit_rate, unsigned int burst_s
 	IsInScene(false)
 {
 	EmitRate		= emit_rate	>	0.0f ? (unsigned int)(1000.0f / emit_rate) : 1000U;
+	EmitRate		= MAX(EmitRate, 1U);
 	BurstSize	= burst_size != 0	? burst_size : 1;
+	BurstSize	= MIN(BurstSize, (unsigned int)MAX_BUFFER_PARTICLES);
 	max_age		= max_age	> 	0.0f ? max_age : 1.0f;
 	VelRand->Scale(0.001f);
 
@@ -109,6 +113,7 @@ ParticleEmitterClass::ParticleEmitterClass(float emit_rate, unsigned int burst_s
 	int max_num = BurstSize * emit_rate * (max_age + 1);
 	if (max_particles > 0) max_num = MIN(max_num, max_particles);
 	if (max_buffer_size > 0) max_num = MIN(max_num, max_buffer_size);
+	max_num = MIN(max_num, (int)MAX_BUFFER_PARTICLES);
 	max_num = MAX(max_num, 2);	// max_num of 1 causes problems
 
 	Buffer = new ParticleBufferClass(this, max_num, color, opacity, size, rotation, orient_rnd,

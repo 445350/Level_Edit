@@ -327,6 +327,8 @@ void								Kill_VSS_Update_Dialog (HWND hdlg);
 DWORD								Get_File_Size (LPCTSTR path);
 bool								Get_File_Time (LPCTSTR path, LPFILETIME pcreation_time = NULL, LPFILETIME paccess_time = NULL, LPFILETIME pwrite_time = NULL);
 bool								Is_Path_Relative (LPCTSTR path);
+bool								Is_Network_Path (LPCTSTR path);
+CString							Find_Program (LPCTSTR exe_name);
 bool								Find_File (LPCTSTR filename, LPCTSTR start_dir, CString &full_path);
 int								Quick_Compare_Files (LPCTSTR file1, LPCTSTR file2);
 int								Get_LOD_File_Count (LPCTSTR first_lod_filename, CString *pbase_filename = NULL);

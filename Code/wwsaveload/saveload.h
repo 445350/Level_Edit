@@ -161,6 +161,12 @@ public:
 	static void		Register_Post_Load_Callback(PostLoadableClass * obj);
 
 	/*
+	** An object that was loaded but is not wanted has to stay until its pointers have been
+	** converted.  This keeps a reference to it until then.
+	*/
+	static void		Keep_Until_Loaded(RefCountClass * obj);
+
+	/*
 	** Pointer Remapping interface.  NOTE: use the macros defined below to 
 	** get debug info with your pointers when doing a debug build.
 	*/
@@ -192,11 +198,14 @@ protected:
 	static void		Unlink_Factory(PersistFactoryClass * factory);
 
 	static bool		Is_Post_Load_Callback_Registered(PostLoadableClass * obj);
+	static void		Unregister_Post_Load_Callback(PostLoadableClass * obj);
+	friend class PostLoadableClass;
 
 	static SaveLoadSubSystemClass *		SubSystemListHead;
 	static PersistFactoryClass *			FactoryListHead;
 	static PointerRemapClass				PointerRemapper;
 	static SList<PostLoadableClass>		PostLoadList;
+	static DynamicVectorClass<RefCountClass *>	KeepList;
 
 	/*
 	** these are friends so that they can register themselves at construction time.

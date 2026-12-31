@@ -1313,6 +1313,14 @@ AssistantPageClass::WindowProc (UINT message, WPARAM wParam, LPARAM lParam)
 				Test_Question ();
 				return 0;
 			}
+			if (wParam == 3) {
+				KillTimer (3);
+				if (!TestSpec.empty () && Busy == 0 && ::GetWindowTextLengthW (Control (IDC_A_INPUT)) > 0) {
+					Test_Log ("FAIL the message was not sent, the box has \"" + Get_Text_Utf8 (Control (IDC_A_INPUT)) + "\"");
+					Test_Finish ();
+				}
+				return 0;
+			}
 			break;
 
 		case WM_ASSIST_DONE:
@@ -1395,6 +1403,10 @@ AssistantPageClass::PreTranslateMessage (MSG *msg)
 		HWND input = Control (IDC_A_INPUT);
 		HWND transcript = Control (IDC_A_TRANSCRIPT);
 		if (msg->hwnd == input || msg->hwnd == transcript || (Card.Is_Open () && msg->hwnd == Card.Text_Window ())) {
+			if (!TestSpec.empty ()) {
+				BYTE keys[256] = { 0 };
+				::SetKeyboardState (keys);
+			}
 			bool control = (::GetKeyState (VK_CONTROL) & 0x8000) != 0;
 			bool shift = (::GetKeyState (VK_SHIFT) & 0x8000) != 0;
 			if (msg->message == WM_KEYDOWN && msg->hwnd == input && msg->wParam == VK_RETURN && !shift) {
@@ -2197,6 +2209,7 @@ AssistantPageClass::Test_Send (const std::string &message)
 	::SendMessage (input, EM_SETSEL, length, length);
 	::PostMessage (input, WM_KEYDOWN, VK_DELETE, 0);
 	::PostMessage (input, WM_KEYDOWN, VK_RETURN, 0);
+	SetTimer (3, 10000, NULL);
 	return ;
 }
 

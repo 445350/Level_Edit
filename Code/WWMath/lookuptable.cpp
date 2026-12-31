@@ -220,7 +220,7 @@ void LookupTableMgrClass::Load_Table_Desc
 				factory = SaveLoadSystemClass::Find_Persist_Factory(cload.Cur_Chunk_ID());
 				WWASSERT(factory != NULL);
 				if (factory != NULL) {
-					*curve_ptr = (Curve1DClass *)factory->Load(cload);
+					*curve_ptr = dynamic_cast<Curve1DClass *>(factory->Load(cload));
 				}
 				cload.Close_Chunk();
 				break;

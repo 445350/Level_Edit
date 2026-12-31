@@ -268,8 +268,7 @@ AssetDependencyManager::Load_Assets (ChunkLoadClass &cload)
 					//	Read the filename from the chunk
 					//
 					StringClass filename(0,true);
-					int size = cload.Cur_Micro_Chunk_Length ();
-					cload.Read (filename.Get_Buffer (size), size);
+					Chunk_Load_WWString (cload, filename);
 
 					//
 					// Determine what the render object name should be from

@@ -879,6 +879,7 @@ CMainFrame::OnCreateClient
 	DialogMgrClass::Initialize ("stylemgr.ini");
 	CombatManager::Set_Observers_Active (false);
 	const bool render_available = !Is_ProcMap_Batch_Mode ();
+	ScriptMgrClass::Wait_With_Scripts ();
 	CombatManager::Init (render_available);
 	CombatManager::Pre_Load_Level (render_available);
 	CombatManager::Set_I_Am_Client (true);
@@ -888,7 +889,7 @@ CMainFrame::OnCreateClient
 	PathMgrClass::Initialize ();
 	Write_ProcMap_Batch_Trace ("combat and path systems initialized");
 
-	CString scripts_path = ::Get_File_Mgr ()->Make_Full_Path (SCRIPTS_PATH);
+	CString scripts_path = ScriptMgrClass::Get_Scripts_Folder ();
 	::SetCurrentDirectory (scripts_path);
 	ScriptMgrClass::Initialize ();	
 	ScriptManager::Init ();
@@ -6603,8 +6604,8 @@ CMainFrame::OnImportMix (void)
 	}
 
 	CFileDialog dialog (TRUE, ".mix", NULL, OFN_HIDEREADONLY | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_ALLOWMULTISELECT | OFN_EXPLORER,
-		"Renegade maps (*.mix)|*.mix|All files (*.*)|*.*||", this);
-	dialog.m_ofn.lpstrTitle = "Import Map (choose the map, and any .mix its models are in)";
+		"Renegade maps (*.mix, *.lsd)|*.mix;*.lsd|All files (*.*)|*.*||", this);
+	dialog.m_ofn.lpstrTitle = "Import Map (its other files are found by themselves when the game downloaded them)";
 	std::vector<char> names (16384, 0);
 	dialog.m_ofn.lpstrFile = &names[0];
 	dialog.m_ofn.nMaxFile = (DWORD)names.size ();
@@ -6638,7 +6639,7 @@ CMainFrame::OnImportMix (void)
 	bool ok = false;
 	{
 		CWaitCursor wait_cursor;
-		ok = EditorMixImport_Import (map, companions, "", false, result, summary, error);
+		ok = EditorMixImport_Import (map, companions, "", false, true, result, summary, error);
 	}
 
 	::MessageBox (m_hWnd, ok ? summary.c_str () : error.c_str (), "Import Map", MB_OK | (ok ? MB_ICONINFORMATION : MB_ICONEXCLAMATION));

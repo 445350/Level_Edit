@@ -812,7 +812,7 @@ DefinitionMgrClass::Load_Objects (ChunkLoadClass &cload)
 		PersistFactoryClass *factory = SaveLoadSystemClass::Find_Persist_Factory (cload.Cur_Chunk_ID ());
 		if (factory != NULL) {
 			
-			DefinitionClass *definition = (DefinitionClass *)factory->Load (cload);
+			DefinitionClass *definition = dynamic_cast<DefinitionClass *> (factory->Load (cload));
 			if (definition != NULL) {
 
 				//

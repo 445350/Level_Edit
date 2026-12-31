@@ -534,6 +534,18 @@ bool WW3DAssetManager::Load_3D_Assets( const char * filename )
 bool WW3DAssetManager::Load_3D_Assets(FileClass & w3dfile)
 {
 	WWPROFILE( "WW3DAssetManager::Load_3D_Assets" );
+
+	static __declspec(thread) int depth = 0;
+	if (depth >= 16) {
+		return false;
+	}
+	struct DepthClass
+	{
+		DepthClass(int & d) : Depth(d)	{ Depth++; }
+		~DepthClass(void)						{ Depth--; }
+		int & Depth;
+	} count_depth(depth);
+
 	if (!w3dfile.Open()) {
 		return false;
 	}
@@ -559,6 +571,7 @@ bool WW3DAssetManager::Load_3D_Assets(FileClass & w3dfile)
 				break;
 		}
 
+		cload.Close_To_Depth(1);
 		cload.Close_Chunk();
 	}
 
@@ -616,6 +629,14 @@ bool WW3DAssetManager::Load_Prototype(ChunkLoadClass & cload)
 	}
 
 	/*
+	** An object without a name (a damaged file) cannot be found by anything
+	*/
+	if (newproto != NULL && newproto->Get_Name() == NULL) {
+		delete newproto;
+		newproto = NULL;
+	}
+
+	/*
 	** Now, see if the prototype that we loaded has a duplicate
 	** name with any of our currently loaded prototypes (can't have that!)
 	*/
@@ -669,6 +690,28 @@ bool WW3DAssetManager::Load_Prototype(ChunkLoadClass & cload)
  * HISTORY:                                                                                    *
  *   12/21/97   GTH : Created.                                                                 *
  *=============================================================================================*/
+__declspec(thread) const PrototypeClass *	AssetNestingClass::Active[AssetNestingClass::MAX_DEPTH];
+__declspec(thread) int							AssetNestingClass::Depth = 0;
+
+AssetNestingClass::AssetNestingClass(const PrototypeClass * proto) :
+	IsOK(Depth < MAX_DEPTH)
+{
+	for (int i=0; (i<Depth) && IsOK; i++) {
+		IsOK = (Active[i] != proto);
+	}
+	if (IsOK) {
+		Active[Depth++] = proto;
+	}
+}
+
+AssetNestingClass::~AssetNestingClass(void)
+{
+	if (IsOK) {
+		Depth--;
+	}
+}
+
+
 RenderObjClass * WW3DAssetManager::Create_Render_Obj(const char * name)
 {
 	WWPROFILE( "WW3DAssetManager::Create_Render_Obj" );
@@ -683,10 +726,10 @@ RenderObjClass * WW3DAssetManager::Create_Render_Obj(const char * name)
 		char filename [MAX_PATH];
 		const char *mesh_name = ::strchr (name, '.');
 		if (mesh_name != NULL) {
-			::lstrcpyn (filename, name, ((int)mesh_name) - ((int)name) + 1);
+			::lstrcpyn (filename, name, min (((int)mesh_name) - ((int)name) + 1, (int)sizeof (filename) - 4));
 			::lstrcat (filename, ".w3d");
 		} else {
-			sprintf( filename, "%s.w3d", name);
+			sprintf( filename, "%.250s.w3d", name);
 		}
 
 		// If we can't find it, try the parent directory
@@ -702,6 +745,12 @@ RenderObjClass * WW3DAssetManager::Create_Render_Obj(const char * name)
 	if (proto == NULL) {
 		AssetStatusClass::Peek_Instance()->Report_Missing_RObj(name);
 		return NULL;		// Failed to find a prototype
+	}
+
+	AssetNestingClass nesting(proto);
+	if (!nesting.Is_OK()) {
+		WWDEBUG_SAY(("Render object %s contains itself\r\n",name));
+		return NULL;
 	}
 
 	return proto->Create();
@@ -857,7 +906,7 @@ HAnimClass *	WW3DAssetManager::Get_HAnim(const char * name)
 			char filename[ MAX_PATH ];
 			const char *animname = strchr( name, '.');
 			if (animname != NULL) {
-				sprintf( filename, "%s.w3d", animname+1);
+				sprintf( filename, "%.250s.w3d", animname+1);
 			} else {
 				WWDEBUG_SAY(( "Animation %s has no . in the name\n", name ));
 				WWASSERT( 0 );
@@ -907,7 +956,7 @@ HTreeClass *	WW3DAssetManager::Get_HTree(const char * name)
 		AssetStatusClass::Peek_Instance()->Report_Load_On_Demand_HTree(name);
 
 		char filename[ MAX_PATH ];
-		sprintf( filename, "%s.w3d", name);
+		sprintf( filename, "%.250s.w3d", name);
 
 		// If we can't find it, try the parent directory
 		if ( Load_3D_Assets( filename ) == false ) {

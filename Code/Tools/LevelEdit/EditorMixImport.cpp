@@ -36,7 +36,9 @@
 #include "dummyobjectdefinition.h"
 #include "editscript.h"
 #include "scriptmgr.h"
+#include "editormixparts.h"
 #include "realcrc.h"
+#include "w3d_file.h"
 #include "scripts.h"
 #include "preset.h"
 #include "presetmgr.h"
@@ -235,6 +237,29 @@ Put_U32 (Bytes &data, uint32 value)
 	const uint8 *bytes = (const uint8 *)&value;
 	data.insert (data.end (), bytes, bytes + 4);
 	return ;
+}
+
+enum { TRIM_MARK = 0x4D495254 };
+
+void
+Put_Trim_Mark (Bytes &to, const Bytes &original)
+{
+	Put_U32 (to, TRIM_MARK);
+	Put_U32 (to, 8);
+	Put_U32 (to, (uint32)original.size ());
+	Put_U32 (to, original.empty () ? 0 : (uint32)CRC_Memory (&original[0], (unsigned long)original.size ()));
+	return ;
+}
+
+bool
+Same_File (const Bytes &original, const Bytes &there)
+{
+	if (original == there) {
+		return true;
+	}
+	Bytes mark;
+	Put_Trim_Mark (mark, original);
+	return there.size () > mark.size () && std::equal (mark.begin (), mark.end (), there.end () - mark.size ());
 }
 
 void
@@ -506,6 +531,7 @@ struct ReportStruct
 	std::vector<std::string>	Approximate;
 	std::vector<std::string>	Missing;
 	std::vector<std::string>	Notes;
+	std::vector<std::string>	PartsFound;
 	int								FilesCopied;
 	int								PresetsAdded;
 	int								PresetsMadeUp;
@@ -1061,12 +1087,12 @@ protected:
 				} else {
 					PersistFactoryClass *factory = SaveLoadSystemClass::Find_Persist_Factory (cload.Cur_Chunk_ID ());
 					PersistClass *object = (factory != NULL) ? factory->Load (cload) : NULL;
-					if (part == PART_DEFINITIONS && object != NULL) {
-						Definitions.push_back ((DefinitionClass *)object);
+					if (part == PART_DEFINITIONS && dynamic_cast<DefinitionClass *> (object) != NULL) {
+						Definitions.push_back (dynamic_cast<DefinitionClass *> (object));
 					} else if (part == PART_LIGHTS) {
-						Lights.push_back ((PhysClass *)object);
-					} else if (part == PART_SOUNDS && object != NULL) {
-						Sounds.push_back ((AudibleSoundClass *)object);
+						Lights.push_back (dynamic_cast<PhysClass *> (object));
+					} else if (part == PART_SOUNDS && dynamic_cast<AudibleSoundClass *> (object) != NULL) {
+						Sounds.push_back (dynamic_cast<AudibleSoundClass *> (object));
 					}
 				}
 				cload.Close_Chunk ();
@@ -1770,6 +1796,122 @@ Is_Inside (const Matrix3D &a, const Matrix3D &b)
 	return (a.Get_Translation () - b.Get_Translation ()).Length2 () < 0.01F;
 }
 
+struct ModelTrimClass
+{
+	std::string					Model;
+	std::set<std::string>	Pieces;
+	std::set<std::string>	Proxies;
+	std::set<std::string>	AllPieces;
+	std::set<std::string>	AllProxies;
+	Bytes							Result;
+
+	static std::string
+	Text (const Bytes &data, size_t begin, size_t size)
+	{
+		std::string text ((const char *)&data[begin], size);
+		return Lower (text.substr (0, text.find ('\0')));
+	}
+
+	static void
+	Put_Chunk (Bytes &to, uint32 id, bool nested, const Bytes &data, size_t begin, size_t size)
+	{
+		Put_U32 (to, id);
+		Put_U32 (to, (uint32)size | (nested ? 0x80000000 : 0));
+		to.insert (to.end (), data.begin () + begin, data.begin () + begin + size);
+		return ;
+	}
+
+	bool
+	Take_Array (const Bytes &data, size_t at, size_t end, bool proxies, Bytes &to)
+	{
+		size_t count_at = 0;
+		uint32 count = 0;
+		while (at < end) {
+			if (end - at < 8 || (U32 (data, at + 4) & 0x7FFFFFFF) > end - at - 8) {
+				return false;
+			}
+			uint32 id = U32 (data, at);
+			size_t size = U32 (data, at + 4) & 0x7FFFFFFF;
+			if (id == W3D_CHUNK_HLOD_SUB_OBJECT_ARRAY_HEADER && size >= sizeof (W3dHLodArrayHeaderStruct)) {
+				count_at = to.size () + 8;
+			} else if (id == W3D_CHUNK_HLOD_SUB_OBJECT && size >= sizeof (W3dHLodSubObjectStruct)) {
+				std::string name = Text (data, at + 12, W3D_NAME_LEN * 2);
+				(proxies ? AllProxies : AllPieces).insert (name);
+				if ((proxies ? Proxies : Pieces).count (name) != 0) {
+					at += 8 + size;
+					continue;
+				}
+				count ++;
+			} else {
+				return false;
+			}
+			Put_Chunk (to, id, false, data, at + 8, size);
+			at += 8 + size;
+		}
+		if (count_at == 0) {
+			return false;
+		}
+		::memcpy (&to[count_at], &count, 4);
+		return true;
+	}
+
+	bool
+	Take (const Bytes &data)
+	{
+		Result.clear ();
+		AllPieces.clear ();
+		AllProxies.clear ();
+		bool found = false;
+		for (size_t at = 0; at < data.size (); ) {
+			if (data.size () - at < 8 || (U32 (data, at + 4) & 0x7FFFFFFF) > data.size () - at - 8) {
+				return false;
+			}
+			uint32 id = U32 (data, at);
+			bool nested = (U32 (data, at + 4) & 0x80000000) != 0;
+			size_t begin = at + 8;
+			size_t size = U32 (data, at + 4) & 0x7FFFFFFF;
+			at = begin + size;
+			if (id == W3D_CHUNK_MESH && size >= 48 && U32 (data, begin) == W3D_CHUNK_MESH_HEADER3) {
+				std::string piece = Text (data, begin + 32, W3D_NAME_LEN) + "." + Text (data, begin + 16, W3D_NAME_LEN);
+				if (Pieces.count (piece) != 0) {
+					continue;
+				}
+			}
+			if (id != W3D_CHUNK_HLOD) {
+				Put_Chunk (Result, id, nested, data, begin, size);
+				continue;
+			}
+
+			if (	found || size < 8 + sizeof (W3dHLodHeaderStruct) || U32 (data, begin) != W3D_CHUNK_HLOD_HEADER ||
+					U32 (data, begin + 12) != 1 || Text (data, begin + 16, W3D_NAME_LEN) != Model)
+			{
+				return false;
+			}
+			found = true;
+			Bytes parts;
+			for (size_t part = begin; part < begin + size; ) {
+				if (begin + size - part < 8 || (U32 (data, part + 4) & 0x7FFFFFFF) > begin + size - part - 8) {
+					return false;
+				}
+				uint32 kind = U32 (data, part);
+				size_t part_size = U32 (data, part + 4) & 0x7FFFFFFF;
+				if (kind == W3D_CHUNK_HLOD_LOD_ARRAY || kind == W3D_CHUNK_HLOD_PROXY_ARRAY) {
+					Bytes list;
+					if (!Take_Array (data, part + 8, part + 8 + part_size, kind == W3D_CHUNK_HLOD_PROXY_ARRAY, list)) {
+						return false;
+					}
+					Put_Chunk (parts, kind, true, list, 0, list.size ());
+				} else {
+					Put_Chunk (parts, kind, (U32 (data, part + 4) & 0x80000000) != 0, data, part + 8, part_size);
+				}
+				part += 8 + part_size;
+			}
+			Put_Chunk (Result, id, true, parts, 0, parts.size ());
+		}
+		return found;
+	}
+};
+
 struct LeafStruct
 {
 	NodeClass *			Node;
@@ -1831,6 +1973,7 @@ public:
 private:
 	NodeClass *			Make_Node (PresetClass *preset, const Matrix3D &transform);
 	void					Use_Embedded (PresetClass *preset, const Matrix3D &transform);
+	void					Trim_Models (const std::set<std::string> &models);
 	void					Flatten (NodeClass *node, std::vector<LeafStruct> &leaves, std::set<std::string> &nested);
 	int					Match_Leaves (std::vector<LeafStruct> &leaves, const Matrix3D &transform, bool keep);
 	void					Give_Identity (NodeClass *node, ObjectRecord &record);
@@ -1848,6 +1991,7 @@ private:
 	std::map<uint32, std::vector<ObjectRecord *> >			ObjectsByDefinition;
 	std::map<std::string, std::vector<PresetClass *> >	Terrains;
 	std::map<uint32, PresetClass *>								Tiles;
+	std::set<std::string>										Trimmed;
 	std::set<NodeClass *>											Identified;
 	std::map<uint32, std::string>									Refused;
 	std::vector<PhysClass *>										LightObjects;
@@ -2088,6 +2232,109 @@ ImporterClass::Give_Identity (NodeClass *node, ObjectRecord &record)
 }
 
 void
+ImporterClass::Trim_Models (const std::set<std::string> &models)
+{
+	std::set<std::string> from_others;
+	for (const CompanionMix &companion : Map.Companions) {
+		for (const MixEntry &entry : companion.Files) {
+			from_others.insert (Lower (File_Part (entry.Name)));
+		}
+	}
+
+	std::set<std::string> shared;
+	for (DefinitionClass *definition = DefinitionMgrClass::Get_First (); definition != NULL; definition = DefinitionMgrClass::Get_Next (definition)) {
+		if (definition->Get_Class_ID () == CLASSID_TERRAIN) {
+			continue;
+		}
+		int count = definition->Get_Parameter_Count ();
+		for (int number = 0; number < count; number ++) {
+			ParameterClass *parameter = definition->Lock_Parameter (number);
+			if (parameter != NULL && parameter->Get_Type () == ParameterClass::TYPE_FILENAME) {
+				const char *value = ((StringParameterClass *)parameter)->Get_String ();
+				shared.insert (Lower (File_Part ((value != NULL) ? value : "")));
+			}
+			definition->Unlock_Parameter (number);
+		}
+	}
+
+	std::map<std::string, bool> in_map;
+	std::set<std::string> placed;
+	for (PresetClass *preset = PresetMgrClass::Get_First (); preset != NULL; preset = PresetMgrClass::Get_Next (preset)) {
+		DefinitionClass *definition = preset->Get_Definition ();
+		if (definition == NULL) {
+			continue;
+		}
+		bool used = true;
+		if (definition->Get_Class_ID () == CLASSID_TERRAIN) {
+			used = models.count (Lower (Without_Extension (File_Part (((TerrainDefinitionClass *)definition)->Get_Model_Name ())))) != 0;
+		} else if (definition->Get_Class_ID () == CLASSID_TILE) {
+			used = ByDefinition.count ((uint32)((TileDefinitionClass *)definition)->Get_Phys_Def_ID ()) != 0;
+		}
+		if (definition->Get_Class_ID () == CLASSID_TERRAIN || definition->Get_Class_ID () == CLASSID_TILE) {
+			placed.insert (Lower (preset->Get_Name ()));
+		}
+		bool &known = in_map[Lower (preset->Get_Name ())];
+		known = known || used;
+	}
+
+	for (const std::string &model : models) {
+		std::map<std::string, std::string>::const_iterator file = Files.find (model + ".w3d");
+		Bytes data;
+		ModelTrimClass trim;
+		trim.Model = model;
+		if (	file == Files.end () || from_others.count (model + ".w3d") == 0 || shared.count (model + ".w3d") != 0 || Terrains.count (model) == 0 ||
+				!Read_Disk (Mod_Path (file->second), data) || !trim.Take (data))
+		{
+			continue;
+		}
+		size_t present = 0;
+		size_t wanted = 0;
+		for (std::map<std::string, std::vector<ObjectRecord *> >::const_iterator pair = ByModel.lower_bound (model + ".");
+				pair != ByModel.end () && pair->first.compare (0, model.size () + 1, model + ".") == 0; ++ pair)
+		{
+			wanted ++;
+			present += trim.AllPieces.count (pair->first);
+		}
+		if (present == 0 || present * 2 < wanted) {
+			continue;
+		}
+		for (const std::string &piece : trim.AllPieces) {
+			if (piece.compare (0, model.size () + 1, model + ".") == 0 && ByModel.count (piece) == 0 && LooseByModel.count (piece) == 0) {
+				trim.Pieces.insert (piece);
+			}
+		}
+
+		bool rebuilt = trim.Pieces.size () * 4 >= present;
+		for (const std::string &proxy : trim.AllProxies) {
+			std::map<std::string, bool>::const_iterator known = in_map.find (proxy);
+			if (known != in_map.end () && (!known->second || (rebuilt && placed.count (proxy) != 0))) {
+				trim.Proxies.insert (proxy);
+			}
+		}
+		if (data.size () > 16 && U32 (data, data.size () - 16) == TRIM_MARK) {
+			Trimmed.insert (model);
+			continue;
+		}
+		if (trim.Pieces.empty () && trim.Proxies.empty ()) {
+			continue;
+		}
+		size_t pieces = trim.Pieces.size ();
+		size_t proxies = trim.Proxies.size ();
+
+		if (trim.Take (data)) {
+			Put_Trim_Mark (trim.Result, data);
+			if (Write_Disk (Mod_Path (file->second), trim.Result)) {
+				Trimmed.insert (model);
+				Report.Approximate.push_back ("the model " + model + ".w3d is shared and has " + Number ((double)pieces) + " pieces and " +
+					Number ((double)proxies) + " placeholders that this map does not have, or has by themselves. They were left out of the copy in " + Report.Folder);
+			}
+		}
+	}
+	return ;
+}
+
+
+void
 ImporterClass::Import_Terrains (void)
 {
 	std::map<std::string, std::vector<ObjectRecord *> > groups;
@@ -2097,6 +2344,11 @@ ImporterClass::Import_Terrains (void)
 			groups[model.substr (0, model.find ('.'))].push_back (&record);
 		}
 	}
+	std::set<std::string> models;
+	for (const std::pair<const std::string, std::vector<ObjectRecord *> > &group : groups) {
+		models.insert (group.first);
+	}
+	Trim_Models (models);
 
 	struct CandidateStruct
 	{
@@ -2111,6 +2363,19 @@ ImporterClass::Import_Terrains (void)
 	std::vector<CandidateStruct> candidates;
 	for (std::map<std::string, std::vector<ObjectRecord *> >::iterator group = groups.begin (); group != groups.end (); ++ group) {
 		std::vector<PresetClass *> presets = Terrains[group->first];
+
+		std::map<std::string, std::string>::const_iterator copy = Files.find (group->first + ".w3d");
+		if (copy != Files.end ()) {
+			std::vector<PresetClass *> own;
+			for (PresetClass *preset : presets) {
+				if (::lstrcmpi (((TerrainDefinitionClass *)preset->Get_Definition ())->Get_Model_Name (), copy->second.c_str ()) == 0) {
+					own.push_back (preset);
+				}
+			}
+			if (!own.empty () || Trimmed.count (group->first) != 0) {
+				presets.swap (own);
+			}
+		}
 		bool made_up = false;
 		if (presets.empty ()) {
 			std::map<std::string, std::string>::const_iterator file = Files.find (group->first + ".w3d");
@@ -2732,14 +2997,16 @@ Is_Program (const std::string &name)
 }
 
 void
-Collect_Names (const Bytes &data, std::set<std::string> &names)
+Collect_Texts (const Bytes &data, std::set<std::string> &names, bool with_spaces)
 {
 	size_t begin = 0;
 	for (size_t index = 0; index <= data.size (); index ++) {
-		if (index < data.size () && (unsigned char)data[index] > 32 && (unsigned char)data[index] < 127) {
+		if (index < data.size () && (unsigned char)data[index] > (with_spaces ? 31 : 32) && (unsigned char)data[index] < 127) {
 			continue;
 		}
-		if (index - begin >= 2 && index - begin < 260) {
+		if (	index - begin >= 2 && index - begin < 260 &&
+				(!with_spaces || std::find (data.begin () + begin, data.begin () + index, ' ') != data.begin () + index))
+		{
 			std::string text = File_Part (Lower (std::string (data.begin () + begin, data.begin () + index)));
 
 			for (size_t skip = 0; skip < 3 && skip < text.size (); skip ++) {
@@ -2751,6 +3018,51 @@ Collect_Names (const Bytes &data, std::set<std::string> &names)
 			}
 		}
 		begin = index + 1;
+	}
+	return ;
+}
+
+void
+Collect_Names (const Bytes &data, std::set<std::string> &names)
+{
+	Collect_Texts (data, names, false);
+	Collect_Texts (data, names, true);
+	return ;
+}
+
+void
+Collect_Map_Names (const std::string &mix_path, const MapContent &map, std::set<std::string> &names, std::set<std::string> &needed)
+{
+	Collect_Names (map.Lsd, names);
+	Collect_Names (map.Ldd, names);
+	Collect_Names (map.Ddb, names);
+	Collect_Names (map.Objects, names);
+	const std::set<std::string> used = names;
+	FILE *file = ::fopen (mix_path.c_str (), "rb");
+	for (const MixEntry &entry : map.Files) {
+		std::string extension = Extension (entry.Name);
+		Bytes data;
+		if (file != NULL && (extension == ".w3d" || extension == ".dep") && Read_Entry (file, entry, data)) {
+			Collect_Names (data, names);
+			if (extension == ".dep") {
+				Collect_Names (data, needed);
+			}
+		}
+	}
+	if (file != NULL) {
+		::fclose (file);
+	}
+
+	if (needed.empty ()) {
+		needed = used;
+	} else {
+		std::set<std::string> both;
+		for (const std::string &name : needed) {
+			if (used.count (name) != 0) {
+				both.insert (name);
+			}
+		}
+		needed.swap (both);
 	}
 	return ;
 }
@@ -2814,6 +3126,31 @@ Read_Companion (const std::string &path, MapContent &map, std::set<std::string> 
 	return true;
 }
 
+void
+Find_Parts (const std::string &map_path, MapContent &map, std::set<std::string> &names, const std::set<std::string> &needed, ReportStruct &report)
+{
+	std::set<std::string> have;
+	for (const MixEntry &entry : map.Files) {
+		have.insert (Lower (File_Part (entry.Name)));
+	}
+	EditorMixPartsClass parts (map_path);
+	std::string path;
+	std::string label;
+	while (parts.Find_Next (needed, have, path, label)) {
+		std::string error;
+		if (!Read_Companion (path, map, names, error)) {
+			report.Notes.push_back ("the map seems to need " + File_Part (path) + " too, but it can't be read: " + error);
+			continue;
+		}
+		for (const MixEntry &entry : map.Companions.back ().Files) {
+			have.insert (Lower (File_Part (entry.Name)));
+		}
+		report.PartsFound.push_back (path);
+		report.Notes.push_back ("this map is in more than one file: " + File_Part (path) + " (" + label + ") was found and used as well");
+	}
+	return ;
+}
+
 bool
 Copy_Files (const std::string &mix_path, MapContent &map, std::map<std::string, std::string> &files, ReportStruct &report, std::string &error)
 {
@@ -2869,7 +3206,7 @@ Copy_Files (const std::string &mix_path, MapContent &map, std::map<std::string, 
 		for (size_t each = 0; each < wanted.size () && same; each ++) {
 			std::string target = Mod_Path (relative + "\\" + Safe_Name (wanted[each]->Name));
 			if (File_Exists (target)) {
-				same = Read_Entry (sources[each], *wanted[each], data) && Read_Disk (target, there) && data == there;
+				same = Read_Entry (sources[each], *wanted[each], data) && Read_Disk (target, there) && Same_File (data, there);
 			}
 		}
 		if (same) {
@@ -3041,8 +3378,15 @@ Write_Report (const ReportStruct &report, const std::string &mix_path, std::stri
 	json.Integer ("files_copied", report.FilesCopied);
 	json.Integer ("presets_added", report.PresetsAdded);
 	json.Integer ("presets_made_up", report.PresetsMadeUp);
+	json.Begin_Array ("parts_found");
+	std::string part_lines;
+	for (const std::string &path : report.PartsFound) {
+		json.String (NULL, path.c_str ());
+		part_lines += "\r\nand from " + path;
+	}
+	json.End_Array ();
 	json.Begin_Object ("objects");
-	summary = "Imported from " + mix_path + "\r\nLevel: " + report.Level + "\r\n" + Number (report.FilesCopied) + " files in " + report.Folder +
+	summary = "Imported from " + mix_path + part_lines + "\r\nLevel: " + report.Level + "\r\n" + Number (report.FilesCopied) + " files in " + report.Folder +
 		", " + Number (report.PresetsAdded) + " presets added\r\n\r\nObjects (made / in the map):\r\n";
 	for (const std::pair<std::string, ReportStruct::Row> &row : report.Rows) {
 		json.Begin_Object (row.first.c_str ());
@@ -3079,6 +3423,89 @@ Write_Report (const ReportStruct &report, const std::string &mix_path, std::stri
 	return ;
 }
 
+class PackedMapClass
+{
+public:
+	PackedMapClass (void) : Temporary (false) {}
+	~PackedMapClass (void)		{ if (Temporary) ::DeleteFile (Path.c_str ()); }
+
+	bool
+	Open (const std::string &map_path, ReportStruct &report, std::string &error)
+	{
+		Path = map_path;
+		if (!EditorMixParts_Is_Loose_Map (map_path)) {
+			return true;
+		}
+		std::vector<std::string> missing;
+		Temporary = EditorMixParts_Pack (map_path, Path, missing, error);
+		for (const std::string &name : missing) {
+			report.Missing.push_back ("the file " + name + " belongs to the map, but the game's download folder doesn't have it any more");
+		}
+		return Temporary;
+	}
+
+	std::string		Path;
+
+private:
+	bool				Temporary;
+};
+
+bool
+List_Parts (const std::string &map_path, std::string &result, std::string &error)
+{
+	MapContent map;
+	ReportStruct report;
+	PackedMapClass packed;
+	if (!packed.Open (map_path, report, error) || !Read_Map (packed.Path, map, error)) {
+		return false;
+	}
+	std::set<std::string> names;
+	std::set<std::string> needed;
+	Collect_Map_Names (packed.Path, map, names, needed);
+	Find_Parts (map_path, map, names, needed, report);
+	JsonWriterClass json;
+	json.Begin_Object ();
+	json.String ("map", map.Name.c_str ());
+	json.Integer ("map_files", (int)map.Files.size ());
+	json.Begin_Array ("parts_found");
+	for (const CompanionMix &companion : map.Companions) {
+		json.Begin_Object ();
+		json.String ("path", companion.Path.c_str ());
+		json.Integer ("files_used", (int)companion.Files.size ());
+		json.End_Object ();
+	}
+	json.End_Array ();
+	json.Begin_Array ("notes");
+	for (const std::string &note : report.Notes) {
+		json.String (NULL, note.c_str ());
+	}
+	for (const std::string &note : report.Missing) {
+		json.String (NULL, note.c_str ());
+	}
+	json.End_Array ();
+	json.End_Object ();
+	result = json.Get_Text ();
+	return true;
+}
+
+}
+
+
+bool
+EditorMixImport_List (const std::string &path, std::vector<std::string> &names)
+{
+	std::vector<MixEntry> files;
+	std::string error;
+	FILE *file = ::fopen (path.c_str (), "rb");
+	bool ok = false;
+	if (file != NULL) {
+		ok = Read_Mix_Index (file, files, error);
+		::fclose (file);
+	}
+	for (const MixEntry &entry : files) {
+		names.push_back (entry.Name);
+	}
+	return ok;
 }
 
 
@@ -3097,13 +3524,13 @@ EditorMixImport_Is_Map (const std::string &path)
 		}
 		::fclose (file);
 	}
-	return found;
+	return found || EditorMixParts_Is_Loose_Map (path);
 }
 
 
 bool
-EditorMixImport_Import (const std::string &mix_path, const std::vector<std::string> &companions, const std::string &level_name, bool replace_presets, std::string &result, std::string &summary,
-	std::string &error)
+EditorMixImport_Import (const std::string &map_path, const std::vector<std::string> &companions, const std::string &level_name, bool replace_presets, bool search,
+	std::string &result, std::string &summary, std::string &error)
 {
 	CLevelEditDoc *doc = ::Get_Current_Document ();
 	if (doc == NULL || ::Get_File_Mgr () == NULL) {
@@ -3113,6 +3540,11 @@ EditorMixImport_Import (const std::string &mix_path, const std::vector<std::stri
 
 	MapContent map;
 	ReportStruct report;
+	PackedMapClass packed;
+	if (!packed.Open (map_path, report, error)) {
+		return false;
+	}
+	const std::string &mix_path = packed.Path;
 	if (!Read_Map (mix_path, map, error)) {
 		return false;
 	}
@@ -3126,27 +3558,17 @@ EditorMixImport_Import (const std::string &mix_path, const std::vector<std::stri
 		error = "this mod already has a level " + name + ". Nothing was imported; give the new one another name with level=<name>";
 		return false;
 	}
-	if (!companions.empty ()) {
+	if (!companions.empty () || search) {
 		std::set<std::string> names;
-		Collect_Names (map.Lsd, names);
-		Collect_Names (map.Ldd, names);
-		Collect_Names (map.Ddb, names);
-		Collect_Names (map.Objects, names);
-		FILE *file = ::fopen (mix_path.c_str (), "rb");
-		for (const MixEntry &entry : map.Files) {
-			std::string extension = Extension (entry.Name);
-			Bytes data;
-			if (file != NULL && (extension == ".w3d" || extension == ".dep") && Read_Entry (file, entry, data)) {
-				Collect_Names (data, names);
-			}
-		}
-		if (file != NULL) {
-			::fclose (file);
-		}
+		std::set<std::string> needed;
+		Collect_Map_Names (mix_path, map, names, needed);
 		for (const std::string &path : companions) {
 			if (!Read_Companion (path, map, names, error)) {
 				return false;
 			}
+		}
+		if (companions.empty ()) {
+			Find_Parts (map_path, map, names, needed, report);
 		}
 	}
 	std::map<std::string, std::string> files;
@@ -3212,7 +3634,7 @@ EditorMixImport_Import (const std::string &mix_path, const std::vector<std::stri
 		report.Notes.push_back (Number (map.Leftovers) + " objects without an ID at the origin were left out: they are copies the editor made to show its spawners");
 	}
 	if (report.ModelsMissing && companions.empty ()) {
-		report.Notes.push_back ("some models are not in this .mix. If the map came with another .mix that several maps share, delete this level and "
+		report.Notes.push_back ("some models are not in the files of this map. If it came with another .mix that several maps share, delete this level and "
 			"import the map again with both files: choose both under File > Import Map, or add with=<other.mix>");
 	}
 	if (has_heightfield) {
@@ -3243,7 +3665,7 @@ EditorMixImport_Import (const std::string &mix_path, const std::vector<std::stri
 	doc->SetPathName (level.c_str (), FALSE);
 	EditorLevelFileClass::Show_Title ();
 	report.Level = level;
-	Write_Report (report, mix_path, result, summary);
+	Write_Report (report, map_path, result, summary);
 	Write_Disk (level.substr (0, level.size () - 4) + ".import.txt", Bytes (summary.begin (), summary.end ()));
 	return true;
 }
@@ -3260,10 +3682,16 @@ EditorMixImport_Run_Command (const std::vector<std::string> &tokens, std::string
 	std::string level;
 	std::vector<std::string> companions;
 	bool replace = false;
+	bool search = true;
+	bool only_parts = false;
 	bool good = true;
 	for (size_t number = 1; number < tokens.size (); number ++) {
 		if (Lower (tokens[number]) == "replace-presets") {
 			replace = true;
+		} else if (Lower (tokens[number]) == "with=none") {
+			search = false;
+		} else if (Lower (tokens[number]) == "parts" && !path.empty ()) {
+			only_parts = true;
 		} else if (Lower (tokens[number]).compare (0, 6, "level=") == 0) {
 			level = tokens[number].substr (6);
 		} else if (Lower (tokens[number]).compare (0, 5, "with=") == 0) {
@@ -3275,7 +3703,7 @@ EditorMixImport_Run_Command (const std::vector<std::string> &tokens, std::string
 		}
 	}
 	if (path.empty () || !good) {
-		error = "usage: import-mix <map.mix> [with=<other.mix>] [level=<name>] [replace-presets]";
+		error = "usage: import-mix <map.mix> [with=<other.mix>|with=none] [level=<name>] [replace-presets], or import-mix <map.mix> parts";
 		return false;
 	}
 	char full[MAX_PATH];
@@ -3283,6 +3711,9 @@ EditorMixImport_Run_Command (const std::vector<std::string> &tokens, std::string
 	if (::GetFullPathName (path.c_str (), sizeof (full), full, &file_part) > 0) {
 		path = full;
 	}
+	if (only_parts) {
+		return List_Parts (path, result, error);
+	}
 	std::string summary;
-	return EditorMixImport_Import (path, companions, level, replace, result, summary, error);
+	return EditorMixImport_Import (path, companions, level, replace, search, result, summary, error);
 }

@@ -399,7 +399,7 @@ PresetClass::Load_Variables (ChunkLoadClass &cload)
 			case VARID_MANUALDEPENDENCY:
 			{
 				StringClass filename;
-				cload.Read(filename.Get_Buffer(cload.Cur_Micro_Chunk_Length()),cload.Cur_Micro_Chunk_Length());
+				Chunk_Load_WWString (cload, filename);
 				m_ManualDependencies.Add ((LPCTSTR)filename);				
 			}
 			break;
@@ -478,6 +478,20 @@ PresetClass::On_Post_Load (void)
 		}
 #endif // _DEBUG
 
+	} else if (m_Parent != NULL) {
+
+		//
+		//
+		bool found = false;
+		for (	DefinitionClass *definition = DefinitionMgrClass::Get_First ();
+				definition != NULL && !found;
+				definition = DefinitionMgrClass::Get_Next (definition))
+		{
+			found = (definition->Get_User_Data () == (uint32)m_Parent);
+		}
+		if (!found) {
+			m_Parent = NULL;
+		}
 	}
 
 	return ;
@@ -980,7 +994,7 @@ PresetClass::Is_Valid_Sound_Preset (void)
 		//	Does this preset point to a file?
 		//
 		CString filename = definition->Get_Filename ();
-		DWORD file_attrs = ::GetFileAttributes (definition->Get_Filename ());
+		DWORD file_attrs = ::GetFileAttributes (::Get_File_Mgr ()->Avoid_Network (definition->Get_Filename ()));
 		if (	filename.GetLength () > 0 && 
 				(file_attrs == 0xFFFFFFFF ||
 				 file_attrs != FILE_ATTRIBUTE_DIRECTORY))

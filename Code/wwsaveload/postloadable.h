@@ -53,7 +53,7 @@ class PostLoadableClass
 {
 public:
 	PostLoadableClass(void) : IsPostLoadRegistered(false)						{ }
-	virtual ~PostLoadableClass(void)													{ }
+	virtual ~PostLoadableClass(void);
 
 	virtual void						On_Post_Load (void)							{ }
 

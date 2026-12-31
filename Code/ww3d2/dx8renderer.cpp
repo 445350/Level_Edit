@@ -1852,6 +1852,9 @@ void DX8MeshRendererClass::Unregister_Mesh_Type(MeshClass* mesh)
 	while (DX8PolygonRendererClass* n=mesh->PolygonRendererList.Remove_Head()) {
 		delete n;
 	}
+	if (mesh->Peek_Model() == NULL) {
+		return;
+	}
 	_RegisteredMeshTable.Remove(MeshRegKeyStruct(mesh->Peek_Model(),mesh->Get_User_Lighting_Array()),mesh);
 
 	// Also remove the gap filler!

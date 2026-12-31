@@ -403,17 +403,28 @@ void CompressedVisTableClass::Load(ChunkLoadClass & cload)
 	if (Buffer != NULL) {
 		old_table = NEW_REF(VisTableClass,(this,PhysicsSceneClass::Get_Instance()->Get_Vis_Table_Size(),0));
 		delete[] Buffer;
+		Buffer = NULL;
 	}
+	BufferSize = 0;
 	
-	cload.Open_Chunk();
+	if (!cload.Open_Chunk()) {
+		REF_PTR_RELEASE(old_table);
+		return;
+	}
 	if (cload.Cur_Chunk_ID() != VISTABLE_CHUNK_BYTECOUNT) {
 		cload.Close_Chunk();
+		REF_PTR_RELEASE(old_table);
 		return;
 	}
 	cload.Read(&BufferSize,sizeof(BufferSize));
 	cload.Close_Chunk();
 
+	if ((BufferSize < 0) || ((uint32)BufferSize > cload.Cur_Bytes_Left())) {
+		BufferSize = 0;
+	}
+
 	Buffer = new uint8[BufferSize];
+	memset(Buffer,0,BufferSize);
 	
 	/*
 	** Load the compressed visibility bits.  At one point in the past,
@@ -545,9 +556,16 @@ void CompressedVisTableClass::Compress(uint8 * src_buffer,int src_size)
 void CompressedVisTableClass::Decompress(uint8 * decomp_buffer,int decomp_size)
 {
 	WWMEMLOG(MEM_VIS);
-	lzo_uint size;
-	LZOCompressor::Decompress(Buffer,BufferSize,decomp_buffer, &size);
+	lzo_uint size = 0;
+	int lzocode = LZO_E_ERROR;
+	if (Buffer != NULL && BufferSize > 0) {
+		lzocode = LZOCompressor::Decompress_Bounded(Buffer,BufferSize,decomp_buffer,decomp_size,&size);
+	}
 	WWASSERT((int)size == decomp_size);
+
+	if (lzocode != LZO_E_OK || (int)size != decomp_size) {
+		memset(decomp_buffer,0xFF,decomp_size);
+	}
 }
 
 #if 0

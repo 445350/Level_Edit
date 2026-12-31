@@ -1126,34 +1126,48 @@ void AABTreeClass::Update_Min_Max(int poly_index,Vector3 & min,Vector3 & max)
  * HISTORY:                                                                                    *
  *   5/22/2000  gth : Created.                                                                 *
  *=============================================================================================*/
-void AABTreeClass::Load_W3D(ChunkLoadClass & cload)
+bool AABTreeClass::Load_W3D(ChunkLoadClass & cload,int mesh_poly_count)
 {
 	Reset();
 	
 	W3dMeshAABTreeHeader header;
-	cload.Open_Chunk();
-	WWASSERT(cload.Cur_Chunk_ID() == W3D_CHUNK_AABTREE_HEADER);
-	cload.Read(&header,sizeof(header));
+	if (!cload.Open_Chunk()) {
+		return false;
+	}
+	bool header_ok = (cload.Cur_Chunk_ID() == W3D_CHUNK_AABTREE_HEADER) && (cload.Read(&header,sizeof(header)) == sizeof(header));
 	cload.Close_Chunk();
+
+	if (	!header_ok || (header.NodeCount == 0) || (header.PolyCount == 0) ||
+			(header.NodeCount > cload.Cur_Bytes_Left() / sizeof(W3dMeshAABTreeNode)) ||
+			(header.PolyCount > cload.Cur_Bytes_Left() / sizeof(uint32))) 
+	{
+		return false;
+	}
 
 	NodeCount = header.NodeCount;
 	PolyCount = header.PolyCount;
 	Nodes = new CullNodeStruct[NodeCount];
 	PolyIndices = new uint32[PolyCount];
 
+	bool have_polys = false;
+	bool have_nodes = false;
+	bool ok = true;
 	while (cload.Open_Chunk()) {
 		switch (cload.Cur_Chunk_ID()) 
 		{
 		case W3D_CHUNK_AABTREE_POLYINDICES:
-			Read_Poly_Indices(cload);
+			have_polys = true;
+			ok = Read_Poly_Indices(cload,mesh_poly_count) && ok;
 			break;
 
 		case W3D_CHUNK_AABTREE_NODES:
-			Read_Nodes(cload);
+			have_nodes = true;
+			ok = Read_Nodes(cload) && ok;
 			break;
 		}
 		cload.Close_Chunk();
 	}
+	return ok && have_polys && have_nodes;
 }
 
 
@@ -1169,9 +1183,18 @@ void AABTreeClass::Load_W3D(ChunkLoadClass & cload)
  * HISTORY:                                                                                    *
  *   5/22/2000  gth : Created.                                                                 *
  *=============================================================================================*/
-void AABTreeClass::Read_Poly_Indices(ChunkLoadClass & cload)
+bool AABTreeClass::Read_Poly_Indices(ChunkLoadClass & cload,int mesh_poly_count)
 {
-	cload.Read(PolyIndices,sizeof(uint32) * PolyCount);
+	uint32 size = sizeof(uint32) * PolyCount;
+	if (cload.Read(PolyIndices,size) != size) {
+		return false;
+	}
+	for (int i=0; i<PolyCount; i++) {
+		if (PolyIndices[i] >= (uint32)mesh_poly_count) {
+			return false;
+		}
+	}
+	return true;
 }
 
 
@@ -1187,12 +1210,24 @@ void AABTreeClass::Read_Poly_Indices(ChunkLoadClass & cload)
  * HISTORY:                                                                                    *
  *   5/22/2000  gth : Created.                                                                 *
  *=============================================================================================*/
-void AABTreeClass::Read_Nodes(ChunkLoadClass & cload)
+bool AABTreeClass::Read_Nodes(ChunkLoadClass & cload)
 {
 	W3dMeshAABTreeNode w3dnode;
 
 	for (int i=0; i<NodeCount; i++) {
-		cload.Read(&w3dnode,sizeof(w3dnode));
+		if (cload.Read(&w3dnode,sizeof(w3dnode)) != sizeof(w3dnode)) {
+			return false;
+		}
+
+		if (w3dnode.FrontOrPoly0 & AABTREE_LEAF_FLAG) {
+			uint32 poly0 = w3dnode.FrontOrPoly0 & ~AABTREE_LEAF_FLAG;
+			if ((poly0 > (uint32)PolyCount) || (w3dnode.BackOrPolyCount > (uint32)PolyCount - poly0)) {
+				return false;
+			}
+		} else if (	(w3dnode.FrontOrPoly0 <= (uint32)i) || (w3dnode.FrontOrPoly0 >= (uint32)NodeCount) ||
+						(w3dnode.BackOrPolyCount <= (uint32)i) || (w3dnode.BackOrPolyCount >= (uint32)NodeCount)) {
+			return false;
+		}
 
 		Nodes[i].Min.X = w3dnode.Min.X;
 		Nodes[i].Min.Y = w3dnode.Min.Y;
@@ -1205,6 +1240,7 @@ void AABTreeClass::Read_Nodes(ChunkLoadClass & cload)
 		Nodes[i].FrontOrPoly0 = w3dnode.FrontOrPoly0;
 		Nodes[i].BackOrPolyCount = w3dnode.BackOrPolyCount;
 	}
+	return true;
 }
 
 

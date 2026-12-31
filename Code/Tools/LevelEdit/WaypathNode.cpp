@@ -36,6 +36,7 @@
 
 
 #include "stdafx.h"
+#include <set>
 #include "waypathnode.h"
 #include "sceneeditor.h"
 #include "collisiongroups.h"
@@ -76,6 +77,9 @@ enum
 };
 
 
+static std::set<const void *>		_LivePaths;
+
+
 //////////////////////////////////////////////////////////////////////////////
 //
 //	WaypathNodeClass
@@ -88,6 +92,7 @@ WaypathNodeClass::WaypathNodeClass (PresetClass *preset)
 		m_HasLoadCompleted (true),
 		NodeClass (preset)		
 {
+	_LivePaths.insert (this);
 	return ;
 }
 
@@ -104,6 +109,7 @@ WaypathNodeClass::WaypathNodeClass (const WaypathNodeClass &src)
 		m_HasLoadCompleted (true),
 		NodeClass (NULL)
 {
+	_LivePaths.insert (this);
 	*this = src;
 	return ;
 }
@@ -116,11 +122,23 @@ WaypathNodeClass::WaypathNodeClass (const WaypathNodeClass &src)
 //////////////////////////////////////////////////////////////////////////////
 WaypathNodeClass::~WaypathNodeClass (void)
 {	
+	_LivePaths.erase (this);
 	Remove_From_Scene ();	
 	MEMBER_RELEASE (m_PhysObj);
 
 	Free_Waypoints ();
 	return ;
+}
+
+
+//////////////////////////////////////////////////////////////////////////////
+//
+//
+//////////////////////////////////////////////////////////////////////////////
+bool
+WaypathNodeClass::Is_Live (const void *object)
+{
+	return _LivePaths.find (object) != _LivePaths.end ();
 }
 
 
@@ -270,6 +288,12 @@ WaypathNodeClass::Load (ChunkLoadClass &cload)
 		cload.Close_Chunk ();
 	}
 
+	//
+	//
+	for (int index = 0; index < m_OldStylePointList.Count (); index ++) {
+		REQUEST_POINTER_REMAP ((void **)&m_OldStylePointList[index]);
+	}
+
 	SaveLoadSystemClass::Register_Post_Load_Callback (this);
 	return true;
 }
@@ -319,13 +343,6 @@ WaypathNodeClass::Load_Variables (ChunkLoadClass &cload)
 		cload.Close_Micro_Chunk ();
 	}
 
-	//
-	//	Register each of the pointers in our waypoint list for remapping
-	//
-	for (int index = 0; index < m_OldStylePointList.Count (); index ++) {
-		REQUEST_POINTER_REMAP ((void **)&m_OldStylePointList[index]);
-	}
-
 	return true;
 }
 
@@ -350,7 +367,7 @@ WaypathNodeClass::On_Post_Load (void)
 		DynamicVectorClass<WaypointNodeClass *> new_point_list;
 		for (int index = 0; index < m_OldStylePointList.Count (); index ++) {
 			WaypointNodeClass *waypoint = m_OldStylePointList[index];
-			if (waypoint != NULL) {
+			if (WaypointNodeClass::Is_Live (waypoint)) {
 				new_point_list.Add (waypoint);
 				SAFE_ADD_REF (waypoint);
 				
@@ -363,6 +380,12 @@ WaypathNodeClass::On_Post_Load (void)
 
 		m_PointList = new_point_list;
 		m_OldStylePointList.Delete_All ();
+	}
+
+	//
+	//
+	for (int point = 0; point < m_PointList.Count (); point ++) {
+		m_PointList[point]->Set_Waypath (this);
 	}
 
 	//

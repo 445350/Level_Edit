@@ -121,9 +121,9 @@ private:
 	int							Add_Vertex_Material(VertexMaterialClass * vmat);
 	int							Add_Texture(TextureClass* tex);
 
-	ShaderClass					Peek_Shader(int index)											{ return Shaders[index]; }
-	VertexMaterialClass *	Peek_Vertex_Material(int index)								{ return VertexMaterials[index]; }
-	TextureClass *				Peek_Texture(int index)											{ return Textures[index]; }
+	ShaderClass					Peek_Shader(int index)											{ return (index >= 0 && index < Shaders.Count()) ? Shaders[index] : ShaderClass(); }
+	VertexMaterialClass *	Peek_Vertex_Material(int index)								{ return (index >= 0 && index < VertexMaterials.Count()) ? VertexMaterials[index] : NULL; }
+	TextureClass *				Peek_Texture(int index)											{ return (index >= 0 && index < Textures.Count()) ? Textures[index] : NULL; }
 	
 	int							Shader_Count(void)												{ return Shaders.Count(); }
 	int							Vertex_Material_Count(void)									{ return VertexMaterials.Count(); }
@@ -240,7 +240,9 @@ WW3DErrorType MeshModelClass::Load_W3D(ChunkLoadClass & cload)
 	/*
 	**	Open the first chunk, it should be the mesh header
 	*/
-	cload.Open_Chunk();
+	if (!cload.Open_Chunk()) {
+		return WW3D_ERROR_LOAD_FAILED;
+	}
 	
 	if (cload.Cur_Chunk_ID() != W3D_CHUNK_MESH_HEADER3) {
 		WWDEBUG_SAY(("Old format mesh mesh, no longer supported.\n"));
@@ -253,6 +255,16 @@ WW3DErrorType MeshModelClass::Load_W3D(ChunkLoadClass & cload)
 		goto Error;
 	}
 	cload.Close_Chunk();
+
+	context->Header.MeshName[W3D_NAME_LEN-1] = 0;
+	context->Header.ContainerName[W3D_NAME_LEN-1] = 0;
+	if (	(context->Header.NumVertices == 0) || (context->Header.NumTris == 0) ||
+			(context->Header.NumVertices > cload.Cur_Bytes_Left() / sizeof(W3dVectorStruct)) ||
+			(context->Header.NumTris > cload.Cur_Bytes_Left() / sizeof(W3dTriStruct))) 
+	{
+		WWDEBUG_SAY(("Damaged mesh %s: bad vertex or triangle count\n",context->Header.MeshName));
+		goto Error;
+	}
 
 	/*
 	** Process the header
@@ -377,7 +389,13 @@ WW3DErrorType MeshModelClass::Load_W3D(ChunkLoadClass & cload)
 		// Else this mesh has no prelighting.
 	}
 
-	read_chunks(cload,context);
+	if (read_chunks(cload,context) != WW3D_ERROR_OK) {
+		goto Error;
+	}
+
+	if (Get_Flag(SKIN) && (get_bone_links(false) == NULL)) {
+		Set_Flag(SKIN,false);
+	}
 
 	/*
 	** If this is a pre-3.0 mesh and it has vertex influences,
@@ -421,6 +439,7 @@ WW3DErrorType MeshModelClass::Load_W3D(ChunkLoadClass & cload)
 
 Error:
 
+	delete context;
 	return WW3D_ERROR_LOAD_FAILED;
 }
 
@@ -543,7 +562,7 @@ WW3DErrorType MeshModelClass::read_chunks(ChunkLoadClass & cload,MeshLoadContext
 			case W3D_CHUNK_PRELIT_VERTEX:
 			case W3D_CHUNK_PRELIT_LIGHTMAP_MULTI_PASS:
 			case W3D_CHUNK_PRELIT_LIGHTMAP_MULTI_TEXTURE:
-					read_prelit_material (cload, context);
+					error = read_prelit_material (cload, context);
 					break;
 			
 			case W3D_CHUNK_AABTREE:
@@ -586,6 +605,13 @@ WW3DErrorType MeshModelClass::read_texcoords(ChunkLoadClass & cload,MeshLoadCont
 	Vector2 * uvarray = 0;
 	int elementcount = cload.Cur_Chunk_Length() / sizeof (W3dTexCoordStruct);
 
+	if (elementcount < VertexCount) {
+		return WW3D_ERROR_LOAD_FAILED;
+	}
+	if ((context->CurPass >= MeshMatDescClass::MAX_PASSES) || (context->CurTexStage >= MeshMatDescClass::MAX_TEX_STAGES)) {
+		return WW3D_ERROR_OK;
+	}
+
 	uvarray = context->Get_Temporary_UV_Array(elementcount);
 
 	if (uvarray != NULL) {
@@ -594,6 +620,7 @@ WW3DErrorType MeshModelClass::read_texcoords(ChunkLoadClass & cload,MeshLoadCont
 		** NOTE: this is an obsolete function.  Texture coordinates are now
 		** loaded in the pass chunks
 		*/
+		memset(uvarray,0,elementcount * sizeof(Vector2));
 		for (int i=0; i<VertexCount; i++) {
 			if (cload.Read(&(texcoord),sizeof(W3dTexCoordStruct)) != sizeof(W3dTexCoordStruct)) {
 				return WW3D_ERROR_LOAD_FAILED;
@@ -652,7 +679,7 @@ WW3DErrorType MeshModelClass::read_v3_materials(ChunkLoadClass & cload,MeshLoadC
 		*/
 		if (!cload.Open_Chunk()) goto Error;
 		if (cload.Cur_Chunk_ID() != W3D_CHUNK_MATERIAL3_NAME) goto Error;
-		cload.Read(name,cload.Cur_Chunk_Length());
+		if (!cload.Read_String(name,sizeof(name))) goto Error;
 		if (!cload.Close_Chunk()) goto Error;
 
 		/*
@@ -689,8 +716,7 @@ WW3DErrorType MeshModelClass::read_v3_materials(ChunkLoadClass & cload,MeshLoadC
 				char filename[_MAX_FNAME + _MAX_EXT];
 				if (!cload.Open_Chunk()) goto Error;
 					if (cload.Cur_Chunk_ID() != W3D_CHUNK_MAP3_FILENAME) goto Error;
-					if (cload.Cur_Chunk_Length() >= sizeof(filename)) goto Error;
-					cload.Read(filename,cload.Cur_Chunk_Length());
+					if (!cload.Read_String(filename,sizeof(filename))) goto Error;
 				if (!cload.Close_Chunk()) goto Error;
 
 				/*
@@ -721,8 +747,7 @@ WW3DErrorType MeshModelClass::read_v3_materials(ChunkLoadClass & cload,MeshLoadC
 					char filename[_MAX_FNAME + _MAX_EXT];
 					if (!cload.Open_Chunk()) goto Error;
 						if (cload.Cur_Chunk_ID() != W3D_CHUNK_MAP3_FILENAME) goto Error;
-						if (cload.Cur_Chunk_Length() >= sizeof(filename)) goto Error;
-						cload.Read(filename,cload.Cur_Chunk_Length());
+						if (!cload.Read_String(filename,sizeof(filename))) goto Error;
 					if (!cload.Close_Chunk()) goto Error;
 
 					if (tex) tex->Release_Ref();
@@ -923,6 +948,9 @@ WW3DErrorType MeshModelClass::read_material_info(ChunkLoadClass & cload,MeshLoad
 	if (cload.Read(&(context->MatInfo),sizeof(W3dMaterialInfoStruct)) != sizeof(W3dMaterialInfoStruct)) {
 		return WW3D_ERROR_LOAD_FAILED;
 	}
+	if (context->MatInfo.PassCount > MeshMatDescClass::MAX_PASSES) {
+		return WW3D_ERROR_LOAD_FAILED;
+	}
 	Set_Pass_Count(context->MatInfo.PassCount);
 	return WW3D_ERROR_OK;
 }
@@ -976,6 +1004,7 @@ WW3DErrorType MeshModelClass::read_vertex_materials(ChunkLoadClass & cload,MeshL
 		VertexMaterialClass * vmat = NEW_REF(VertexMaterialClass,());
 		WW3DErrorType error = vmat->Load_W3D(cload);
 		if (error != WW3D_ERROR_OK) {
+			vmat->Release_Ref();
 			return error;
 		}
 		context->Add_Vertex_Material(vmat);
@@ -1031,6 +1060,10 @@ WW3DErrorType MeshModelClass::read_textures(ChunkLoadClass & cload,MeshLoadConte
 WW3DErrorType MeshModelClass::read_material_pass(ChunkLoadClass & cload,MeshLoadContextClass * context)
 {
 	context->CurTexStage = 0;
+
+	if (context->CurPass >= MeshMatDescClass::MAX_PASSES) {
+		return WW3D_ERROR_OK;
+	}
 
 	while (cload.Open_Chunk()) {
 
@@ -1100,7 +1133,7 @@ WW3DErrorType MeshModelClass::read_vertex_material_ids(ChunkLoadClass & cload,Me
 	** This chunk will either have a single index in it or an array of indices 
 	** with the length equal to the vertex count.
 	*/
-	uint32 vmat;
+	uint32 vmat = 0;
 	if (cload.Cur_Chunk_Length() == 1*sizeof(uint32)) {
 		
 		cload.Read(&vmat,sizeof(uint32));
@@ -1110,7 +1143,11 @@ WW3DErrorType MeshModelClass::read_vertex_material_ids(ChunkLoadClass & cload,Me
 
 		for (int i=0; i<Get_Vertex_Count(); i++) {
 			cload.Read(&vmat,sizeof(uint32));
-			matdesc->Set_Material(i,context->Peek_Vertex_Material(vmat),context->CurPass);
+			VertexMaterialClass * mtl = context->Peek_Vertex_Material(vmat);
+			if (mtl == NULL) {
+				return WW3D_ERROR_LOAD_FAILED;
+			}
+			matdesc->Set_Material(i,mtl,context->CurPass);
 		}
 	}
 
@@ -1144,7 +1181,7 @@ WW3DErrorType MeshModelClass::read_shader_ids(ChunkLoadClass & cload,MeshLoadCon
 	/*
 	** Read in the shader id's and plug in the appropriate shader
 	*/
-	uint32 shaderid;
+	uint32 shaderid = 0;
 	if (cload.Cur_Chunk_Length() == 1*sizeof(uint32)) {
 		
 		cload.Read(&shaderid,sizeof(shaderid));
@@ -1345,6 +1382,10 @@ WW3DErrorType MeshModelClass::read_scg(ChunkLoadClass & cload,MeshLoadContextCla
  *=============================================================================================*/
 WW3DErrorType MeshModelClass::read_texture_stage(ChunkLoadClass & cload,MeshLoadContextClass * context)
 {
+	if (context->CurTexStage >= MeshMatDescClass::MAX_TEX_STAGES) {
+		return WW3D_ERROR_OK;
+	}
+
 	while (cload.Open_Chunk()) {
 
 		WW3DErrorType error = WW3D_ERROR_OK;
@@ -1392,7 +1433,7 @@ WW3DErrorType MeshModelClass::read_texture_stage(ChunkLoadClass & cload,MeshLoad
  *=============================================================================================*/
 WW3DErrorType MeshModelClass::read_texture_ids(ChunkLoadClass & cload,MeshLoadContextClass * context)
 {
-	uint32 texid;
+	uint32 texid = 0xffffffff;
 	int pass = context->CurPass;
 	int stage = context->CurTexStage;
 
@@ -1456,9 +1497,12 @@ WW3DErrorType MeshModelClass::read_stage_texcoords(ChunkLoadClass & cload,MeshLo
 	** Read in the texture coordiantes
 	*/
 	elementcount = cload.Cur_Chunk_Length() / sizeof (W3dTexCoordStruct);
-	uvs = context->Get_Temporary_UV_Array(elementcount);
+	unsigned uvcount = (elementcount > (unsigned)VertexCount) ? elementcount : VertexCount;
+	uvs = context->Get_Temporary_UV_Array(uvcount);
 	
 	if (uvs != NULL) {
+		memset(uvs,0,uvcount * sizeof(Vector2));
+		memset(&texcoord,0,sizeof(texcoord));
 		for (unsigned i = 0; i < elementcount; i++) {
 			cload.Read (&texcoord, sizeof (texcoord));
 			uvs[i].X = texcoord.U;
@@ -1466,7 +1510,7 @@ WW3DErrorType MeshModelClass::read_stage_texcoords(ChunkLoadClass & cload,MeshLo
 		}
 	}
 
-	matdesc->Install_UV_Array(context->CurPass,context->CurTexStage,uvs,elementcount);
+	matdesc->Install_UV_Array(context->CurPass,context->CurTexStage,uvs,uvcount);
 
 	return (WW3D_ERROR_OK);
 }
@@ -2065,6 +2109,9 @@ ShaderClass MeshLoadContextClass::Peek_Legacy_Shader(int legacy_material_index)
 {
 	WWASSERT(legacy_material_index >= 0);
 	WWASSERT(legacy_material_index < LegacyMaterials.Count());
+	if ((legacy_material_index < 0) || (legacy_material_index >= LegacyMaterials.Count())) {
+		return ShaderClass();
+	}
 	int si = LegacyMaterials[legacy_material_index]->ShaderIdx;
 	return Peek_Shader(si);
 }
@@ -2086,6 +2133,9 @@ VertexMaterialClass * MeshLoadContextClass::Peek_Legacy_Vertex_Material(int lega
 {
 	WWASSERT(legacy_material_index >= 0);
 	WWASSERT(legacy_material_index < LegacyMaterials.Count());
+	if ((legacy_material_index < 0) || (legacy_material_index >= LegacyMaterials.Count())) {
+		return NULL;
+	}
 	int vi = LegacyMaterials[legacy_material_index]->VertexMaterialIdx;
 	if (vi != -1) {
 		return Peek_Vertex_Material(vi);
@@ -2111,6 +2161,9 @@ TextureClass * MeshLoadContextClass::Peek_Legacy_Texture(int legacy_material_ind
 {
 	WWASSERT(legacy_material_index >= 0);
 	WWASSERT(legacy_material_index < LegacyMaterials.Count());
+	if ((legacy_material_index < 0) || (legacy_material_index >= LegacyMaterials.Count())) {
+		return NULL;
+	}
 	int ti = LegacyMaterials[legacy_material_index]->TextureIdx;
 	if (ti != -1) {
 		return Peek_Texture(ti);

@@ -193,6 +193,12 @@ int HTreeClass::Load_W3D(ChunkLoadClass & cload)
 	** notified of this.
 	*/
 	bool pre30 = false;
+	bool have_pivots = false;
+	if (	(header.NumPivots == 0) || 
+			(header.NumPivots > cload.Cur_Bytes_Left() / sizeof(W3dPivotStruct))) 
+	{
+		return LOAD_ERROR;
+	}
 	if (header.Version < W3D_MAKE_VERSION(3,0)) {
 		header.NumPivots ++;
 		pre30 = true;
@@ -202,6 +208,7 @@ int HTreeClass::Load_W3D(ChunkLoadClass & cload)
 	** Allocate the array of pivots
 	*/
 	memcpy(Name,header.Name,W3D_NAME_LEN);
+	Name[W3D_NAME_LEN-1] = 0;
 	NumPivots = header.NumPivots;
 	if (NumPivots > 0) {
 		Pivot = new PivotClass[NumPivots];
@@ -219,6 +226,7 @@ int HTreeClass::Load_W3D(ChunkLoadClass & cload)
 				if (!read_pivots(cload,pre30)) {
 					goto Error;
 				}			
+				have_pivots = true;
 				break;
 
 			default:
@@ -226,6 +234,10 @@ int HTreeClass::Load_W3D(ChunkLoadClass & cload)
 				break;
 		}
 		cload.Close_Chunk();
+	}
+
+	if (!have_pivots) {
+		goto Error;
 	}
 
 	return OK;
@@ -276,6 +288,7 @@ bool HTreeClass::read_pivots(ChunkLoadClass & cload,bool pre30)
 		}
 
 		memcpy(Pivot[pidx].Name,piv.Name,W3D_NAME_LEN);
+		Pivot[pidx].Name[W3D_NAME_LEN-1] = 0;
 		Pivot[pidx].Index = pidx;		
 
 		Pivot[pidx].BaseTransform.Make_Identity();
@@ -304,9 +317,10 @@ bool HTreeClass::read_pivots(ChunkLoadClass & cload,bool pre30)
 		** Set the parent pointer.  The first pivot will have a parent index
 		** of -1 (in post-3.0 files) so set its parent to NULL.
 		*/
-		if (piv.ParentIdx == -1) {
+		if (pidx == 0) {
 			Pivot[pidx].Parent = NULL;
-			assert(pidx == 0);
+		} else if ((uint32)piv.ParentIdx >= (uint32)pidx) {
+			return false;
 		} else {
 			Pivot[pidx].Parent = &(Pivot[piv.ParentIdx]);
 		}
@@ -818,8 +832,9 @@ int HTreeClass::Get_Bone_Index(const char * name) const
  *=============================================================================================*/
 const char * HTreeClass::Get_Bone_Name(int boneidx) const
 {
-	assert(boneidx >= 0);
-	assert(boneidx < NumPivots);
+	if ((boneidx < 0) || (boneidx >= NumPivots)) {
+		return "";
+	}
 
 	return Pivot[boneidx].Name;
 }
@@ -841,8 +856,9 @@ const char * HTreeClass::Get_Bone_Name(int boneidx) const
  *=============================================================================================*/
 int HTreeClass::Get_Parent_Index(int boneidx) const
 {
-	assert(boneidx >= 0);
-	assert(boneidx < NumPivots);
+	if ((boneidx < 0) || (boneidx >= NumPivots)) {
+		return 0;
+	}
 
 	if (Pivot[boneidx].Parent != NULL) {
 		return Pivot[boneidx].Parent->Index;
@@ -872,29 +888,33 @@ void HTreeClass::Scale(float factor)
 
 void HTreeClass::Capture_Bone(int boneindex)
 {
-	assert(boneindex >= 0);
-	assert(boneindex < NumPivots);
+	if ((boneindex < 0) || (boneindex >= NumPivots)) {
+		return;
+	}
 	Pivot[boneindex].IsCaptured = true;
 }
 
 void HTreeClass::Release_Bone(int boneindex)
 {
-	assert(boneindex >= 0);
-	assert(boneindex < NumPivots);
+	if ((boneindex < 0) || (boneindex >= NumPivots)) {
+		return;
+	}
 	Pivot[boneindex].IsCaptured = false;
 }
 
 bool HTreeClass::Is_Bone_Captured(int boneindex) const
 {
-	assert(boneindex >= 0);
-	assert(boneindex < NumPivots);
+	if ((boneindex < 0) || (boneindex >= NumPivots)) {
+		return false;
+	}
 	return Pivot[boneindex].IsCaptured;
 }
 
 void HTreeClass::Control_Bone(int boneindex,const Matrix3D & relative_tm,bool world_space_translation)
 {
-	assert(boneindex >= 0);
-	assert(boneindex < NumPivots);
+	if ((boneindex < 0) || (boneindex >= NumPivots)) {
+		return;
+	}
 	assert(Pivot[boneindex].IsCaptured);
 
 	Pivot[boneindex].WorldSpaceTranslation = world_space_translation;
@@ -903,8 +923,10 @@ void HTreeClass::Control_Bone(int boneindex,const Matrix3D & relative_tm,bool wo
 
 void HTreeClass::Get_Bone_Control(int boneindex, Matrix3D & relative_tm) const
 {
-	assert(boneindex >= 0);
-	assert(boneindex < NumPivots);
+	if ((boneindex < 0) || (boneindex >= NumPivots)) {
+		relative_tm.Make_Identity ();
+		return;
+	}
 
 	//
 	//	Return the bone's control transform to the caller

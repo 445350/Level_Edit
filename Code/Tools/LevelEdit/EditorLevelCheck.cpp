@@ -506,6 +506,16 @@ Check_Scripts (LevelStruct &level, Problems &problems, const LevelFilesStruct &f
 			((each->second.Count > 1) ? " " + Number (each->second.Count) + " objects have it." : ""));
 	}
 
+	for (size_t index = 0; index < level.Scripts.size (); index ++) {
+		EditScriptClass *script = level.Scripts[index].Script;
+		int length = script->Get_Composite_String ().GetLength ();
+		if (length > 254) {
+			Add (problems, LevelProblemStruct::WARNING_LEVEL, level.Scripts[index].Node, "long_script_settings",
+				"The settings of its script " + Text (script->Get_Name ()) + " have " + Number (length) +
+				" letters. The game's level file has room for 254, so the last settings are left out.");
+		}
+	}
+
 	std::map<std::string, std::vector<std::string> > by_script;
 	std::map<std::string, std::string> names;
 	for (size_t index = 0; index < files.PresetScripts.size () && !known.empty (); index ++) {
@@ -838,7 +848,13 @@ Check_Include_Files (Problems &problems)
 	STRING_LIST &list = ::Get_File_Mgr ()->Get_Include_File_List ();
 	for (int index = 0; index < list.Count (); index ++) {
 		std::string name = (LPCTSTR)list[index];
-		std::string path = (LPCTSTR)::Get_File_Mgr ()->Make_Full_Path (list[index]);
+		CString clean;
+		CString why;
+		if (!FileMgrClass::Is_Safe_Include (list[index], clean, why)) {
+			gone.push_back (name);
+			continue;
+		}
+		std::string path = (LPCTSTR)::Get_File_Mgr ()->Make_Full_Path (clean);
 		size_t slash = path.find_last_of ("\\/");
 		if (slash == std::string::npos || Any_File (path.substr (0, slash), path.substr (slash + 1), 0)) {
 			continue;

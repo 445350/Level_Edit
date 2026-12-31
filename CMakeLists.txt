@@ -139,3 +139,11 @@ target_link_options(LevelEdit PRIVATE /NODEFAULTLIB:libci.lib /SAFESEH:NO /MAP /
 set_target_properties(LevelEdit PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
     PDB_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# Lists the scripts of TT's scripts.dll for the editor. Its address is fixed on purpose.
+add_executable(ScriptReader WIN32 Code/Tools/LevelEdit/ScriptReader/ScriptReader.cpp)
+target_compile_options(ScriptReader PRIVATE /W4 /EHsc)
+target_link_libraries(ScriptReader PRIVATE shell32)
+target_link_options(ScriptReader PRIVATE /BASE:0x400000 /FIXED /DYNAMICBASE:NO)
+set_target_properties(ScriptReader PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_dependencies(LevelEdit ScriptReader)

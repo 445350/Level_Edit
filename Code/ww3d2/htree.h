@@ -176,8 +176,9 @@ WWINLINE const Matrix3D &	HTreeClass::Get_Root_Transform(void) const
 
 WWINLINE bool HTreeClass::Get_Visibility(int pivot) const
 {
-	WWASSERT(pivot >= 0);
-	WWASSERT(pivot < NumPivots);
+	if ((pivot < 0) || (pivot >= NumPivots)) {
+		pivot = 0;
+	}
 	return Pivot[pivot].IsVisible;
 }
 
@@ -195,8 +196,9 @@ WWINLINE bool HTreeClass::Get_Visibility(int pivot) const
  *=============================================================================================*/
 WWINLINE const Matrix3D & HTreeClass::Get_Transform(int pivot) const
 {
-	assert(pivot >= 0);
-	assert(pivot < NumPivots);
+	if ((pivot < 0) || (pivot >= NumPivots)) {
+		pivot = 0;
+	}
 
 	return Pivot[pivot].Transform;
 }

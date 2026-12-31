@@ -362,10 +362,12 @@ class Tools:
 
     @tool("level_import_mix",
           "Make a level (.lvl) from an exported map (.mix) whose .lvl is missing, and open it. Copies the map's files "
-          "to the mod's Imported folder and adds its presets as temporary presets. Returns what came back and what did not.",
+          "to the mod's Imported folder and adds its presets as temporary presets. Returns what came back and what did not. "
+          "A map can be in several files: the shared .mix with its models is found by itself (parts_found) beside the map or "
+          "in the game's download folder (ttfs), and a map whose files are loose there is imported from its .lsd.",
           schema({"path": PATH,
                   "with": {"type": "array", "items": PATH,
-                           "description": "Other .mix files that hold models and textures the map uses."},
+                           "description": "Other .mix files that hold models and textures the map uses. Only when the search found the wrong file or nothing."},
                   "level": {"type": "string", "description": "Name of the new level (default: the map's name). Fails if it exists."}},
                  ["path"]), long_running=True)
     def level_import_mix(self, args, ctx):

@@ -519,8 +519,10 @@ FileMgrClass::Free_Data (void)
 //
 ////////////////////////////////////////////////////////////////////////
 CString
-FileMgrClass::Make_Full_Path (LPCTSTR rel_path)
+FileMgrClass::Make_Full_Path (LPCTSTR given_path)
 {
+	CString local_path = Avoid_Network (given_path);
+	LPCTSTR rel_path = local_path;
 	CString full_path = rel_path;
 
 	// Is this path really relative?
@@ -542,6 +544,109 @@ FileMgrClass::Make_Full_Path (LPCTSTR rel_path)
 
 	// Return a string which contains the full path to the data file
 	return full_path;
+}
+
+
+////////////////////////////////////////////////////////////////////////
+//
+//
+//
+////////////////////////////////////////////////////////////////////////
+static bool
+Is_Below (LPCTSTR folder, const CString &path)
+{
+	CString start = folder;
+	if (!::Is_Network_Path (start)) {
+		return false;
+	}
+	start.Replace ('/', '\\');
+	::Delimit_Path (start);
+	return ::strnicmp (path, start, start.GetLength ()) == 0;
+}
+
+CString
+FileMgrClass::Avoid_Network (LPCTSTR path)
+{
+	if (!::Is_Network_Path (path)) {
+		return CString (path);
+	}
+	CString plain = path;
+	plain.Replace ('/', '\\');
+	char exe_path[MAX_PATH] = { 0 };
+	::GetModuleFileName (NULL, exe_path, MAX_PATH - 1);
+	bool known = Is_Below (m_BasePath, plain) || Is_Below (::Strip_Filename_From_Path (exe_path), plain);
+	DynamicVectorClass<StringClass> &folders = EditorFileFactoryClass::Get_Search_Path ();
+	for (int index = 0; index < folders.Count () && !known; index ++) {
+		known = Is_Below (folders[index], plain);
+	}
+	return known ? CString (path) : ::Get_Filename_From_Path (plain);
+}
+
+
+////////////////////////////////////////////////////////////////////////
+//
+//
+//
+////////////////////////////////////////////////////////////////////////
+bool
+FileMgrClass::Is_Safe_Include (LPCTSTR mask, CString &clean, CString &why)
+{
+	std::string text = mask;
+	std::replace (text.begin (), text.end (), '/', '\\');
+
+	std::string base = ::Get_File_Mgr ()->Get_Base_Path ();
+	std::replace (base.begin (), base.end (), '/', '\\');
+	if (!base.empty () && base[base.size () - 1] != '\\') {
+		base += '\\';
+	}
+	if (base.size () > 1 && text.size () > base.size () && ::strnicmp (text.c_str (), base.c_str (), base.size ()) == 0) {
+		text.erase (0, base.size ());
+	}
+
+	why = "";
+	if (text.empty ()) {
+		why = "it is empty";
+	} else if (text.size () > 200) {
+		why = "it is too long";
+	} else if (text[0] == '\\' || text.find (':') != std::string::npos) {
+		why = "it is not in the mod";
+	}
+	for (size_t index = 0; index < text.size () && why.IsEmpty (); index ++) {
+		if ((unsigned char)text[index] < 32 || ::strchr ("\"<>|", text[index]) != NULL) {
+			why = "it has characters that a file name cannot have";
+		}
+	}
+	for (size_t start = 0; start <= text.size () && why.IsEmpty (); ) {
+		size_t end = text.find ('\\', start);
+		bool last = (end == std::string::npos);
+		std::string part = text.substr (start, last ? std::string::npos : end - start);
+		start = last ? text.size () + 1 : end + 1;
+		bool wild = part.find_first_of ("*?") != std::string::npos;
+		if (part.empty () || part[0] == '.') {
+			why = "\"..\" and names that start with a dot are not allowed";
+		} else if (!last && wild) {
+			why = "only its last part can have * or ?";
+		} else if (!wild && (part[part.size () - 1] == '.' || part[part.size () - 1] == ' ')) {
+			why = "names that end with a dot or a space are not allowed";
+		}
+	}
+	clean = text.c_str ();
+	return why.IsEmpty () != FALSE;
+}
+
+
+bool
+FileMgrClass::Add_Include_File (LPCTSTR mask)
+{
+	CString clean;
+	CString why;
+	if (!Is_Safe_Include (mask, clean, why)) {
+		CString shown = mask;
+		::Output_Message ("The include list had \"" + shown.Left (200) + "\", which was left out: " + why + ".\r\n");
+		return false;
+	}
+	m_IncludeFiles.Add (clean);
+	return true;
 }
 
 
@@ -620,6 +725,9 @@ FileMgrClass::Is_Path_Valid (LPCTSTR path)
 bool
 FileMgrClass::Is_Path_In_Asset_Tree (LPCTSTR path)
 {
+	if (::Is_Network_Path (path)) {
+		return Is_Path_Valid (path);
+	}
 	CString full_path = Make_Full_Path (path);		
 	return bool(::strnicmp (full_path, m_BasePath, m_BasePath.GetLength ()) == 0);
 }

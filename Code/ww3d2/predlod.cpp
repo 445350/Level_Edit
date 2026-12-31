@@ -303,7 +303,9 @@ void PredictiveLODOptimizerClass::Optimize_LODs(float max_cost)
 	bool done = false;
 	RenderObjClass *max_data, *min_data;
 
-	while (!done) {
+	int steps_left = 1000 + NumObjects * 1000;
+
+	while (!done && steps_left-- > 0) {
 		// Initialize max_data and min_data so comparison at end of loop uses correct values.
 		max_data = NULL;
 		min_data = NULL;
@@ -331,7 +333,7 @@ void PredictiveLODOptimizerClass::Optimize_LODs(float max_cost)
 		}
 
 		// Decrement decerementable tuples with minimum current value.
-		while (TotalCost > max_cost) {
+		while (TotalCost > max_cost && steps_left-- > 0) {
 			// If tuple with minimum current value is already at minimum lod, all
 			// tuples are (since AT_MIN_LOD is smaller than any (negated) Value),
 			// so stop.

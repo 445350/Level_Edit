@@ -545,7 +545,7 @@ bool PhysClass::Load (ChunkLoadClass &cload)
 						READ_MICRO_CHUNK(cload,PHYS_VARIABLE_INSTANCEID,InstanceID);
 						
 						case PHYS_VARIABLE_NAME:
-							cload.Read(tmpstring,cload.Cur_Micro_Chunk_Length());
+							cload.Read_String(tmpstring,sizeof(tmpstring));
 							break;
 					}
 					cload.Close_Micro_Chunk();	
@@ -557,7 +557,7 @@ bool PhysClass::Load (ChunkLoadClass &cload)
 				factory = SaveLoadSystemClass::Find_Persist_Factory(cload.Cur_Chunk_ID());
 				WWASSERT(factory != NULL);
 				if (factory != NULL) {
-					render_model = (RenderObjClass *)factory->Load(cload);
+					render_model = dynamic_cast<RenderObjClass *>(factory->Load(cload));
 					SET_REF_OWNER(render_model);
 				}
 				cload.Close_Chunk();
@@ -585,7 +585,7 @@ bool PhysClass::Load (ChunkLoadClass &cload)
 	** Set our definition pointer
 	*/
 	if (defid != -1) {
-		Definition = (PhysDefClass *)_TheDefinitionMgr.Find_Definition(defid);	
+		Definition = dynamic_cast<PhysDefClass *>(_TheDefinitionMgr.Find_Definition(defid));	
 	} else {
 		Definition = NULL;
 	}

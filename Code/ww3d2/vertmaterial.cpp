@@ -429,6 +429,8 @@ WW3DErrorType VertexMaterialClass::Load_W3D(ChunkLoadClass & cload)
 	char name[256];
 
 	W3dVertexMaterialStruct vmat;
+	memset(&vmat,0,sizeof(vmat));
+	name[0] = 0;
 	bool hasname = false;
 
 	char *mapping0_arg_buffer = NULL;
@@ -439,28 +441,37 @@ WW3DErrorType VertexMaterialClass::Load_W3D(ChunkLoadClass & cload)
 	while (cload.Open_Chunk()) {
 		switch (cload.Cur_Chunk_ID()) {
 			case W3D_CHUNK_VERTEX_MATERIAL_NAME:
-				cload.Read(&name,cload.Cur_Chunk_Length());
-				hasname = true;
+				hasname = cload.Read_String(name,sizeof(name));
 				break;
 
 			case W3D_CHUNK_VERTEX_MATERIAL_INFO:
 				if (cload.Read(&vmat,sizeof(vmat)) != sizeof(vmat)) {
+					delete [] mapping0_arg_buffer;
+					delete [] mapping1_arg_buffer;
 					return WW3D_ERROR_LOAD_FAILED;
 				}
 				break;
 
 			case W3D_CHUNK_VERTEX_MAPPER_ARGS0:
-				mapping0_arg_len = cload.Cur_Chunk_Length();
-				mapping0_arg_buffer = new char[mapping0_arg_len];
+				delete [] mapping0_arg_buffer;
+				mapping0_arg_len = cload.Cur_Bytes_Left();
+				mapping0_arg_buffer = new char[mapping0_arg_len + 1];
+				mapping0_arg_buffer[mapping0_arg_len] = 0;
 				if (cload.Read(mapping0_arg_buffer, mapping0_arg_len) != mapping0_arg_len) {
+					delete [] mapping0_arg_buffer;
+					delete [] mapping1_arg_buffer;
 					return WW3D_ERROR_LOAD_FAILED;
 				}
 				break;
 
 			case W3D_CHUNK_VERTEX_MAPPER_ARGS1:
-				mapping1_arg_len = cload.Cur_Chunk_Length();
-				mapping1_arg_buffer = new char[mapping1_arg_len];
+				delete [] mapping1_arg_buffer;
+				mapping1_arg_len = cload.Cur_Bytes_Left();
+				mapping1_arg_buffer = new char[mapping1_arg_len + 1];
+				mapping1_arg_buffer[mapping1_arg_len] = 0;
 				if (cload.Read(mapping1_arg_buffer, mapping1_arg_len) != mapping1_arg_len) {
+					delete [] mapping0_arg_buffer;
+					delete [] mapping1_arg_buffer;
 					return WW3D_ERROR_LOAD_FAILED;
 				}
 				break;

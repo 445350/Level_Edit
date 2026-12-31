@@ -922,7 +922,11 @@ TextureClass *Load_Texture(ChunkLoadClass & cload)
 	TextureClass *newtex = NULL;
 
 	char name[256];
-	if (cload.Open_Chunk () && (cload.Cur_Chunk_ID () == W3D_CHUNK_TEXTURE)) {
+	name[0] = 0;
+	bool opened = cload.Open_Chunk ();
+	if (opened && (cload.Cur_Chunk_ID () != W3D_CHUNK_TEXTURE)) {
+		cload.Close_Chunk ();
+	} else if (opened) {
 
 		W3dTextureInfoStruct texinfo;
 		bool hastexinfo = false;
@@ -933,17 +937,20 @@ TextureClass *Load_Texture(ChunkLoadClass & cload)
 		while (cload.Open_Chunk()) {
 			switch (cload.Cur_Chunk_ID()) {
 				case W3D_CHUNK_TEXTURE_NAME:
-					cload.Read(&name,cload.Cur_Chunk_Length());
+					cload.Read_String(name,sizeof(name));
 					break;
 
 				case W3D_CHUNK_TEXTURE_INFO:
-					cload.Read(&texinfo,sizeof(W3dTextureInfoStruct));
-					hastexinfo = true;
+					hastexinfo = (cload.Read(&texinfo,sizeof(W3dTextureInfoStruct)) == sizeof(W3dTextureInfoStruct));
 					break;
 			};
 			cload.Close_Chunk();
 		}
 		cload.Close_Chunk();
+
+		if (name[0] == 0) {
+			strcpy(name,"unnamed.tga");
+		}
 
 		/*
 		** Get the texture from the asset manager

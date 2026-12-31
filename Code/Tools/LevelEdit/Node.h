@@ -264,6 +264,7 @@ protected:
 	//	Save/load methods
 	//
 	bool								Load_Variables (ChunkLoadClass &cload);
+	bool								Fits_Preset (class DefinitionClass *definition) const;
 
 	//////////////////////////////////////////////////////////////
 	//	Protected member data

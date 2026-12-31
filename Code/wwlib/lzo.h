@@ -95,6 +95,15 @@ public:
 		lzo_uint *			out_len
 	);
 
+	static int Decompress_Bounded
+	(
+		const lzo_byte *	in,
+		lzo_uint				in_len,
+		lzo_byte *			out,
+		lzo_uint				out_max,
+		lzo_uint *			out_len
+	);
+
 private:
 
 	static lzo_byte WorkBuffer[LZO1X_MEM_COMPRESS + 1];

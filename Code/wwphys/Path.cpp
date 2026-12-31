@@ -1513,7 +1513,7 @@ PathClass::Load (ChunkLoadClass &cload)
 				if (cload.Open_Chunk ()) {
 					PersistFactoryClass *factory = SaveLoadSystemClass::Find_Persist_Factory (cload.Cur_Chunk_ID ());
 					if (factory != NULL) {
-						m_Spline = (Curve3DClass *)factory->Load (cload);
+						m_Spline = dynamic_cast<Curve3DClass *> (factory->Load (cload));
 					}
 					cload.Close_Chunk ();				
 				}

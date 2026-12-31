@@ -36,6 +36,7 @@
 
 
 #include "stdafx.h"
+#include <set>
 #include "waypathnode.h"
 #include "sceneeditor.h"
 #include "collisiongroups.h"
@@ -73,6 +74,9 @@ enum
 };
 
 
+static std::set<const void *>		_LivePoints;
+
+
 //////////////////////////////////////////////////////////////////////////////
 //
 //	WaypointNodeClass
@@ -86,6 +90,7 @@ WaypointNodeClass::WaypointNodeClass (PresetClass *preset)
 		m_Speed (0.6F),
 		NodeClass (preset)		
 {
+	_LivePoints.insert (this);
 	return ;
 }
 
@@ -103,6 +108,7 @@ WaypointNodeClass::WaypointNodeClass (const WaypointNodeClass &src)
 		m_Speed (0.6F),
 		NodeClass (NULL)
 {
+	_LivePoints.insert (this);
 	*this = src;
 	return ;
 }
@@ -115,9 +121,21 @@ WaypointNodeClass::WaypointNodeClass (const WaypointNodeClass &src)
 //////////////////////////////////////////////////////////////////////////////
 WaypointNodeClass::~WaypointNodeClass (void)
 {	
+	_LivePoints.erase (this);
 	Remove_From_Scene ();	
 	MEMBER_RELEASE (m_PhysObj);
 	return ;
+}
+
+
+//////////////////////////////////////////////////////////////////////////////
+//
+//
+//////////////////////////////////////////////////////////////////////////////
+bool
+WaypointNodeClass::Is_Live (const void *object)
+{
+	return _LivePoints.find (object) != _LivePoints.end ();
 }
 
 
@@ -279,6 +297,20 @@ WaypointNodeClass::Load (ChunkLoadClass &cload)
 
 ///////////////////////////////////////////////////////////////////////
 //
+//
+///////////////////////////////////////////////////////////////////////
+void
+WaypointNodeClass::On_Post_Load (void)
+{
+	if (!WaypathNodeClass::Is_Live (m_Waypath)) {
+		m_Waypath = NULL;
+	}
+	return ;
+}
+
+
+///////////////////////////////////////////////////////////////////////
+//
 //	Load_Variables
 //
 ///////////////////////////////////////////////////////////////////////
@@ -301,6 +333,7 @@ WaypointNodeClass::Load_Variables (ChunkLoadClass &cload)
 				//				
 				cload.Read (&m_Waypath, sizeof (m_Waypath));				
 				REQUEST_POINTER_REMAP ((void **)&m_Waypath);
+				SaveLoadSystemClass::Register_Post_Load_Callback (this);
 			}
 			break;
 

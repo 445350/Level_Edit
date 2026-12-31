@@ -296,8 +296,8 @@ EditorSaveLoadClass::Load_Micro_Chunks (ChunkLoadClass &cload)
 			case VARID_INCLUDE_FILE:
 			{
 				StringClass filename;
-				cload.Read(filename.Get_Buffer(cload.Cur_Micro_Chunk_Length()),cload.Cur_Micro_Chunk_Length());
-				::Get_File_Mgr ()->Get_Include_File_List ().Add ((LPCTSTR)filename);
+				Chunk_Load_WWString (cload, filename);
+				::Get_File_Mgr ()->Add_Include_File ((LPCTSTR)filename);
 			}
 			break;
 
@@ -358,7 +358,7 @@ EditorSaveLoadClass::Load_Micro_Chunks (ChunkLoadClass &cload)
 			case VARID_BACK_MUSIC:
 			{
 				StringClass filename;
-				cload.Read(filename.Get_Buffer(cload.Cur_Micro_Chunk_Length()),cload.Cur_Micro_Chunk_Length());
+				Chunk_Load_WWString (cload, filename);
 				::Get_Scene_Editor ()->Set_Background_Music (filename);
 			}
 			break;

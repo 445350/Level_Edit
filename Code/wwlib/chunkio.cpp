@@ -458,14 +458,41 @@ bool ChunkLoadClass::Open_Chunk()
 	// check for stack overflow
 	assert(StackIndex < MAX_STACK_DEPTH-1);
 
-	// if the parent chunk has been completely eaten, return false
-	if ((StackIndex > 0) && (PositionStack[StackIndex-1] == HeaderStack[StackIndex-1].Get_Size())) {
+	if (StackIndex >= MAX_STACK_DEPTH-1) {
 		return false;
+	}
+
+	// if the parent chunk has been completely eaten, return false
+	uint32 room = 0;
+	if (StackIndex > 0) {
+		uint32 size = HeaderStack[StackIndex-1].Get_Size();
+		if (PositionStack[StackIndex-1] >= size) {
+			return false;
+		}
+		room = size - PositionStack[StackIndex-1];
+		if (room < sizeof(ChunkHeader)) {
+			return false;
+		}
 	}
 
 	// read the chunk header
 	if (File->Read(&HeaderStack[StackIndex],sizeof(ChunkHeader)) != sizeof(ChunkHeader)) {
 		return false;
+	}
+
+	if (StackIndex == 0) {
+		int file_size = File->Size();
+		int file_pos = File->Tell();
+		if (file_size > 0 && file_pos >= 0 && file_pos <= file_size) {
+			room = (uint32)(file_size - file_pos);
+		} else {
+			room = 0x7FFFFFFF;
+		}
+	} else {
+		room -= sizeof(ChunkHeader);
+	}
+	if (HeaderStack[StackIndex].Get_Size() > room) {
+		HeaderStack[StackIndex].Set_Size(room);
 	}
 
 	PositionStack[StackIndex] = 0;
@@ -495,7 +522,7 @@ bool ChunkLoadClass::Peek_Next_Chunk(uint32 * set_id,uint32 * set_size)
 	assert(StackIndex < MAX_STACK_DEPTH-1);
 
 	// if the parent chunk has been completely eaten, return false
-	if ((StackIndex > 0) && (PositionStack[StackIndex-1] == HeaderStack[StackIndex-1].Get_Size())) {
+	if ((StackIndex > 0) && (PositionStack[StackIndex-1] >= HeaderStack[StackIndex-1].Get_Size())) {
 		return false;
 	}
 
@@ -537,6 +564,10 @@ bool ChunkLoadClass::Close_Chunk()
 
 	// check for stack overflow
 	assert(StackIndex > 0);
+	if (StackIndex <= 0) {
+		return false;
+	}
+	InMicroChunk = false;
 	
 	int csize = HeaderStack[StackIndex-1].Get_Size();
 	int pos = PositionStack[StackIndex-1];
@@ -569,6 +600,9 @@ bool ChunkLoadClass::Close_Chunk()
 uint32 ChunkLoadClass::Cur_Chunk_ID()
 {
 	assert(StackIndex >= 1);
+	if (StackIndex < 1) {
+		return 0;
+	}
 	return HeaderStack[StackIndex-1].Get_Type();
 }
 
@@ -588,6 +622,9 @@ uint32 ChunkLoadClass::Cur_Chunk_ID()
 uint32 ChunkLoadClass::Cur_Chunk_Length()
 {
 	assert(StackIndex >= 1);
+	if (StackIndex < 1) {
+		return 0;
+	}
 	return HeaderStack[StackIndex-1].Get_Size();
 }
 
@@ -624,6 +661,9 @@ int ChunkLoadClass::Cur_Chunk_Depth()
  *=============================================================================================*/
 int ChunkLoadClass::Contains_Chunks()
 {
+	if (StackIndex < 1) {
+		return 0;
+	}
 	return HeaderStack[StackIndex-1].Get_Sub_Chunk_Flag();
 }
 
@@ -731,18 +771,63 @@ uint32 ChunkLoadClass::Cur_Micro_Chunk_Length()
 	return MCHeader.Get_Size();
 }
 
+uint32 ChunkLoadClass::Cur_Bytes_Left()
+{
+	if (StackIndex < 1) {
+		return 0;
+	}
+
+	uint32 size = HeaderStack[StackIndex-1].Get_Size();
+	uint32 left = (PositionStack[StackIndex-1] < size) ? size - PositionStack[StackIndex-1] : 0;
+	if (InMicroChunk) {
+		uint32 micro_size = MCHeader.Get_Size();
+		uint32 micro_pos = (uint32)MicroChunkPosition;
+		uint32 micro_left = (micro_pos < micro_size) ? micro_size - micro_pos : 0;
+		if (micro_left < left) {
+			left = micro_left;
+		}
+	}
+	return left;
+}
+
+bool ChunkLoadClass::Read_String(char * buf, uint32 bufsize)
+{
+	if (bufsize == 0) {
+		return false;
+	}
+
+	uint32 length = Cur_Bytes_Left();
+	buf[0] = 0;
+	if (length > bufsize) {
+		return false;
+	}
+	if (Read(buf,length) != length) {
+		buf[0] = 0;
+		return false;
+	}
+	if (length < bufsize) {
+		buf[length] = 0;
+	} else if (buf[bufsize-1] != 0) {
+		buf[0] = 0;
+		return false;
+	}
+	return true;
+}
+
+void ChunkLoadClass::Close_To_Depth(int depth)
+{
+	InMicroChunk = false;
+	while (StackIndex > depth && StackIndex > 0) {
+		Close_Chunk();
+	}
+}
+
 // Seek over nbytes in the stream
 uint32 ChunkLoadClass::Seek(uint32 nbytes)
 {
 	assert(StackIndex >= 1);
 
-	// Don't seek if we would go past the end of the current chunk
-	if (PositionStack[StackIndex-1] + nbytes > (int)HeaderStack[StackIndex-1].Get_Size()) {
-		return 0;
-	}
-
-	// Don't read if we are in a micro chunk and would go past the end of it
-	if (InMicroChunk && MicroChunkPosition + nbytes > MCHeader.Get_Size()) {
+	if (nbytes > Cur_Bytes_Left()) {
 		return 0;
 	}
 	
@@ -778,13 +863,7 @@ uint32 ChunkLoadClass::Read(void * buf,uint32 nbytes)
 {
 	assert(StackIndex >= 1);
 
-	// Don't read if we would go past the end of the current chunk
-	if (PositionStack[StackIndex-1] + nbytes > (int)HeaderStack[StackIndex-1].Get_Size()) {
-		return 0;
-	}
-
-	// Don't read if we are in a micro chunk and would go past the end of it
-	if (InMicroChunk && MicroChunkPosition + nbytes > MCHeader.Get_Size()) {
+	if (nbytes > Cur_Bytes_Left()) {
 		return 0;
 	}
 	

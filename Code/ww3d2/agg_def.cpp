@@ -357,6 +357,10 @@ AggregateDefClass::Load_Assets (const char *passet_name)
 			::lstrcat (path, "\\");
 		}
 
+		if (::lstrlen (path) + ::lstrlen (passet_name) + sizeof (".w3d") > sizeof (path)) {
+			return false;
+		}
+
 		// Assume the filename is simply the "asset name" + the w3d extension
 		::lstrcat (path, passet_name);
 		::lstrcat (path, ".w3d");
@@ -387,7 +391,7 @@ AggregateDefClass::Initialize (RenderObjClass &base_model)
 	orig_model_name = (orig_model_name == NULL) ? base_model.Get_Name () : orig_model_name;
 
 	// Record information about this base model
-	::lstrcpy (m_Info.BaseModelName, orig_model_name);
+	::lstrcpyn (m_Info.BaseModelName, orig_model_name, sizeof (m_Info.BaseModelName));
 	m_Info.SubobjectCount = 0;
 	m_MiscInfo.OriginalClassID = base_model.Class_ID ();
 	m_MiscInfo.Flags = 0;	
@@ -593,6 +597,10 @@ AggregateDefClass::Read_Header (ChunkLoadClass &chunk_load)
 	if (chunk_load.Read (&header, sizeof (header)) == sizeof (header)) {
 
 		// Copy the name from the header structure
+		header.Name[sizeof (header.Name) - 1] = 0;
+		if (m_pName != NULL) {
+			::free (m_pName);
+		}
 		m_pName = ::_strdup (header.Name);
 		m_Version = header.Version;
 
@@ -618,6 +626,7 @@ AggregateDefClass::Read_Info (ChunkLoadClass &chunk_load)
 	// Read the chunk straight into our member structure
 	::memset (&m_Info, 0, sizeof (m_Info));
 	if (chunk_load.Read (&m_Info, sizeof (m_Info)) == sizeof (m_Info)) {
+		m_Info.BaseModelName[sizeof (m_Info.BaseModelName) - 1] = 0;
 
 		// Success!
 		ret_val = WW3D_ERROR_OK;
@@ -650,6 +659,8 @@ AggregateDefClass::Read_Subobject (ChunkLoadClass &chunk_load)
 	// Read the subobject information from the file
 	W3dAggregateSubobjectStruct subobj_info = { 0 };
 	if (chunk_load.Read (&subobj_info, sizeof (subobj_info)) == sizeof (subobj_info)) {
+		subobj_info.SubobjectName[sizeof (subobj_info.SubobjectName) - 1] = 0;
+		subobj_info.BoneName[sizeof (subobj_info.BoneName) - 1] = 0;
 
 		// Add this subobject to our list
 		Add_Subobject (subobj_info);

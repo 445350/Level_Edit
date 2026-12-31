@@ -223,6 +223,7 @@ class FileMgrClass
 		//
 		bool						Does_File_Exist (LPCTSTR filename, bool bupdate_from_vss = false);
 		CString					Make_Full_Path (LPCTSTR rel_path);
+		CString					Avoid_Network (LPCTSTR path);
 		CString					Make_Relative_Path (LPCTSTR full_path);
 		bool						Is_Path_Valid (LPCTSTR path);
 		bool						Is_Empty_Path (LPCTSTR path);
@@ -236,6 +237,8 @@ class FileMgrClass
 		bool									Update_Global_Include_File_List (void);
 		DynamicVectorClass<CString> &	Get_Global_Include_File_List (void)			{ return m_GlobalIncludeFiles; }
 		DynamicVectorClass<CString> &	Get_Include_File_List (void)					{ return m_IncludeFiles; }
+		static bool							Is_Safe_Include (LPCTSTR mask, CString &clean, CString &why);
+		bool									Add_Include_File (LPCTSTR mask);
 		void									Build_Include_List (LPCTSTR ini_filename, DynamicVectorClass<CString> &list);
 
 		//

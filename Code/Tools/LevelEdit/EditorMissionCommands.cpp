@@ -986,6 +986,7 @@ Load_Scripts (const std::string &new_dll, std::string &error)
 	std::string folder = Package_Path (SCRIPTS_PATH);
 	bool copied = true;
 	if (!new_dll.empty ()) {
+		ScriptMgrClass::Trust_Mod ();
 		std::string target = folder + "\\scripts2.dll";
 		::CreateDirectory (folder.c_str (), NULL);
 		copied = (::CopyFile (new_dll.c_str (), target.c_str (), FALSE) != FALSE);
@@ -996,7 +997,7 @@ Load_Scripts (const std::string &new_dll, std::string &error)
 
 	char previous[MAX_PATH] = { 0 };
 	::GetCurrentDirectory (MAX_PATH, previous);
-	::SetCurrentDirectory (folder.c_str ());
+	::SetCurrentDirectory (ScriptMgrClass::Get_Scripts_Folder ());
 	ScriptMgrClass::Initialize ();
 	ScriptManager::Init ();
 	::SetCurrentDirectory (previous);

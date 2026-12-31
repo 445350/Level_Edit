@@ -180,6 +180,21 @@ public:
 */
 
 
+class AssetNestingClass
+{
+public:
+	AssetNestingClass(const PrototypeClass * proto);
+	~AssetNestingClass(void);
+	bool Is_OK(void) const					{ return IsOK; }
+
+private:
+	enum { MAX_DEPTH = 32 };
+	static __declspec(thread) const PrototypeClass *	Active[MAX_DEPTH];
+	static __declspec(thread) int								Depth;
+	bool	IsOK;
+};
+
+
 class WW3DAssetManager
 {
 

@@ -540,6 +540,7 @@ ParticleEmitterDefClass::Read_Header (ChunkLoadClass &chunk_load)
 		if (chunk_load.Read (&header, sizeof (header)) == sizeof (header)) {
 
 			// Copy the name from the header structure
+			header.Name[sizeof (header.Name) - 1] = 0;
 			m_pName = ::_strdup (header.Name);
 			m_Version = header.Version;
 
@@ -580,7 +581,9 @@ ParticleEmitterDefClass::Read_User_Data (ChunkLoadClass &chunk_load)
 			m_iUserType = user_info.Type;
 
 			// Should we read the user string from the file?
-			if (user_info.SizeofStringParam > 0) {
+			if (user_info.SizeofStringParam > chunk_load.Cur_Bytes_Left ()) {
+				ret_val = WW3D_ERROR_LOAD_FAILED;
+			} else if (user_info.SizeofStringParam > 0) {
 				m_pUserString = (char *)::malloc (sizeof (char) * (user_info.SizeofStringParam+1));
 				m_pUserString[0] = 0;
 
@@ -588,6 +591,7 @@ ParticleEmitterDefClass::Read_User_Data (ChunkLoadClass &chunk_load)
 				if (chunk_load.Read (m_pUserString, user_info.SizeofStringParam) != user_info.SizeofStringParam) {
 					ret_val = WW3D_ERROR_LOAD_FAILED;
 				}
+				m_pUserString[user_info.SizeofStringParam] = 0;
 			}
 		}
 
@@ -617,6 +621,7 @@ ParticleEmitterDefClass::Read_Info (ChunkLoadClass &chunk_load)
 		// Read the chunk straight into our member structure
 		::memset (&m_Info, 0, sizeof (m_Info));
 		if (chunk_load.Read (&m_Info, sizeof (m_Info)) == sizeof (m_Info)) {
+			m_Info.TextureFilename[sizeof (m_Info.TextureFilename) - 1] = 0;
 				
 			// Success!
 			ret_val = WW3D_ERROR_OK;
@@ -656,6 +661,10 @@ ParticleEmitterDefClass::Create_Randomizer (W3dVolumeRandomizerStruct &info)
 		case Vector3Randomizer::CLASSID_SOLIDCYLINDER:
 			randomizer = new Vector3SolidCylinderRandomizer (info.Value1, info.Value2);
 			break;		
+
+		default:
+			randomizer = new Vector3SolidBoxRandomizer (Vector3 (0, 0, 0));
+			break;
 	}
 
 	return randomizer;
@@ -761,6 +770,15 @@ ParticleEmitterDefClass::Read_Props (ChunkLoadClass &chunk_load)
 		if (chunk_load.Read (&info, sizeof (info)) == sizeof (info)) {
 
 			unsigned int index=0;
+
+			uint32 most_keys = chunk_load.Cur_Bytes_Left () / sizeof (W3dEmitterColorKeyframeStruct);
+			if (	info.ColorKeyframes < 1 || info.ColorKeyframes > most_keys ||
+					info.OpacityKeyframes < 1 || info.OpacityKeyframes > most_keys ||
+					info.SizeKeyframes < 1 || info.SizeKeyframes > most_keys)
+			{
+				chunk_load.Close_Chunk ();
+				return ret_val;
+			}
 			
 			//ParticlePropertyStruct<Vector3>
 			m_ColorKeyframes.NumKeyFrames		= info.ColorKeyframes - 1;
@@ -1007,8 +1025,14 @@ ParticleEmitterDefClass::Read_Rotation_Keyframes (ChunkLoadClass &chunk_load)
 	// Read the header
 	W3dEmitterRotationHeaderStruct header;
 	if (chunk_load.Read(&header,sizeof(header)) != sizeof(header)) {
-		ret_val = WW3D_ERROR_LOAD_FAILED;
+		return WW3D_ERROR_LOAD_FAILED;
 	}
+	if (header.KeyframeCount > chunk_load.Cur_Bytes_Left() / sizeof(W3dEmitterRotationKeyframeStruct)) {
+		return WW3D_ERROR_LOAD_FAILED;
+	}
+	SAFE_DELETE_ARRAY (m_RotationKeyframes.KeyTimes);
+	SAFE_DELETE_ARRAY (m_RotationKeyframes.Values);
+	m_RotationKeyframes.NumKeyFrames = 0;
 	m_RotationKeyframes.NumKeyFrames		= header.KeyframeCount;
 	m_RotationKeyframes.Rand				= header.Random;
 	m_InitialOrientationRandom				= header.OrientationRandom;
@@ -1054,8 +1078,14 @@ ParticleEmitterDefClass::Read_Frame_Keyframes (ChunkLoadClass &chunk_load)
 	// Read the header
 	W3dEmitterFrameHeaderStruct header;
 	if (chunk_load.Read(&header,sizeof(header)) != sizeof(header)) {
-		ret_val = WW3D_ERROR_LOAD_FAILED;
+		return WW3D_ERROR_LOAD_FAILED;
 	}
+	if (header.KeyframeCount > chunk_load.Cur_Bytes_Left() / sizeof(W3dEmitterFrameKeyframeStruct)) {
+		return WW3D_ERROR_LOAD_FAILED;
+	}
+	SAFE_DELETE_ARRAY (m_FrameKeyframes.KeyTimes);
+	SAFE_DELETE_ARRAY (m_FrameKeyframes.Values);
+	m_FrameKeyframes.NumKeyFrames = 0;
 
 	// Read in the first key
 	W3dEmitterFrameKeyframeStruct key;
@@ -1097,8 +1127,14 @@ ParticleEmitterDefClass::Read_Blur_Time_Keyframes (ChunkLoadClass &chunk_load)
 	// Read the header
 	W3dEmitterBlurTimeHeaderStruct header;
 	if (chunk_load.Read(&header,sizeof(header)) != sizeof(header)) {
-		ret_val = WW3D_ERROR_LOAD_FAILED;
+		return WW3D_ERROR_LOAD_FAILED;
 	}
+	if (header.KeyframeCount > chunk_load.Cur_Bytes_Left() / sizeof(W3dEmitterBlurTimeKeyframeStruct)) {
+		return WW3D_ERROR_LOAD_FAILED;
+	}
+	SAFE_DELETE_ARRAY (m_BlurTimeKeyframes.KeyTimes);
+	SAFE_DELETE_ARRAY (m_BlurTimeKeyframes.Values);
+	m_BlurTimeKeyframes.NumKeyFrames = 0;
 
 	// Read in the first key
 	W3dEmitterBlurTimeKeyframeStruct key;

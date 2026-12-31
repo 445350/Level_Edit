@@ -190,7 +190,9 @@ bool	MixFileFactoryClass::Build_Filename_List (DynamicVectorClass<StringClass> &
 					//	Read the filename
 					//
 					StringClass filename;
-					if (file->Read( filename.Get_Buffer( name_len ), name_len ) == name_len ) {
+					char *name = filename.Get_Buffer( name_len + 1 );
+					if (file->Read( name, name_len ) == name_len ) {
+						name[name_len] = 0;
 						
 						//
 						//	Add the filename to our list

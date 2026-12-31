@@ -1349,7 +1349,10 @@ OBBoxClass & OBBoxRenderObjClass::Get_Box(void)
 PrototypeClass * BoxLoaderClass::Load_W3D(ChunkLoadClass & cload)
 {
 	W3dBoxStruct box;
-	cload.Read(&box,sizeof(box));
+	if (cload.Read(&box,sizeof(box)) != sizeof(box)) {
+		return NULL;
+	}
+	box.Name[sizeof(box.Name)-1] = 0;
 	return new BoxPrototypeClass(box);
 }
 

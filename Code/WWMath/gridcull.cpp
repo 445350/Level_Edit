@@ -654,6 +654,15 @@ void GridCullSystemClass::Load(ChunkLoadClass & cload)
 	cload.Read(&params,sizeof(params));
 	cload.Close_Chunk();
 
+	double cells = (double)params.CellCount[0] * (double)params.CellCount[1] * (double)params.CellCount[2];
+	if (	(params.CellCount[0] < 1) || (params.CellCount[1] < 1) || (params.CellCount[2] < 1) || 
+			(cells > 16.0 * 1024.0 * 1024.0) ||
+			!(params.CellDim.X > 0.0f) || !(params.CellDim.Y > 0.0f) || !(params.CellDim.Z > 0.0f)) 
+	{
+		WWDEBUG_SAY(("Culling grid in this file is damaged\r\n"));
+		return;
+	}
+
 	/*
 	** unlink all objects
 	*/

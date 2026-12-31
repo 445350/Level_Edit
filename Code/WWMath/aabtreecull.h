@@ -179,7 +179,7 @@ protected:
 
 	void					Update_Bounding_Boxes_Recursive(AABTreeNodeClass * node);
 
-	void					Load_Nodes(AABTreeNodeClass * node,ChunkLoadClass & cload);
+	void					Load_Nodes(AABTreeNodeClass * node,ChunkLoadClass & cload,int depth = 0);
 	void					Save_Nodes(AABTreeNodeClass * node,ChunkSaveClass & csave);
 
 	virtual void		Load_Node_Contents(AABTreeNodeClass * /*node*/,ChunkLoadClass & /*cload*/) { }

@@ -113,6 +113,9 @@ NullPrototypeClass::NullPrototypeClass (const W3dNullObjectStruct &null)
 PrototypeClass * NullLoaderClass::Load_W3D (ChunkLoadClass &cload)
 {
 	W3dNullObjectStruct null;
-	cload.Read(&null,sizeof(null));
+	if (cload.Read(&null,sizeof(null)) != sizeof(null)) {
+		return NULL;
+	}
+	null.Name[sizeof(null.Name)-1] = 0;
 	return new NullPrototypeClass(null);
 }

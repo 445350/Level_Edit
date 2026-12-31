@@ -72,6 +72,13 @@ public:
 	static void					Initialize (void);
 	static void					Shutdown (void);
 
+	static CString				Get_Scripts_Folder (void);
+	static void					Trust_Mod (void);
+
+	static void					Wait_With_Scripts (void);
+
+	static void					Show_Report (void);
+
 	static int					Get_Count (void)			{ return _ScriptList.Count (); }
 	static EditScriptClass *Get_Script (int index)	{ return _ScriptList[index]; }
 	static EditScriptClass *Find_Script (LPCTSTR name);
@@ -91,6 +98,9 @@ private:
 	/////////////////////////////////////////////////////////////////////
 	//	Static member data
 	/////////////////////////////////////////////////////////////////////
+	static void					Add_Script (LPCTSTR name, LPCTSTR params);
+	static bool					Load_Tt_Scripts (const CString &tt, const CString &second, const CString &more);
+
 	static SCRIPT_LIST _ScriptList;
 };
 

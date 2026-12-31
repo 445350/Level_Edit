@@ -552,6 +552,7 @@ HeightDBClass::Load (ChunkLoadClass &cload)
 {
 	Free_Data ();
 
+	int entries = 0;
 	bool retval = true;	
 	while (cload.Open_Chunk ()) {
 		switch (cload.Cur_Chunk_ID ()) {
@@ -564,9 +565,15 @@ HeightDBClass::Load (ChunkLoadClass &cload)
 				//
 				//	Allocate enough entries to hold the height data
 				//
-				int entries = m_NumPointsX * m_NumPointsY;
-				m_HeightArray = new float[entries];
-				cload.Read (m_HeightArray, entries * sizeof (float));
+				double wanted = (double)m_NumPointsX * (double)m_NumPointsY;
+				if (	m_NumPointsX > 0 && m_NumPointsY > 0 &&
+						wanted <= (double)(cload.Cur_Bytes_Left () / sizeof (float)))
+				{
+					entries = m_NumPointsX * m_NumPointsY;
+					delete [] m_HeightArray;
+					m_HeightArray = new float[entries];
+					cload.Read (m_HeightArray, entries * sizeof (float));
+				}
 			}
 			break;
 
@@ -576,6 +583,12 @@ HeightDBClass::Load (ChunkLoadClass &cload)
 		}
 
 		cload.Close_Chunk ();
+	}
+
+	//
+	//
+	if (m_HeightArray != NULL && (m_NumPointsX * m_NumPointsY) != entries) {
+		Free_Data ();
 	}
 
 	return retval;

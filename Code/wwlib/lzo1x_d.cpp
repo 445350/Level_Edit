@@ -219,6 +219,153 @@ eof_found:
 }
 
 
+
+#define NEED_IN(count)		if ((lzo_uint)(ip_end - ip) < (lzo_uint)(count)) goto input_overrun
+#define NEED_OUT(count)		if ((lzo_uint)(op_end - op) < (lzo_uint)(count)) goto output_overrun
+#define NEED_BACK(dist)		if ((lzo_uint)(op - out) < (lzo_uint)(dist)) goto output_overrun
+
+int lzo1x_decompress_bounded ( const lzo_byte * in, lzo_uint  in_len,
+                                     lzo_byte * out, lzo_uint  out_max,
+                                     lzo_uint * out_len )
+{
+	const lzo_byte *ip = in;
+	const lzo_byte * const ip_end = in + in_len;
+	lzo_byte *op = out;
+	lzo_byte * const op_end = out + out_max;
+	const lzo_byte *m_pos;
+	lzo_uint t;
+	lzo_uint dist;
+	bool literals_first;
+
+	*out_len = 0;
+
+	NEED_IN(1);
+	literals_first = (*ip > 17);
+	if (literals_first) {
+		t = *ip++ - 17;
+	}
+
+	for (;;) {
+		if (!literals_first) {
+			NEED_IN(1);
+			t = *ip++;
+			if (t >= 16) {
+				goto match;
+			}
+			/* a literal run */
+			if (t == 0) {
+				t = 15;
+				NEED_IN(1);
+				while (*ip == 0) {
+					t += 255, ip++;
+					NEED_IN(1);
+				}
+				t += *ip++;
+			}
+			t += 3;
+		}
+		literals_first = false;
+
+		NEED_IN(t);
+		NEED_OUT(t);
+		do *op++ = *ip++; while (--t > 0);
+
+		NEED_IN(1);
+		t = *ip++;
+		if (t >= 16) {
+			goto match;
+		}
+		NEED_IN(1);
+		dist = 1 + 0x800 + (t >> 2) + ((lzo_uint)*ip++ << 2);
+		NEED_BACK(dist);
+		NEED_OUT(3);
+		m_pos = op - dist;
+		*op++ = *m_pos++;
+		*op++ = *m_pos++;
+		*op++ = *m_pos;
+		goto match_done;
+
+		/* handle matches */
+		for (;;) {
+			if (t < 16) {						/* a M1 match */
+				NEED_IN(1);
+				dist = 1 + (t >> 2) + ((lzo_uint)*ip++ << 2);
+				NEED_BACK(dist);
+				NEED_OUT(2);
+				m_pos = op - dist;
+				*op++ = *m_pos++;
+				*op++ = *m_pos;
+			} else {
+match:
+				if (t >= 64) {				/* a M2 match */
+					NEED_IN(1);
+					dist = 1 + ((t >> 2) & 7) + ((lzo_uint)*ip++ << 3);
+					t = (t >> 5) - 1;
+				} else if (t >= 32) {	/* a M3 match */
+					t &= 31;
+					if (t == 0) {
+						t = 31;
+						NEED_IN(1);
+						while (*ip == 0) {
+							t += 255, ip++;
+							NEED_IN(1);
+						}
+						t += *ip++;
+					}
+					NEED_IN(2);
+					dist = 1 + (ip[0] >> 2) + ((lzo_uint)ip[1] << 6);
+					ip += 2;
+				} else {						/* a M4 match */
+					dist = (t & 8) << 11;
+					t &= 7;
+					if (t == 0) {
+						t = 7;
+						NEED_IN(1);
+						while (*ip == 0) {
+							t += 255, ip++;
+							NEED_IN(1);
+						}
+						t += *ip++;
+					}
+					NEED_IN(2);
+					dist += (ip[0] >> 2) + ((lzo_uint)ip[1] << 6);
+					ip += 2;
+					if (dist == 0) {
+						*out_len = op - out;
+						return (ip == ip_end ? LZO_E_OK : LZO_E_ERROR);
+					}
+					dist += 0x4000;
+				}
+				NEED_BACK(dist);
+				NEED_OUT(t + 2);
+				m_pos = op - dist;
+				*op++ = *m_pos++; *op++ = *m_pos++;
+				do *op++ = *m_pos++; while (--t > 0);
+			}
+
+match_done:
+			t = ip[-2] & 3;
+			if (t == 0)
+				break;
+			/* copy literals */
+			NEED_IN(t);
+			NEED_OUT(t);
+			do *op++ = *ip++; while (--t > 0);
+			NEED_IN(1);
+			t = *ip++;
+		}
+	}
+
+input_overrun:
+	*out_len = op - out;
+	return LZO_E_INPUT_OVERRUN;
+
+output_overrun:
+	*out_len = op - out;
+	return LZO_E_OUTPUT_OVERRUN;
+}
+
+
 /*
 vi:ts=4
 */

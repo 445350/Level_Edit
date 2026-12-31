@@ -113,3 +113,16 @@ int LZOCompressor::Decompress
 
 	return lzo1x_decompress(in,in_len,out,out_len,NULL);
 }
+
+
+int LZOCompressor::Decompress_Bounded
+(
+	const lzo_byte * in,
+	lzo_uint in_len,
+	lzo_byte * out,
+	lzo_uint out_max,
+	lzo_uint * out_len
+)
+{
+	return lzo1x_decompress_bounded(in,in_len,out,out_max,out_len);
+}

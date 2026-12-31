@@ -9,6 +9,7 @@
 #include "AssistantNet.h"
 
 extern bool Is_Hidden_Run (void);
+extern CString Find_Program (LPCTSTR exe_name);
 extern CString Hidden_Run_Suffix (void);
 
 #pragma comment (lib, "winhttp.lib")
@@ -260,6 +261,41 @@ Wait_Seconds (const std::string &text)
 }
 
 
+static bool
+Read_Address (const std::string &host, int parts[4])
+{
+	char rest = 0;
+	return ::sscanf (host.c_str (), "%3d.%3d.%3d.%3d%c", &parts[0], &parts[1], &parts[2], &parts[3], &rest) == 4 &&
+		host.find_first_not_of ("0123456789.") == std::string::npos &&
+		parts[0] < 256 && parts[1] < 256 && parts[2] < 256 && parts[3] < 256;
+}
+
+
+static bool
+May_Use_Http (const std::string &host, const std::vector<std::string> &headers, std::string &error)
+{
+	int parts[4] = { 0 };
+	bool number = Read_Address (host, parts);
+	if (::_stricmp (host.c_str (), "localhost") == 0 || host == "[::1]" || (number && parts[0] == 127)) {
+		return true;
+	}
+	bool own_network = number && (parts[0] == 10 || (parts[0] == 192 && parts[1] == 168) ||
+		(parts[0] == 172 && parts[1] >= 16 && parts[1] < 32) || (parts[0] == 169 && parts[1] == 254));
+	bool own_name = !number && host.find_first_of (".:[]") == std::string::npos;
+	if (!own_network && !own_name) {
+		error = "the address must start with https://, because http:// is not encrypted (it only works for this PC and your own network)";
+		return false;
+	}
+	for (size_t index = 0; index < headers.size (); index ++) {
+		if (::_strnicmp (headers[index].c_str (), "Authorization:", 14) == 0 || ::_strnicmp (headers[index].c_str (), "x-api-key:", 10) == 0) {
+			error = "an API key is not sent over http://, because it is not encrypted. Use https:// or the SSH tunnel, or take the key out if the server needs none";
+			return false;
+		}
+	}
+	return true;
+}
+
+
 bool
 HttpClass::Request
 (
@@ -293,6 +329,10 @@ HttpClass::Request
 		return false;
 	}
 
+	if (!https && !May_Use_Http (host, headers, error)) {
+		return false;
+	}
+
 	if (Session == NULL) {
 		Session = ::WinHttpOpen (L"RenegadeLevelEditor-Assistant/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
 			WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
@@ -316,6 +356,17 @@ HttpClass::Request
 		NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, https ? WINHTTP_FLAG_SECURE : 0);
 	if (request == NULL) {
 		error = WinHttp_Error_Text (::GetLastError ());
+		::WinHttpCloseHandle (connection);
+		return false;
+	}
+
+	DWORD off = WINHTTP_DISABLE_REDIRECTS;
+	DWORD logon = WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH;
+	if (!::WinHttpSetOption (request, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof (off)) ||
+		 !::WinHttpSetOption (request, WINHTTP_OPTION_AUTOLOGON_POLICY, &logon, sizeof (logon)))
+	{
+		error = WinHttp_Error_Text (::GetLastError ());
+		::WinHttpCloseHandle (request);
 		::WinHttpCloseHandle (connection);
 		return false;
 	}
@@ -439,11 +490,7 @@ Find_Ssh (void)
 		}
 	}
 
-	char found[MAX_PATH] = { 0 };
-	if (::SearchPathA (NULL, "ssh.exe", NULL, MAX_PATH, found, NULL) > 0) {
-		return found;
-	}
-	return std::string ();
+	return (LPCSTR)::Find_Program ("ssh.exe");
 }
 
 

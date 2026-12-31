@@ -73,8 +73,10 @@ static const ToolInfoStruct Tools[] =
 
 	{ "level_import_mix", "Make a level (.lvl) from an exported map (.mix) whose .lvl is missing, and open it. Copies the "
 		"map's files to the mod's Imported folder and adds its presets as temporary presets. Returns what came back "
-		"and what did not. level: name of the new level (default: the map's name); fails if it exists. with: other .mix "
-		"files (a list) that hold models and textures the map uses, for maps that share some.",
+		"and what did not. level: name of the new level (default: the map's name); fails if it exists. A map can be in "
+		"several files: the shared .mix with its models is found by itself (parts_found) beside the map or in the game's "
+		"download folder (ttfs), and a map whose files are loose there is imported from its .lsd. with: only when that "
+		"found the wrong file or nothing: the other .mix files to use (a list).",
 		OBJ ("\"path\":" PATH ",\"with\":{\"type\":\"array\",\"items\":" PATH "},\"level\":{\"type\":\"string\"}", "\"path\""), TOOL_REPLACES | TOOL_WRITES_FILES },
 
 	{ "level_new", "Start a new empty level.",

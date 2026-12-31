@@ -195,6 +195,7 @@ void HRawAnimClass::Free(void)
 {
 	if (NodeMotion != NULL) {
 		delete[] NodeMotion;
+		NodeMotion = NULL;
 	}
 }
 
@@ -245,6 +246,8 @@ int HRawAnimClass::Load_W3D(ChunkLoadClass & cload)
 		pre30 = true;
 	}
 
+	aheader.HierarchyName[sizeof(aheader.HierarchyName)-1] = 0;
+	aheader.Name[sizeof(aheader.Name)-1] = 0;
 	strcpy(Name,aheader.HierarchyName);
 	strcat(Name,".");
 	strcat(Name,aheader.Name);
@@ -281,6 +284,7 @@ int HRawAnimClass::Load_W3D(ChunkLoadClass & cload)
 
 			case W3D_CHUNK_ANIMATION_CHANNEL:
 				if (!read_channel(cload,&newchan,pre30)) {
+					delete newchan;
 					goto Error;
 				}			
 
@@ -297,6 +301,7 @@ int HRawAnimClass::Load_W3D(ChunkLoadClass & cload)
 	
 			case W3D_CHUNK_BIT_CHANNEL:
 				if (!read_bit_channel(cload,&newbitchan,pre30)) {
+					delete newbitchan;
 					goto Error;
 				}
 

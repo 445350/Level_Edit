@@ -131,7 +131,7 @@ int HModelDefClass::Load_W3D(ChunkLoadClass & cload)
 	**	Read the first chunk, it should be the header
 	*/
 	if (!cload.Open_Chunk()) {
-		return false;
+		return LOAD_ERROR;
 	}
 
 	if (cload.Cur_Chunk_ID() != W3D_CHUNK_HMODEL_HEADER) {
@@ -160,6 +160,9 @@ int HModelDefClass::Load_W3D(ChunkLoadClass & cload)
 	/*
 	** Just allocate a node for the number of sub objects we're expecting
 	*/
+	if (header.NumConnections > cload.Cur_Bytes_Left() / sizeof(W3dHModelNodeStruct)) {
+		goto Error;
+	}
 	SubObjectCount = header.NumConnections;
 	SubObjects = new HmdlNodeDefStruct[SubObjectCount];
 	if (SubObjects == NULL) {
@@ -190,6 +193,9 @@ int HModelDefClass::Load_W3D(ChunkLoadClass & cload)
 			case W3D_CHUNK_NODE:
 			case W3D_CHUNK_COLLISION_NODE: 
 			case W3D_CHUNK_SKIN_NODE:
+				if (subobjcounter >= SubObjectCount) {
+					goto Error;
+				}
 				if (!read_connection(cload,&(SubObjects[subobjcounter]),pre30)) {
 					goto Error;
 				}			
@@ -197,6 +203,7 @@ int HModelDefClass::Load_W3D(ChunkLoadClass & cload)
 				break;
 				
 			case W3D_CHUNK_POINTS:
+				REF_PTR_RELEASE(SnapPoints);
 				SnapPoints = new SnapPointsClass;
 				SnapPoints->Load_W3D(cload);
 				break;
@@ -206,6 +213,8 @@ int HModelDefClass::Load_W3D(ChunkLoadClass & cload)
 		}
 		cload.Close_Chunk();
 	}
+
+	SubObjectCount = subobjcounter;
 
 	return OK;
 
@@ -237,6 +246,7 @@ bool HModelDefClass::read_connection(ChunkLoadClass & cload,HmdlNodeDefStruct * 
 		return false;
 	}
 
+	con.RenderObjName[sizeof(con.RenderObjName)-1] = 0;
 	strcpy(node->RenderObjName,ModelName);
 	strcat(node->RenderObjName,".");
 	strcat(node->RenderObjName,con.RenderObjName);

@@ -673,7 +673,8 @@ bool	SoldierGameObj::Save( ChunkSaveClass & csave )
 		}
 		csave.Begin_Micro_Chunk( MICROCHUNKID_ANIMATION_NAME );
 		char anim_string[80];
-		strcpy( anim_string, AnimationName );
+		strncpy( anim_string, AnimationName, sizeof( anim_string ) - 1 );
+		anim_string[sizeof( anim_string ) - 1] = 0;
 		csave.Write( anim_string, strlen( anim_string ) + 1);
 		csave.End_Micro_Chunk();
 		WRITE_MICRO_CHUNK( csave, MICROCHUNKID_INNATE_ENABLE_BITS, InnateEnableBits );
@@ -758,7 +759,7 @@ bool	SoldierGameObj::Load( ChunkLoadClass &cload )
 //						READ_MICRO_CHUNK( cload, MICROCHUNKID_FORCE_FACING, ForceFacing );
 
 						case MICROCHUNKID_ANIMATION_NAME:
-							cload.Read( anim_string, cload.Cur_Micro_Chunk_Length() );
+							cload.Read_String( anim_string, sizeof( anim_string ) );
 							AnimationName = anim_string;
 							break;
 
@@ -810,9 +811,11 @@ bool	SoldierGameObj::Load( ChunkLoadClass &cload )
 				factory = SaveLoadSystemClass::Find_Persist_Factory(cload.Cur_Chunk_ID());
 				WWASSERT(factory != NULL);
 				if (factory != NULL) {
-					RenderObjClass * robj = (RenderObjClass *)factory->Load(cload);
-					Add_RenderObj( robj );
-					robj->Release_Ref();
+					RenderObjClass * robj = dynamic_cast<RenderObjClass *>(factory->Load(cload));
+					if (robj != NULL) {
+						Add_RenderObj( robj );
+						robj->Release_Ref();
+					}
 				}
 				cload.Close_Chunk();
 				break;

@@ -3316,9 +3316,11 @@ bool	ActionClass::Load( ChunkLoadClass &cload )
 				while (cload.Open_Chunk()) {
 					PersistFactoryClass * factory = SaveLoadSystemClass::Find_Persist_Factory( cload.Cur_Chunk_ID() );
 					if ( factory ) {
-						ActionCode = (ActionCodeClass *)factory->Load( cload );
+						ActionCode = dynamic_cast<ActionCodeClass *>( factory->Load( cload ) );
 						WWASSERT( ActionCode != NULL );
-						ActionCode->Set_Action( this );
+						if ( ActionCode != NULL ) {
+							ActionCode->Set_Action( this );
+						}
 					}
 					cload.Close_Chunk();
 				}

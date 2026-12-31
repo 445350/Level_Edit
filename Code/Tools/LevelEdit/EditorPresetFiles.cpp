@@ -1856,7 +1856,7 @@ protected:
 	{
 		while (cload.Open_Chunk ()) {
 			PersistFactoryClass *factory = SaveLoadSystemClass::Find_Persist_Factory (cload.Cur_Chunk_ID ());
-			DefinitionClass *definition = (factory != NULL) ? (DefinitionClass *)factory->Load (cload) : NULL;
+			DefinitionClass *definition = (factory != NULL) ? dynamic_cast<DefinitionClass *> (factory->Load (cload)) : NULL;
 			if (definition != NULL) {
 				List.push_back (definition);
 			}

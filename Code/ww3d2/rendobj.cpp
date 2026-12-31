@@ -1175,6 +1175,7 @@ PersistClass *	RenderObjPersistFactoryClass::Load(ChunkLoadClass & cload) const
 	RenderObjClass * new_obj = NULL;
 	Matrix3D tm(1);
 	char name[64];
+	name[0] = 0;
 
 	while (cload.Open_Chunk()) {
 		switch (cload.Cur_Chunk_ID()) {
@@ -1359,26 +1360,32 @@ void RenderObjClass::Load_Sub_Object_User_Lighting(ChunkLoadClass & cload)
 {
 	const int BUFFER_SIZE = 256;
 	char tmp_string[BUFFER_SIZE];
-	int bone_index;
+	int bone_index = -1;
 
 	/*
-	** Load the name of the object
+	** Load the name of the object.  Asserts are not in a release build, so everything from
+	** the file is checked here.
 	*/
-	cload.Open_Chunk();
-
-	WWASSERT(cload.Cur_Chunk_ID() == CHUNKID_SUBOBJ_NAME);
-	WWASSERT(cload.Cur_Chunk_Length() < BUFFER_SIZE);
-
-	cload.Read(tmp_string,cload.Cur_Chunk_Length());
-	tmp_string[BUFFER_SIZE-1] = 0;
+	if (!cload.Open_Chunk()) {
+		return;
+	}
+	bool name_ok = (cload.Cur_Chunk_ID() == CHUNKID_SUBOBJ_NAME) && cload.Read_String(tmp_string,BUFFER_SIZE);
 	cload.Close_Chunk();
+	if (!name_ok) {
+		return;
+	}
 
 	/*
 	** Load the bone index for the object
 	*/
-	cload.Open_Chunk();
-	WWASSERT(cload.Cur_Chunk_ID() == CHUNKD_SUBOBJ_BONE_INDEX);
-	cload.Read(&bone_index,sizeof(int));
+	if (!cload.Open_Chunk()) {
+		return;
+	}
+	if (	(cload.Cur_Chunk_ID() != CHUNKD_SUBOBJ_BONE_INDEX) || 
+			(cload.Read(&bone_index,sizeof(int)) != sizeof(int))) 
+	{
+		bone_index = -1;
+	}
 	cload.Close_Chunk();
 
 	if ((bone_index < 0) || (bone_index >= Get_Num_Bones())) {
@@ -1390,8 +1397,13 @@ void RenderObjClass::Load_Sub_Object_User_Lighting(ChunkLoadClass & cload)
 	/*
 	** Find the object and tell it to load its lighting data
 	*/
-	cload.Open_Chunk();
-	WWASSERT(cload.Cur_Chunk_ID() == CHUNKID_SUBOBJ_LIGHTING_DATA);
+	if (!cload.Open_Chunk()) {
+		return;
+	}
+	if (cload.Cur_Chunk_ID() != CHUNKID_SUBOBJ_LIGHTING_DATA) {
+		cload.Close_Chunk();
+		return;
+	}
 	
 	RenderObjClass * obj = NULL;
 	int bone_obj_count = Get_Num_Sub_Objects_On_Bone(bone_index);

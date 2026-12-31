@@ -68,6 +68,7 @@
 #include "lightambientform.h"
 #include "editormeshcommands.h"
 #include "editorlibraryshare.h"
+#include "updatecore.h"
 
 bool	EditorPresetFiles_Write (const std::string &path, const std::string &data, std::string &error);
 void	EditorPresetFiles_Show (const std::vector<std::string> &paths, const std::set<std::string> &replaced, int &rebuilt, bool &restart_needed);
@@ -791,13 +792,17 @@ Apply_Setting (int setting, std::string &data)
 		::Get_Camera_Mgr ()->Get_Camera ()->Set_Clip_Planes (planes[0], planes[1]);
 
 	} else if (setting == SETTING_MUSIC) {
-		scene->Set_Background_Music (Take_Text (data, position).c_str ());
+		std::string music = Take_Text (data, position);
+		if (music.find (':') != std::string::npos || music.find ("..") != std::string::npos || ::Is_Network_Path (music.c_str ())) {
+			music.erase (0, music.find_last_of ("\\/:") + 1);
+		}
+		scene->Set_Background_Music (music.c_str ());
 
 	} else if (setting == SETTING_INCLUDES) {
 		STRING_LIST &list = ::Get_File_Mgr ()->Get_Include_File_List ();
 		list.Delete_All ();
 		while (position < data.size ()) {
-			list.Add (Take_Text (data, position).c_str ());
+			::Get_File_Mgr ()->Add_Include_File (Take_Text (data, position).c_str ());
 		}
 
 	} else if (setting < SETTING_END) {
@@ -1293,11 +1298,19 @@ Ask_For_Files (void)
 }
 
 
+static bool
+Is_Wanted_File (const std::string &data, const WantedFileStruct &wanted)
+{
+	return data.size () == wanted.Size && Data_Crc (data) == wanted.Crc &&
+		UpdateCore::Sha256_Hex (data.data (), data.size ()) == wanted.Hash;
+}
+
+
 static void
 Put_File (KEY key, const WantedFileStruct &wanted, const std::string &data)
 {
 	std::string error;
-	if (data.size () != wanted.Size || Data_Crc (data) != wanted.Crc) {
+	if (!Is_Wanted_File (data, wanted)) {
 		error = "it did not arrive whole";
 	}
 
@@ -3062,12 +3075,12 @@ Read_Terrain_Values (ChunkLoadClass &cload, int depth, NodeValuesStruct &values)
 				Read_Terrain_Values (cload, depth + 1, values);
 			}
 		} else if (id == 0x101) {
-			cload.Read (values.Comments.Get_Buffer (cload.Cur_Chunk_Length ()), cload.Cur_Chunk_Length ());
+			Chunk_Load_WWString (cload, values.Comments);
 		} else if (id == 0x100) {
 			while (cload.Open_Micro_Chunk ()) {
 				switch (cload.Cur_Micro_Chunk_ID ()) {
 					case 1:
-						cload.Read (values.Name.Get_Buffer (cload.Cur_Micro_Chunk_Length ()), cload.Cur_Micro_Chunk_Length ());
+						Chunk_Load_WWString (cload, values.Name);
 						break;
 					case 2:
 						cload.Read (&values.Locked, sizeof (values.Locked));
@@ -4211,14 +4224,14 @@ Take_Session_Files (const std::string &server, const std::string &session_id, st
 		std::string full = Mod_Path (wanted.Path);
 		std::string data;
 		bool here = (::GetFileAttributes (full.c_str ()) != INVALID_FILE_ATTRIBUTES);
-		if (here && Read_File (full, data) && data.size () == wanted.Size && Data_Crc (data) == wanted.Crc) {
+		if (here && Read_File (full, data) && Is_Wanted_File (data, wanted)) {
 			continue;
 		}
 		answer.clear ();
 		if (!Ask_Server (server, "file-data " + session_id + " " + wanted.Hash, "", "file-data", answer, error)) {
 			return false;
 		}
-		if (answer[0].Body.size () != wanted.Size || Data_Crc (answer[0].Body) != wanted.Crc) {
+		if (!Is_Wanted_File (answer[0].Body, wanted)) {
 			error = wanted.Path + " did not arrive whole";
 			return false;
 		}

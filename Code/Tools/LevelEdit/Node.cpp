@@ -55,6 +55,18 @@
 #include "LevelEditView.h"
 #include "NodeMgr.h"
 #include "PositionPage.h"
+#include "physicalgameobj.h"
+#include "building.h"
+#include "scriptzone.h"
+#include "transitiongameobj.h"
+#include "damagezone.h"
+#include "spawn.h"
+#include "AudibleSound.h"
+#include "LightDefinition.h"
+#include "TerrainDefinition.h"
+#include "TileDefinition.h"
+#include "DummyObjectDefinition.h"
+#include "editoronlydefinition.h"
 
 
 ///////////////////////////////////////////////////////////////////////
@@ -683,6 +695,18 @@ NodeClass::Load_Variables (ChunkLoadClass &cload)
 	}
 
 	//
+	//
+	for (int row = 0; row < 3; row ++) {
+		for (int col = 0; col < 4; col ++) {
+			float limit = (col == 3) ? 1000000.0F : 10000.0F;
+			float value = m_Transform[row][col];
+			if (!(value >= -limit && value <= limit)) {
+				m_Transform.Make_Identity ();
+			}
+		}
+	}
+
+	//
 	//	Handle pointer remapping
 	//
 	WWASSERT (old_this_ptr != NULL);
@@ -692,6 +716,44 @@ NodeClass::Load_Variables (ChunkLoadClass &cload)
 	//	Get the preset pointer from its ID
 	//
 	m_Preset = PresetMgrClass::Find_Preset (m_PresetID);
+
+	//
+	//
+	if (m_Preset != NULL && !Fits_Preset (m_Preset->Get_Definition ())) {
+		m_Preset = NULL;
+	}
+
+	return true;
+}
+
+
+/////////////////////////////////////////////////////////////////
+//
+//
+/////////////////////////////////////////////////////////////////
+bool
+NodeClass::Fits_Preset (DefinitionClass *definition) const
+{
+	if (definition == NULL) {
+		return true;
+	}
+
+	switch (Get_Type ())
+	{
+		case NODE_TYPE_TERRAIN:				return dynamic_cast<TerrainDefinitionClass *> (definition) != NULL;
+		case NODE_TYPE_TILE:					return dynamic_cast<TileDefinitionClass *> (definition) != NULL;
+		case NODE_TYPE_OBJECT:				return dynamic_cast<PhysicalGameObjDef *> (definition) != NULL;
+		case NODE_TYPE_BUILDING:			return dynamic_cast<BuildingGameObjDef *> (definition) != NULL;
+		case NODE_TYPE_ZONE:					return dynamic_cast<ScriptZoneGameObjDef *> (definition) != NULL;
+		case NODE_TYPE_TRANSITION:			return dynamic_cast<TransitionGameObjDef *> (definition) != NULL;
+		case NODE_TYPE_DAMAGE_ZONE:		return dynamic_cast<DamageZoneGameObjDef *> (definition) != NULL;
+		case NODE_TYPE_SPAWNER:				return dynamic_cast<SpawnerDefClass *> (definition) != NULL;
+		case NODE_TYPE_SOUND:				return dynamic_cast<AudibleSoundDefinitionClass *> (definition) != NULL;
+		case NODE_TYPE_LIGHT:				return dynamic_cast<LightDefinitionClass *> (definition) != NULL;
+		case NODE_TYPE_DUMMY_OBJECT:		return dynamic_cast<DummyObjectDefinitionClass *> (definition) != NULL;
+		case NODE_TYPE_EDITOR_ONLY_OBJ:	return dynamic_cast<EditorOnlyDefinitionClass *> (definition) != NULL;
+	}
+
 	return true;
 }
 
